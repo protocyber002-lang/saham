@@ -1955,8 +1955,9 @@ function Update-BuildUI {
     $costHire = Get-WorkerHireCost
     $btnBuildHire.Text = "Rekrut (Rp {0:N0})" -f $costHire
     $btnBuildHire.Enabled = ([double]$Global:GameState.Player.Money -ge $costHire)
-    $btnBuildAddWorker.Text = "Pekerja -> Rumah (Rp {0:N0})" -f (Get-WorkerHireCost)
-    $btnBuildAddWorker.Enabled = $selBuilding -and ([double]$Global:GameState.Player.Money -ge (Get-WorkerHireCost))
+    if ($free -gt 0) { $btnBuildAddWorker.Text = "Pekerja -> Rumah (siap {0}, gratis)" -f $free }
+    else { $btnBuildAddWorker.Text = "Pekerja -> Rumah (Rp {0:N0})" -f (Get-WorkerHireCost) }
+    $btnBuildAddWorker.Enabled = $selBuilding -and (($free -gt 0) -or ([double]$Global:GameState.Player.Money -ge (Get-WorkerHireCost)))
 
     $m = Get-Materials
     $lblMatHebel.Text = "Hebel: stok {0:N0} (Rp {1:N0}/pcs)" -f ([double]$m.Hebel), (Get-Cfg 'HebelPrice' 300.0)
@@ -1986,6 +1987,13 @@ $btnBuildAddWorker.Add_Click({
     if ($lvBuilds.SelectedItems.Count -eq 0) { return }
     $h = Get-HouseById $lvBuilds.SelectedItems[0].Tag
     if ($null -eq $h -or (Test-HouseDone $h)) { return }
+    if ((Get-FreeWorkers) -gt 0) {
+        $h | Add-Member -MemberType NoteProperty -Name Workers -Value (([int]$h.Workers) + 1) -Force
+        Update-BuildUI
+        Update-WorkStatsUI
+        Update-AllUI
+        return
+    }
     $cost = Get-WorkerHireCost
     if ([double]$Global:GameState.Player.Money -lt $cost) {
         [System.Windows.Forms.MessageBox]::Show(("Uang tidak cukup! Pengadaan 1 pekerja butuh Rp {0:N0}" -f $cost))
