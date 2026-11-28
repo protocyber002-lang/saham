@@ -1110,6 +1110,7 @@ $lvRentals.Anchor = ([System.Windows.Forms.AnchorStyles]::Top -bor [System.Windo
 [void]$lvRentals.Columns.Add("Sewa/Jam", 100)
 [void]$lvRentals.Columns.Add("Status", 80)
 [void]$lvRentals.Columns.Add("Nilai", 120)
+[void]$lvRentals.Columns.Add("Total Sewa", 110)
 $panelMarket.Controls.Add($lvRentals)
 
 $btnRentToggle = Create-ActionButton "Mulai/Berhenti Sewa" 20 465 190 40 $ColorAccent
@@ -1700,7 +1701,12 @@ function Advance-Rentals([double]$sec) {
     foreach ($r in (Get-Rentals)) {
         $on = $r.PSObject.Properties['Renting']
         if ($null -ne $on -and $on.Value) {
-            $Global:GameState.Player.Money += (Get-RentPerHour $r) * $sec / 3600.0
+            $gain = (Get-RentPerHour $r) * $sec / 3600.0
+            $Global:GameState.Player.Money += $gain
+            $earned = 0.0
+            $ep = $r.PSObject.Properties['Earned']
+            if ($null -ne $ep) { try { $earned = [double]$ep.Value } catch { $earned = 0.0 } }
+            $r | Add-Member -MemberType NoteProperty -Name Earned -Value ($earned + $gain) -Force
         }
     }
 }
@@ -1830,6 +1836,7 @@ function Update-MarketUI {
     $selRid = $null
     if ($lvRentals.SelectedItems.Count -gt 0) { $selRid = $lvRentals.SelectedItems[0].Tag }
     $totalRent = 0.0
+    $totalEarned = 0.0
     $lvRentals.BeginUpdate()
     $lvRentals.Items.Clear()
     foreach ($r in (Get-Rentals)) {
@@ -1844,18 +1851,23 @@ function Update-MarketUI {
         $op = $r.PSObject.Properties['Renting']
         if ($null -ne $op) { $on = [bool]$op.Value }
         if ($on) { $totalRent += $rent }
+        $earned = 0.0
+        $ep = $r.PSObject.Properties['Earned']
+        if ($null -ne $ep) { try { $earned = [double]$ep.Value } catch { $earned = 0.0 } }
+        $totalEarned += $earned
         $item = New-Object System.Windows.Forms.ListViewItem($rType)
         [void]$item.SubItems.Add($fac)
         [void]$item.SubItems.Add(("Rp {0:N0}" -f $rent))
         [void]$item.SubItems.Add($(if ($on) { "Disewa" } else { "Kosong" }))
         [void]$item.SubItems.Add(("Rp {0:N0}" -f (Get-HouseValue $r)))
+        [void]$item.SubItems.Add(("Rp {0:N0}" -f $earned))
         $item.Tag = $r.Id
         if ($on) { $item.ForeColor = [System.Drawing.Color]::Green }
         [void]$lvRentals.Items.Add($item)
     }
     $lvRentals.EndUpdate()
     if ($selRid) { foreach ($it in $lvRentals.Items) { if ($it.Tag -eq $selRid) { $it.Selected = $true; break } } }
-    $lblRentInfo.Text = "Sewa masuk: Rp {0:N0}/jam" -f $totalRent
+    $lblRentInfo.Text = "Sewa masuk: Rp {0:N0}/jam | Total sewa: Rp {1:N0}" -f $totalRent, $totalEarned
     $btnRentToggle.Enabled = ($lvRentals.SelectedItems.Count -gt 0)
     $btnFacilityAdd.Enabled = ($lvRentals.SelectedItems.Count -gt 0)
 }
@@ -2307,8 +2319,11 @@ function Update-AllUI {
     $lblPL.Text = "Total P/L: Rp " + ("{0:N2}" -f $pl)
     if ($pl -gt 0) { $lblPL.ForeColor = $ColorSuccess } elseif ($pl -lt 0) { $lblPL.ForeColor = $ColorDanger } else { $lblPL.ForeColor = $ColorText }
     
-    $netWorth = [double]$Global:GameState.Player.Money + $totalVal
-    $lblAssets.Text = "Assets: Rp " + ("{0:N2}" -f $totalVal)
+    $houseVal = 0.0
+    foreach ($h in @(Get-Houses)) { $houseVal += Get-HouseValue $h }
+    foreach ($r in @(Get-Rentals)) { $houseVal += Get-HouseValue $r }
+    $netWorth = [double]$Global:GameState.Player.Money + $totalVal + $houseVal
+    $lblAssets.Text = "Assets: Rp " + ("{0:N2}" -f ($totalVal + $houseVal))
     $lblNetWorth.Text = "Net Worth: Rp " + ("{0:N2}" -f $netWorth)
 }
 
