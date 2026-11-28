@@ -1040,6 +1040,10 @@ $btnBuildAuction = Create-ActionButton "Lelang Terpilih" 240 545 200 40 $ColorAc
 $btnBuildAuction.Enabled = $false
 $panelBuild.Controls.Add($btnBuildAuction)
 
+$btnBuildSewa = Create-ActionButton "Sewakan" 460 545 200 40 $ColorAccent
+$btnBuildSewa.Enabled = $false
+$panelBuild.Controls.Add($btnBuildSewa)
+
 $lblAuction = New-Object System.Windows.Forms.Label
 $lblAuction.Text = "Lelang: tidak aktif"
 $lblAuction.Font = New-Object System.Drawing.Font("Segoe UI", 11, [System.Drawing.FontStyle]::Bold)
@@ -1910,6 +1914,7 @@ function Update-BuildUI {
         }
     }
     $btnBuildSell.Enabled = $selDone
+    $btnBuildSewa.Enabled = $selDone
 
     $a = Get-Auction
     if (-not (Test-AuctionAlive $a)) {
@@ -2091,9 +2096,95 @@ $btnBuildAuction.Add_Click({
 })
 
 $lvBuilds.Add_SelectedIndexChanged({
-    if ($lvBuilds.SelectedItems.Count -eq 0) { $btnBuildSell.Enabled = $false; return }
+    if ($lvBuilds.SelectedItems.Count -eq 0) { $btnBuildSell.Enabled = $false; $btnBuildSewa.Enabled = $false; return }
     $h = Get-HouseById $lvBuilds.SelectedItems[0].Tag
-    $btnBuildSell.Enabled = ($null -ne $h -and (Test-HouseDone $h))
+    $okSel = ($null -ne $h -and (Test-HouseDone $h))
+    $btnBuildSell.Enabled = $okSel
+    $btnBuildSewa.Enabled = $okSel
+})
+
+$btnBuildSewa.Add_Click({
+    if ($lvBuilds.SelectedItems.Count -eq 0) { return }
+    $id = $lvBuilds.SelectedItems[0].Tag
+    $h = Get-HouseById $id
+    if ($null -eq $h -or -not (Test-HouseDone $h)) {
+        [System.Windows.Forms.MessageBox]::Show("Rumah itu belum selesai dibangun.")
+        return
+    }
+    $a = Get-Auction
+    if ((Test-AuctionAlive $a) -and [string]$a.HouseId -eq [string]$id) {
+        [System.Windows.Forms.MessageBox]::Show("Rumah sedang dilelang. Tunggu lelang selesai dulu.")
+        return
+    }
+    $rental = [PSCustomObject]@{ Id = [Guid]::NewGuid().ToString("N"); Type = [string]$h.Type; Cost = [double]$h.Cost; Facilities = @(); Renting = $true }
+    $Global:GameState.Rentals = @(Get-Rentals) + @($rental)
+    $Global:GameState.Houses = @(@(Get-Houses) | Where-Object { $_.Id -ne $id })
+    Update-BuildUI
+    Update-MarketUI
+    Update-AllUI
+    [System.Windows.Forms.MessageBox]::Show(("Rumah {0} dipindah ke 'Rumah Milik (Sewa)' di tab Pasar Rumah! Sewa Rp {1:N0}/jam berjalan (bisa Berhenti Sewa / tambah fasilitas)." -f $h.Type, (Get-RentPerHour $rental)))
+})
+
+$lvBuilds.Add_DoubleClick({
+    if ($lvBuilds.SelectedItems.Count -eq 0) { return }
+    $h = Get-HouseById $lvBuilds.SelectedItems[0].Tag
+    if ($null -eq $h) { return }
+    $type = "Rumah"
+    $tProp = $h.PSObject.Properties['Type']
+    if ($null -ne $tProp) { $type = [string]$tProp.Value }
+    $done = Test-HouseDone $h
+    $sisaTxt = "0 (selesai)"
+    if (-not $done) {
+        $remSec = Get-HouseRemainingSec $h
+        if ($remSec -lt 0) { $sisaTxt = "-" }
+        elseif ($remSec -lt 3600) { $sisaTxt = "{0}m {1:00}s" -f [int]($remSec / 60), ([int]$remSec % 60) }
+        else { $sisaTxt = "{0}j {1:00}m" -f [int]($remSec / 3600), ([int]($remSec % 3600) / 60) }
+    }
+    $t = Get-TypeNeeds $type
+    $hebelPrice = Get-Cfg 'HebelPrice' 300.0
+    $semenPrice = Get-Cfg 'SemenPrice' 2000.0
+    $pasirPrice = Get-Cfg 'PasirPrice' 15000.0
+    $cHebel = $t.Hebel * $hebelPrice
+    $cSemen = $t.Semen * $semenPrice
+    $cPasir = $t.Pasir * $pasirPrice
+    $matCost = $cHebel + $cSemen + $cPasir
+    $cost = [double]$h.Cost
+    $hireCost = $cost - $matCost
+    if ($hireCost -lt 0) { $hireCost = 0.0 }
+    $nilai = Get-HouseValue $h
+    $markup = Get-Cfg 'BuildSellMarkupPct' 50.0
+    $pajakPct = Get-Cfg 'SellTaxPct' 10.0
+    $jual = $nilai * (1 + ($markup / 100))
+    $pajak = $jual * ($pajakPct / 100)
+    $net = $jual - $pajak
+    $profit = $net - $cost
+    $lines = @()
+    $lines += "RINCIAN RUMAH"
+    $lines += ("Tipe        : {0}" -f $type)
+    $lines += ("Status      : {0}" -f $(if ($done) { "Selesai" } else { "Membangun" }))
+    $lines += ("Sisa Waktu  : {0}" -f $sisaTxt)
+    $lines += ("Pekerja     : {0} (kecepatan +{1:N0}%)" -f [int]$h.Workers, (((Get-WorkerSpeedFactor) - 1.0) * 100))
+    $lines += ""
+    $lines += ("--- BIAYA (Total Rp {0:N0}) ---" -f $cost)
+    $lines += "Bahan sesuai tipe:"
+    $lines += ("  Hebel : {0:N0} x Rp {1:N0} = Rp {2:N0}" -f $t.Hebel, $hebelPrice, $cHebel)
+    $lines += ("  Semen : {0:N0} x Rp {1:N0} = Rp {2:N0}" -f $t.Semen, $semenPrice, $cSemen)
+    $lines += ("  Pasir : {0:N0} x Rp {1:N0} = Rp {2:N0}" -f $t.Pasir, $pasirPrice, $cPasir)
+    $lines += ("  Subtotal bahan      = Rp {0:N0}" -f $matCost)
+    $lines += ("  Pengadaan pekerja   = Rp {0:N0}" -f $hireCost)
+    $lines += ""
+    $lines += "--- RUMUS HARGA JUAL ---"
+    $lines += ("Nilai dasar (config tipe)   : Rp {0:N0}" -f $nilai)
+    $lines += ("+ Markup jual {0:N0}%          : Rp {1:N0}" -f $markup, $jual)
+    $lines += ("- Pajak jual {0:N0}%           : Rp {1:N0}" -f $pajakPct, $pajak)
+    $lines += ("= Diterima (net)            : Rp {0:N0}" -f $net)
+    $lines += ("Keuntungan = net - biaya    : Rp {0:N0}" -f $profit)
+    $a = Get-Auction
+    if ((Test-AuctionAlive $a) -and [string]$a.HouseId -eq [string]$h.Id) {
+        $lines += ""
+        $lines += ("Lelang aktif: +{0:N1}% = Rp {1:N0}" -f (Get-AuctionPct $a), (Get-AuctionSellPrice $a $h))
+    }
+    [System.Windows.Forms.MessageBox]::Show(($lines -join "`r`n"), "Detail Rumah")
 })
 # --- FUNGSI UPDATE UI UTAMA ---
 function Update-AllUI {
