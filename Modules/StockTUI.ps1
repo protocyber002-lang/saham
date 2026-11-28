@@ -24,17 +24,19 @@ function Start-StockTUI {
         $now = [DateTime]::UtcNow
         $dt = ($now - $lastUpdate).TotalSeconds
         
-        # Update harga saham tiap 5 detik (Game tetap jalan)
+        # Refresh tampilan tiap 5 detik: muat ulang stocks.json (read-only).
+        # MarketEngine satu-satunya penulis - TUI tidak boleh menyimpan ulang,
+        # agar saham baru dari AdminGUI (mis. TRANS) tidak tertimpa snapshot lama.
         if ($dt -ge 5.0) {
             $lastUpdate = $now
+            $stocks = @(Load-StockData)
+            if ($selectedIdx -ge $stocks.Count) { $selectedIdx = $stocks.Count - 1 }
+            if ($selectedIdx -lt 0) { $selectedIdx = 0 }
             foreach ($s in $stocks) {
-                $change = (Get-Random -Minimum -20 -Maximum 20) / 100.0
-                $s.Price += $change
-                if ($s.Price -lt 1.0) { $s.Price = 1.0 }
-                $s.History += $s.Price
-                if ($s.History.Count -gt 20) { $s.History = $s.History[1..19] }
+                if (-not $Global:GameState.Portfolio.ContainsKey($s.Ticker)) {
+                    $Global:GameState.Portfolio[$s.Ticker] = @{ Shares = 0; AvgPrice = 0.0 }
+                }
             }
-            Save-StockData $stocks
         }
 
         # --- RENDER TUI ---
