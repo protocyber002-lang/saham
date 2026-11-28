@@ -151,15 +151,14 @@ function Load-MarketData {
         foreach ($s in $parsed) {
             $s.History = @()
             $currentPrice = $s.Price
-            # Buat 720 data ke belakang (1 jam ke belakang)
+            # Buat 720 data ke belakang (1 jam ke belakang), skala % konsisten dgn tick asli
             for ($i = 720; $i -ge 1; $i--) {
                 $time = $now.AddSeconds(-$i * 5)
-                $change = (Get-Random -Minimum -20 -Maximum 20) / 100.0
-                $currentPrice += $change
+                $currentPrice = $currentPrice * (1.0 + ((Get-Random -Minimum -200 -Maximum 201) / 1000000.0))
                 if ($currentPrice -lt 1.0) { $currentPrice = 1.0 }
-                $s.History += @{ Time = $time; Price = $currentPrice }
+                $s.History += @{ Time = $time; Price = [Math]::Round($currentPrice, 2) }
             }
-            $s.Price = $currentPrice
+            $s.Price = [Math]::Round($currentPrice, 2)
         }
         Save-MarketData $parsed
     }
@@ -173,12 +172,11 @@ function Load-MarketData {
                 $currentPrice = $s.Price
                 for ($i = 720; $i -ge 1; $i--) {
                     $time = $now.AddSeconds(-$i * 5)
-                    $change = (Get-Random -Minimum -20 -Maximum 20) / 100.0
-                    $currentPrice += $change
+                    $currentPrice = $currentPrice * (1.0 + ((Get-Random -Minimum -200 -Maximum 201) / 1000000.0))
                     if ($currentPrice -lt 1.0) { $currentPrice = 1.0 }
-                    $s.History += @{ Time = $time; Price = $currentPrice }
+                    $s.History += @{ Time = $time; Price = [Math]::Round($currentPrice, 2) }
                 }
-                $s.Price = $currentPrice
+                $s.Price = [Math]::Round($currentPrice, 2)
             }
         }
         Save-MarketData $parsed
@@ -222,15 +220,17 @@ while ($true) {
         foreach ($s in $stocks) {
             if ($s.TrendTimeLeft -le 0) {
                 $s.Trend = Get-Random -Minimum 0 -Maximum 3
-                $s.TrendTimeLeft = Get-Random -Minimum 10 -Maximum 31
+                $s.TrendTimeLeft = Get-Random -Minimum 60 -Maximum 301
             }
 
+            # Volatilitas berbasis persen harga: natural di semua skala (BTC vs saham murah).
+            # Netral: +-0.007%/tick; tren naik +0.002..0.009%/tick; tren turun sebaliknya.
             $change = 0.0
-            if ($s.Trend -eq 1) { $change = (Get-Random -Minimum 0 -Maximum 51) / 100.0 }
-            elseif ($s.Trend -eq 2) { $change = (Get-Random -Minimum -50 -Maximum 1) / 100.0 }
-            else { $change = (Get-Random -Minimum -10 -Maximum 11) / 100.0 }
+            if ($s.Trend -eq 1) { $change = $s.Price * ((Get-Random -Minimum 2 -Maximum 10) / 1000000.0) }
+            elseif ($s.Trend -eq 2) { $change = $s.Price * ((Get-Random -Minimum -9 -Maximum -1) / 1000000.0) }
+            else { $change = $s.Price * ((Get-Random -Minimum -7 -Maximum 8) / 1000000.0) }
 
-            $s.Price += $change
+            $s.Price = [Math]::Round($s.Price + $change, 2)
             if ($s.Price -lt 1.0) { $s.Price = 1.0 }
             $s.TrendTimeLeft--
 

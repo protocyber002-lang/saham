@@ -453,7 +453,7 @@ $btnAddStock.Add_Click({
     $nowS = [DateTime]::Now
     for ($i = 60; $i -ge 1; $i--) {
         $t = $nowS.AddSeconds(-$i * 5)
-        $p = $p + ((Get-Random -Minimum -20 -Maximum 21) / 100.0)
+        $p = $p * (1.0 + ((Get-Random -Minimum -200 -Maximum 201) / 1000000.0))
         if ($p -lt 1.0) { $p = 1.0 }
         $hist += @{ Time = $t.ToString("o"); Price = [Math]::Round($p, 2) }
     }
