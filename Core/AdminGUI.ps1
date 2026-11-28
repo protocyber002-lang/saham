@@ -118,7 +118,6 @@ function Save-AdminStocksRaw($arr) {
         try {
             $tmp = "$AdminStocksPath.tmp"
             [System.IO.File]::WriteAllText($tmp, ($arr | ConvertTo-Json -Depth 6 -Compress), (New-Object System.Text.UTF8Encoding($false)))
-            if (Test-Path $AdminStocksPath) { Remove-Item $AdminStocksPath -Force -ErrorAction SilentlyContinue }
             Move-Item $tmp $AdminStocksPath -Force
             return $true
         } catch { Start-Sleep -Milliseconds 100 }

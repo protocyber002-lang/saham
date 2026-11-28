@@ -30,7 +30,6 @@ function Save-MarketData($stocks) {
         $json = $stocks | ConvertTo-Json -Depth 5 -Compress
         $tmp = "$Global:StockDataPath.tmp"
         [System.IO.File]::WriteAllText($tmp, $json, (New-Object System.Text.UTF8Encoding($false)))
-        if (Test-Path $Global:StockDataPath) { Remove-Item $Global:StockDataPath -Force -ErrorAction SilentlyContinue }
         Move-Item $tmp $Global:StockDataPath -Force
     } catch { Write-Log "SAVE ERROR: $($_.Exception.Message)" }
 }
@@ -129,13 +128,23 @@ function Load-MarketData {
                         History = $hist; Trend = $trend; TrendTimeLeft = $trendTime
                     }
                 }
-            } else { $needsBackfill = $true }
-        } catch { $needsBackfill = $true }
+            } else {
+                Write-Log "[ME] stocks.json kosong (kemungkinan sedang ditulis proses lain). Tick ini dilewati - TIDAK ada reset."
+                return $null
+            }
+        } catch {
+            Write-Log ("[ME] Gagal membaca stocks.json (race penulisan?): " + $_.Exception.Message + " - Tick ini dilewati, TIDAK ada reset.")
+            return $null
+        }
     } else {
+        if (Test-Path "$Global:StockDataPath.tmp") {
+            Write-Log "[ME] stocks.json sedang ditulis proses lain (.tmp ada). Tick ini dilewati - TIDAK ada reset."
+            return $null
+        }
         $needsBackfill = $true
     }
 
-    if ($needsBackfill -or $parsed.Count -eq 0) {
+    if ($parsed.Count -eq 0) {
         Write-Log "File kosong/baru. Melakukan Backfill 1 Jam (720 candle)..."
         $parsed = $defaults
         $now = [DateTime]::Now
@@ -154,6 +163,26 @@ function Load-MarketData {
         }
         Save-MarketData $parsed
     }
+    elseif ($needsBackfill) {
+        Write-Log "[ME] Ada saham dgn history <5 candle. Backfill HANYA saham tsb; saham lain (termasuk saham baru admin) DIPERTAHANKAN."
+        $now = [DateTime]::Now
+        foreach ($s in $parsed) {
+            if (@($s.History).Count -lt 5) {
+                Write-Log ("[ME] Backfill saham: {0} (history cuma {1})" -f $s.Ticker, @($s.History).Count)
+                $s.History = @()
+                $currentPrice = $s.Price
+                for ($i = 720; $i -ge 1; $i--) {
+                    $time = $now.AddSeconds(-$i * 5)
+                    $change = (Get-Random -Minimum -20 -Maximum 20) / 100.0
+                    $currentPrice += $change
+                    if ($currentPrice -lt 1.0) { $currentPrice = 1.0 }
+                    $s.History += @{ Time = $time; Price = $currentPrice }
+                }
+                $s.Price = $currentPrice
+            }
+        }
+        Save-MarketData $parsed
+    }
 
     return $parsed
 }
@@ -162,6 +191,7 @@ Write-Log "=== MARKET ENGINE STARTED ==="
 while ($true) {
     try {
         $stocks = Load-MarketData
+        if ($null -eq $stocks) { Start-Sleep -Seconds 1; continue }
         $now = [DateTime]::Now
 
         # Proses vote hapus saham: >= 51% dari semua profil meminta
