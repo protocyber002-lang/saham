@@ -31,7 +31,11 @@ function Save-MarketData($stocks) {
         $tmp = "$Global:StockDataPath.tmp"
         [System.IO.File]::WriteAllText($tmp, $json, (New-Object System.Text.UTF8Encoding($false)))
         Move-Item $tmp $Global:StockDataPath -Force
-    } catch { Write-Log "SAVE ERROR: $($_.Exception.Message)" }
+        return $true
+    } catch {
+        Write-Log "SAVE ERROR: $($_.Exception.Message)"
+        return $false
+    }
 }
 
 function Get-ProfileCountV {
@@ -185,11 +189,42 @@ function Load-MarketData {
     return $parsed
 }
 
+# Singleton: hanya SATU MarketEngine yang boleh jalan.
+# Kunci file dipegang selama proses hidup; OS melepaskan otomatis saat proses mati/crash
+# (tidak ada deadlock). Instance kedua langsung keluar.
+$script:MeLock = $null
+try {
+    $lockPath = Join-Path $PSScriptRoot '..\Data\market_engine.lock'
+    $script:MeLock = [System.IO.File]::Open($lockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+    Write-Log "[ME] Singleton lock didapat (PID $PID)."
+} catch {
+    Write-Log "[ME] Instance MarketEngine lain sedang berjalan (lock tertahan). Instance ini keluar."
+    exit 0
+}
+
+# Snapshot ticker yang berhasil ditulis tick terakhir - untuk deteksi penimpaan proses lama
+$script:PrevStocks = @()
+$script:PrevSaved = $false
+
 Write-Log "=== MARKET ENGINE STARTED ==="
 while ($true) {
     try {
         $stocks = Load-MarketData
         if ($null -eq $stocks) { Start-Sleep -Seconds 1; continue }
+
+        # Single-owner guard: ticker yang ME tulis pada tick sebelumnya tetapi hilang
+        # dari file berarti ditimpa proses lain (kode lama/zombie) - dikembalikan.
+        if ($script:PrevSaved) {
+            foreach ($p in @($script:PrevStocks)) {
+                $exists = $false
+                foreach ($s in $stocks) { if ($s.Ticker -eq $p.Ticker) { $exists = $true; break } }
+                if (-not $exists) {
+                    Write-Log ("[ME] Saham {0} hilang dari stocks.json (DITIMPA PROSES LAIN?) - dikembalikan." -f $p.Ticker)
+                    $stocks = @($stocks) + @($p)
+                }
+            }
+        }
+
         $now = [DateTime]::Now
 
         # Proses vote hapus saham: >= 51% dari semua profil meminta
@@ -242,7 +277,12 @@ while ($true) {
                 $s.History = $s.History[($s.History.Count - 1000)..($s.History.Count - 1)] 
             }
         }
-        Save-MarketData $stocks
+        if (Save-MarketData $stocks) {
+            $script:PrevStocks = $stocks
+            $script:PrevSaved = $true
+        } else {
+            $script:PrevSaved = $false
+        }
     } catch {
         Write-Log "TICK ERROR: $($_.Exception.Message)"
     }
