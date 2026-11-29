@@ -9,8 +9,11 @@ function Write-JsonSafe {
             $json = ConvertTo-Json -InputObject $Object -Depth $Depth -Compress
             $tmp = "$Path.tmp"
             [System.IO.File]::WriteAllText($tmp, $json, (New-Object System.Text.UTF8Encoding($false)))
-            if (Test-Path $Path) { Copy-Item $Path "$Path.bak" -Force }
-            Move-Item $tmp $Path -Force
+            # -ErrorAction Stop: di Windows PowerShell 5.1 gagal Move-Item/Copy-Item
+            # bersifat non-terminating (tidak tertangkap try/catch) sehingga retry
+            # tidak jalan dan fungsi mengaku sukses padahal tulisan gagal.
+            if (Test-Path $Path) { Copy-Item $Path "$Path.bak" -Force -ErrorAction Stop }
+            Move-Item $tmp $Path -Force -ErrorAction Stop
             return $true
         } catch { Start-Sleep -Milliseconds 100 }
     }
