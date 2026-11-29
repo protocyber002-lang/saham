@@ -80,6 +80,14 @@ $Global:Config = @{
     BuildWaitMinutes  = 30.0      # Waktu tunggu bangunan (menit, lama)
     BuildSellMarkupPct = 50.0     # Markup harga jual rumah (50%)
 
+    # --- PASAR RUMAH (Fase C-2) ---
+    TempoPasar                   = 1.0    # pengali interval pasar (60 = 1 jam pasar = 1 menit nyata)
+    PasarRumah_DecayPersenPerJam = 2.0    # penurunan harga per jam tak laku (%)
+    PasarRumah_DecayLantaiPersen = 60.0   # lantai harga (% dari harga awal)
+    PasarRumah_PeluangBeliDiskon = 0.5    # peluang pembeli random per jam saat diskon maks
+    PasarRumah_PeluangBeliPenuh  = 0.05   # peluang pembeli random per jam di harga penuh
+    PasarRumah_PajakJualPersen   = 10.0   # pajak jual lewat pasar (%)
+
     # --- JENIS RUMAH (Developer Bangunan) ---
     # Cost = harga jual dasar. Wait = lama (tidak dipakai utk bangun baru, pekerja yg menentukan)
     HouseType21_Cost  = 500000.0

@@ -1,6 +1,7 @@
 # MarketEngine.ps1 - Entitas Tunggal Penggerak Harga Saham
 Set-StrictMode -Version 2.0
 . (Join-Path $PSScriptRoot "..\Modules\Storage.ps1")
+. (Join-Path $PSScriptRoot "..\Modules\HouseMarket.ps1")
 $Global:StockDataPath = Join-Path $PSScriptRoot '..\Data\stocks.json'
 $votesPath = Join-Path $PSScriptRoot '..\Data\stock_votes.json'
 $annPath = Join-Path $PSScriptRoot '..\Data\announcements.json'
@@ -229,7 +230,10 @@ while ($true) {
                 if ($votesChanged) { Save-StockVotes $votes }
             }
         } catch { Write-Log ("VOTE ERROR: " + $_.Exception.Message) }
-        
+
+        # Pasar rumah (Fase C-2): MarketEngine = pemilik tunggal house_market.json
+        try { Tick-PasarRumah } catch { Write-Log ("PASAR ERROR: " + $_.Exception.Message) }
+
         foreach ($s in $stocks) {
             if ($s.TrendTimeLeft -le 0) {
                 $s.Trend = Get-Random -Minimum 0 -Maximum 3

@@ -49,6 +49,14 @@ $GroupDefs = @(
         @{ K = 'AuctionDurationSec'; D = 'Durasi lelang (detik)' }
         @{ K = 'AuctionMaxMarkupPct'; D = 'Markup maksimum lelang (%)' }
     ) }
+    @{ Nama = "Pasar Rumah"; Baris = @(
+        @{ K = 'TempoPasar'; D = 'Tempo pasar (60 = 1 jam pasar = 1 menit nyata)' }
+        @{ K = 'PasarRumah_DecayPersenPerJam'; D = 'Turun harga per jam tak laku (%)' }
+        @{ K = 'PasarRumah_DecayLantaiPersen'; D = 'Lantai harga (% dari harga awal)' }
+        @{ K = 'PasarRumah_PeluangBeliDiskon'; D = 'Peluang pembeli random per jam saat diskon (0.5 = 50%)' }
+        @{ K = 'PasarRumah_PeluangBeliPenuh'; D = 'Peluang pembeli random per jam di harga penuh (0.05 = 5%)' }
+        @{ K = 'PasarRumah_PajakJualPersen'; D = 'Pajak jual lewat pasar (%)' }
+    ) }
     @{ Nama = "Sewa & Fasilitas"; Baris = @(
         @{ K = 'RentYieldPctPerHour'; D = 'Sewa dasar per jam (% nilai rumah)' }
         @{ K = 'Facility_Carport_Cost'; D = 'Carport: biaya pasang (Rp)' }
