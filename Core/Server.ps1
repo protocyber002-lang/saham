@@ -380,7 +380,19 @@ while ($listener.IsListening) {
                             $stocksObj = Read-JsonSafe $stocksPath $null
                             if ($null -ne $stocksObj) { foreach ($s in @($stocksObj)) { if ($s.Ticker -eq $ticker) { $tickerExists = $true; break } } }
                         }
-                        if (-not $tickerExists) {
+                        $isPlayerStock = $false
+                        if ($tickerExists) {
+                            foreach ($s in @($stocksObj)) {
+                                $ipP = $s.PSObject.Properties['IsPlayer']
+                                if ($s.Ticker -eq $ticker -and $null -ne $ipP -and $ipP.Value) { $isPlayerStock = $true; break }
+                            }
+                        }
+                        if ($isPlayerStock) {
+                            Write-Log -Tag "STOCK" -Level "WARN" -Message ("Vote hapus saham {0} ditolak - saham IPO pemain imun vote" -f $ticker)
+                            $respJson = '{"status":"error","message":"Saham IPO pemain imun vote - tidak bisa dihapus"}'
+                            $res.StatusCode = 403
+                        }
+                        elseif (-not $tickerExists) {
                             $respJson = '{"status":"error","message":"Saham tidak ditemukan"}'
                             $res.StatusCode = 404
                         }

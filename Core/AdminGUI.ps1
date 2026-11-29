@@ -57,6 +57,14 @@ $GroupDefs = @(
         @{ K = 'PasarRumah_PeluangBeliPenuh'; D = 'Peluang pembeli random per jam di harga penuh (0.05 = 5%)' }
         @{ K = 'PasarRumah_PajakJualPersen'; D = 'Pajak jual lewat pasar (%)' }
     ) }
+    @{ Nama = "Ekonomi Saham"; Baris = @(
+        @{ K = 'Saham_BiasWindowSec'; D = 'Jendela trade utk bias tren (detik)' }
+        @{ K = 'Saham_BiasMinTrader'; D = 'Min profil berbeda agar bias tren aktif' }
+        @{ K = 'Saham_BiasSkalaLembar'; D = 'Net lembar utk bias maksimum' }
+        @{ K = 'Saham_BiasMaxPctPerTick'; D = 'Bias maks per tick (% harga)' }
+        @{ K = 'Saham_DividenPct'; D = 'Fee dividen dari nilai beli saham IPO (%)' }
+        @{ K = 'Saham_DividenIntervalSec'; D = 'Interval pembagian dividen (detik)' }
+    ) }
     @{ Nama = "Sewa & Fasilitas"; Baris = @(
         @{ K = 'RentYieldPctPerHour'; D = 'Sewa dasar per jam (% nilai rumah)' }
         @{ K = 'Facility_Carport_Cost'; D = 'Carport: biaya pasang (Rp)' }

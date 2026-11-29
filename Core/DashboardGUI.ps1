@@ -35,6 +35,7 @@ $ColorGrid     = [System.Drawing.Color]::FromArgb(45, 45, 55)
 $Global:RootPath = Split-Path -Parent $PSScriptRoot
 . (Join-Path $Global:RootPath "Modules\Storage.ps1")
 . (Join-Path $Global:RootPath "Modules\HouseMarket.ps1")
+. (Join-Path $Global:RootPath "Modules\StockEconomy.ps1")
 $Global:ProfilesDir = Join-Path $Global:RootPath "Data\profiles"
 $Global:StocksPath  = Join-Path $Global:RootPath "Data\stocks.json"
 $Global:QueuePath   = Join-Path $Global:RootPath "Data\queue.json"
@@ -659,6 +660,11 @@ $flowSell.Controls.Add($btnSell1)
 $flowSell.Controls.Add($btnSell50)
 $flowSell.Controls.Add($btnSellTicker)
 $flowSell.Controls.Add($btnSellAll)
+
+$btnIpo = Create-FlowButton "IPO Perusahaan" $ColorSuccess
+$btnIpo.Size = New-Object System.Drawing.Size(300, 35)
+$btnIpo.Location = New-Object System.Drawing.Point(10, 350)
+$panelOverlay.Controls.Add($btnIpo)
 
 # =====================================================================
 # TAB 3: KERJA
@@ -2630,8 +2636,16 @@ function Do-Buy([int]$qty, [string]$tickerOverride = "") {
     if (-not $stock) { return $false }
     
     $cost = $stock.Price * $qty
-    if ($Global:GameState.Player.Money -ge $cost) {
-        $Global:GameState.Player.Money -= $cost
+    $isPlayer = $false
+    $ipP = $stock.PSObject.Properties['IsPlayer']
+    if ($null -ne $ipP -and $ipP.Value) { $isPlayer = $true }
+    $fee = 0.0
+    if ($isPlayer) { $fee = [Math]::Round($cost * ((Get-Cfg 'Saham_DividenPct' 5.0) / 100.0), 2) }
+    $total = $cost + $fee
+    if ($Global:GameState.Player.Money -ge $total) {
+        $Global:GameState.Player.Money -= $total
+        if ($fee -gt 0) { Send-DividendPool $target $fee | Out-Null }
+        Send-TradeLog (@{ Ticker = $target; Side = "BELI"; Qty = [double]$qty; Price = [double]$stock.Price; Trader = [string]$Global:ActiveProfileName }) | Out-Null
         if ($Global:GameState.PSObject.Properties.Name -notcontains 'Portfolio') {
             $Global:GameState | Add-Member -MemberType NoteProperty -Name "Portfolio" -Value (New-Object PSObject)
         }
@@ -2821,6 +2835,7 @@ function Do-Sell($qty) {
     if ($qty -gt 0) {
         $earn = $stock.Price * $qty
         $Global:GameState.Player.Money += $earn
+        Send-TradeLog (@{ Ticker = $Global:SelectedTicker; Side = "JUAL"; Qty = [double]$qty; Price = [double]$stock.Price; Trader = [string]$Global:ActiveProfileName }) | Out-Null
         $port.Shares -= $qty
         if ($port.Shares -eq 0) { $port.AvgPrice = 0 }
         Update-AllUI
@@ -2838,6 +2853,7 @@ function Do-SellGlobal() {
                 if ($s) {
                     $earn = $s.Price * $port.Shares
                     $Global:GameState.Player.Money += $earn
+                    Send-TradeLog (@{ Ticker = [string]$ticker; Side = "JUAL"; Qty = [double]$port.Shares; Price = [double]$s.Price; Trader = [string]$Global:ActiveProfileName }) | Out-Null
                     $totalEarn += $earn
                     $port.Shares = 0; $port.AvgPrice = 0
                 }
@@ -2846,6 +2862,152 @@ function Do-SellGlobal() {
     }
     Update-AllUI
     [System.Windows.Forms.MessageBox]::Show("Semua saham berhasil dijual. Total didapat: Rp " + ("{0:N2}" -f $totalEarn))
+}
+
+function Show-IpoDialog {
+    $form = New-Object System.Windows.Forms.Form
+    $form.Text = "IPO Perusahaan"
+    $form.ClientSize = New-Object System.Drawing.Size(340, 270)
+    $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+    $form.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterParent
+    $form.MaximizeBox = $false
+
+    $lblNama = New-Object System.Windows.Forms.Label
+    $lblNama.Text = "Nama perusahaan:"
+    $lblNama.Location = New-Object System.Drawing.Point(15, 15)
+    $lblNama.AutoSize = $true
+    $form.Controls.Add($lblNama)
+    $txtNama = New-Object System.Windows.Forms.TextBox
+    $txtNama.Location = New-Object System.Drawing.Point(15, 35)
+    $txtNama.Width = 310
+    $form.Controls.Add($txtNama)
+
+    $lblTicker = New-Object System.Windows.Forms.Label
+    $lblTicker.Text = "Ticker (3-6 huruf/angka):"
+    $lblTicker.Location = New-Object System.Drawing.Point(15, 65)
+    $lblTicker.AutoSize = $true
+    $form.Controls.Add($lblTicker)
+    $txtTicker = New-Object System.Windows.Forms.TextBox
+    $txtTicker.Location = New-Object System.Drawing.Point(15, 85)
+    $txtTicker.Width = 310
+    $form.Controls.Add($txtTicker)
+
+    $lblLembar = New-Object System.Windows.Forms.Label
+    $lblLembar.Text = "Jumlah lembar (100-100000):"
+    $lblLembar.Location = New-Object System.Drawing.Point(15, 115)
+    $lblLembar.AutoSize = $true
+    $form.Controls.Add($lblLembar)
+    $txtLembar = New-Object System.Windows.Forms.TextBox
+    $txtLembar.Location = New-Object System.Drawing.Point(15, 135)
+    $txtLembar.Width = 310
+    $txtLembar.Text = "1000"
+    $form.Controls.Add($txtLembar)
+
+    $lblHarga = New-Object System.Windows.Forms.Label
+    $lblHarga.Text = "Harga papan per lembar (Rp):"
+    $lblHarga.Location = New-Object System.Drawing.Point(15, 165)
+    $lblHarga.AutoSize = $true
+    $form.Controls.Add($lblHarga)
+    $txtHarga = New-Object System.Windows.Forms.TextBox
+    $txtHarga.Location = New-Object System.Drawing.Point(15, 185)
+    $txtHarga.Width = 310
+    $form.Controls.Add($txtHarga)
+
+    $btnOk = New-Object System.Windows.Forms.Button
+    $btnOk.Text = "Daftarkan"
+    $btnOk.Size = New-Object System.Drawing.Size(110, 30)
+    $btnOk.Location = New-Object System.Drawing.Point(15, 222)
+    $form.Controls.Add($btnOk)
+    $btnBatal = New-Object System.Windows.Forms.Button
+    $btnBatal.Text = "Batal"
+    $btnBatal.Size = New-Object System.Drawing.Size(110, 30)
+    $btnBatal.Location = New-Object System.Drawing.Point(140, 222)
+    $form.Controls.Add($btnBatal)
+
+    $btnOk.Add_Click({
+        $nama = $txtNama.Text.Trim()
+        $tk = ($txtTicker.Text.ToUpper()) -replace '[^A-Z0-9]', ''
+        $lembar = 0
+        try { $lembar = [int]$txtLembar.Text.Trim() } catch { $lembar = 0 }
+        $harga = 0.0
+        try { $harga = [double]$txtHarga.Text.Trim() } catch { $harga = 0.0 }
+        if ($nama -eq "") { [System.Windows.Forms.MessageBox]::Show("Nama perusahaan wajib diisi."); return }
+        if ($tk.Length -lt 3 -or $tk.Length -gt 6) { [System.Windows.Forms.MessageBox]::Show("Ticker harus 3-6 huruf/angka."); return }
+        if ($lembar -lt 100 -or $lembar -gt 100000) { [System.Windows.Forms.MessageBox]::Show("Lembar harus 100-100000."); return }
+        if ($harga -le 0) { [System.Windows.Forms.MessageBox]::Show("Harga papan harus lebih dari 0."); return }
+        $txtTicker.Text = $tk
+        $form.DialogResult = [System.Windows.Forms.DialogResult]::OK
+        $form.Close()
+    })
+    $btnBatal.Add_Click({ $form.DialogResult = [System.Windows.Forms.DialogResult]::Cancel; $form.Close() })
+
+    $result = $form.ShowDialog()
+    if ($result -ne [System.Windows.Forms.DialogResult]::OK) { return $null }
+    $lembar = 0
+    try { $lembar = [int]$txtLembar.Text.Trim() } catch { $lembar = 0 }
+    $harga = 0.0
+    try { $harga = [double]$txtHarga.Text.Trim() } catch { $harga = 0.0 }
+    return @{ Name = [string]$txtNama.Text.Trim(); Ticker = [string]$txtTicker.Text; Shares = $lembar; Harga = $harga }
+}
+
+function Start-IpoDialog {
+    if ($null -eq $Global:GameState) { return }
+    $prof = [string]$Global:ActiveProfileName
+    if ($prof -eq "") { return }
+    $companies = @(Get-Companies)
+    foreach ($c in $companies) {
+        $op = $c.PSObject.Properties['Owner']
+        if ($null -ne $op -and [string]$op.Value -ieq $prof) {
+            [System.Windows.Forms.MessageBox]::Show(("Profil ini sudah punya perusahaan terdaftar ({0}). Hanya 1 IPO per profil." -f ([string]$c.Ticker)))
+            return
+        }
+    }
+    $ipo = Show-IpoDialog
+    if ($null -eq $ipo) { return }
+    $tk = ([string]$ipo.Ticker).ToUpper()
+    $dup = $false
+    foreach ($c in $companies) { if ([string]$c.Ticker -eq $tk) { $dup = $true; break } }
+    if (-not $dup) {
+        foreach ($st in (Load-StocksData)) { if ([string]$st.Ticker -eq $tk) { $dup = $true; break } }
+    }
+    if ($dup) { [System.Windows.Forms.MessageBox]::Show("Ticker sudah dipakai saham lain. Pilih ticker lain."); return }
+    if (Send-IpoRequest (@{ Profile = $prof; Ticker = $tk; Name = [string]$ipo.Name; Shares = [double]$ipo.Shares; Harga = [double]$ipo.Harga })) {
+        [System.Windows.Forms.MessageBox]::Show(("Permintaan IPO {0} dikirim - MarketEngine memprosesnya dalam beberapa detik; saham muncul di daftar setelah itu." -f $tk))
+    } else {
+        [System.Windows.Forms.MessageBox]::Show("Gagal menulis antrian permintaan (ipo_requests.json). Coba lagi.")
+    }
+}
+
+function Process-DividendPayout {
+    if ($Global:ActiveProfileName -eq "" -or $null -eq $Global:GameState) { return }
+    try {
+        $ok = Invoke-WithFileLock -Path "$Global:DivPayoutsPath.lock" -TimeoutMs 2000 -ScriptBlock {
+            $fresh = @(Get-DividendPayouts)
+            $changed = $false
+            foreach ($p in $fresh) {
+                $stP = $p.PSObject.Properties['Status']
+                if ($null -eq $stP -or [string]$stP.Value -ne "Menunggu") { continue }
+                $oP = $p.PSObject.Properties['Owner']
+                if ($null -eq $oP -or [string]$oP.Value -ine $Global:ActiveProfileName) { continue }
+                $nom = 0.0
+                $nP = $p.PSObject.Properties['Nominal']
+                if ($null -ne $nP) { try { $nom = [double]$nP.Value } catch { $nom = 0.0 } }
+                $Global:GameState.Player.Money += $nom
+                Add-WorkStat 'DividenIncome' $nom
+                $p | Add-Member -MemberType NoteProperty -Name Status -Value "Lunas" -Force
+                $changed = $true
+                $tk = ""
+                $tP = $p.PSObject.Properties['Ticker']
+                if ($null -ne $tP) { $tk = [string]$tP.Value }
+                Write-Host ("[SAHAM] Dividen Rp {0:N0} dari {1} masuk ke profil {2}" -f $nom, $tk, $Global:ActiveProfileName) -ForegroundColor Green
+            }
+            if ($changed) { return (Save-DividendPayouts $fresh) }
+            return $true
+        }
+        if ($ok) { Update-AllUI }
+    } catch {
+        Write-Host ("[SAHAM][ERROR] Proses dividen: " + $_.Exception.Message) -ForegroundColor Red
+    }
 }
 
 # --- EVENT HANDLERS ---
@@ -2860,6 +3022,7 @@ $btnSell1.Add_Click({ Do-Sell 1 })
 $btnSell50.Add_Click({ Do-Sell -1 })
 $btnSellTicker.Add_Click({ Do-Sell 0 })
 $btnSellAll.Add_Click({ Do-SellGlobal })
+$btnIpo.Add_Click({ Start-IpoDialog })
 
 $dgvStocks.Add_SelectionChanged({ Update-Chart })
 
@@ -2871,6 +3034,7 @@ $timer.Add_Tick({
         Process-WebQueue
         Process-HousePayout
         Process-HouseBuyer
+        Process-DividendPayout
         $rate = [double]$Global:GameState.Sectors.Clicker.AutoRate
         $buff = 1.0
         
