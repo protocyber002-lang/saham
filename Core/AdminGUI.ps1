@@ -142,6 +142,25 @@ function Add-AdminAnnounce($msg) {
     } catch { }
 }
 
+function Test-AdminProfileLock($name) {
+    $lp = Join-Path $AdminProfilesDir ($name + ".lock")
+    if (-not (Test-Path $lp)) { return $null }
+    try {
+        $raw = [System.IO.File]::ReadAllText($lp, [System.Text.Encoding]::UTF8).Trim()
+        $lockPid = 0
+        [int]::TryParse((($raw -split '\|')[0]), [ref]$lockPid) | Out-Null
+        if ($lockPid -gt 0) {
+            try {
+                if ($null -ne (Get-Process -Id $lockPid -ErrorAction Stop)) { return @{ Pid = $lockPid } }
+            } catch { }
+        }
+        Remove-Item $lp -Force -ErrorAction SilentlyContinue
+    } catch {
+        Remove-Item $lp -Force -ErrorAction SilentlyContinue
+    }
+    return $null
+}
+
 function Fill-Boxes {
     $ov = Get-OverrideKeys
     foreach ($k in $Global:AdminBoxes.Keys) {
@@ -383,6 +402,134 @@ foreach ($g in $GroupDefs) {
     }
 }
 
+$pageProfil = New-Object System.Windows.Forms.TabPage
+$pageProfil.Text = "Profil"
+$pageProfil.BackColor = $ColorPanel
+$tabs.TabPages.Add($pageProfil)
+
+$lblProfilNote = New-Object System.Windows.Forms.Label
+$lblProfilNote.Text = "Profil baru HANYA dibuat via TUI (Start-Game.ps1 -> [N] Profil baru). Web hanya untuk login/pairing.\r\nSatu profil hanya bisa dibuka di satu window (TUI/GUI) - dijaga profile lock."
+$lblProfilNote.Font = New-Object System.Drawing.Font("Segoe UI", 8)
+$lblProfilNote.ForeColor = [System.Drawing.Color]::Gray
+$lblProfilNote.Location = New-Object System.Drawing.Point(15, 12)
+$lblProfilNote.AutoSize = $true
+$pageProfil.Controls.Add($lblProfilNote)
+
+$lvwProfiles = New-Object System.Windows.Forms.ListView
+$lvwProfiles.View = [System.Windows.Forms.View]::Details
+$lvwProfiles.FullRowSelect = $true
+$lvwProfiles.HideSelection = $true
+$lvwProfiles.Location = New-Object System.Drawing.Point(15, 48)
+$lvwProfiles.Size = New-Object System.Drawing.Size(660, 330)
+[void]$lvwProfiles.Columns.Add("Nama", 150)
+[void]$lvwProfiles.Columns.Add("Level", 60)
+[void]$lvwProfiles.Columns.Add("Cash (Rp)", 130)
+[void]$lvwProfiles.Columns.Add("Terakhir Simpan", 150)
+[void]$lvwProfiles.Columns.Add("Status", 160)
+$pageProfil.Controls.Add($lvwProfiles)
+
+$btnProfilRefresh = New-Object System.Windows.Forms.Button
+$btnProfilRefresh.Text = "Muat Ulang Profil"
+$btnProfilRefresh.Location = New-Object System.Drawing.Point(15, 392)
+$btnProfilRefresh.Size = New-Object System.Drawing.Size(150, 30)
+$btnProfilRefresh.BackColor = $ColorAccent
+$btnProfilRefresh.ForeColor = [System.Drawing.Color]::White
+$btnProfilRefresh.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$pageProfil.Controls.Add($btnProfilRefresh)
+
+$btnProfilDelete = New-Object System.Windows.Forms.Button
+$btnProfilDelete.Text = "Hapus Profil"
+$btnProfilDelete.Location = New-Object System.Drawing.Point(175, 392)
+$btnProfilDelete.Size = New-Object System.Drawing.Size(150, 30)
+$btnProfilDelete.BackColor = [System.Drawing.Color]::FromArgb(180, 60, 60)
+$btnProfilDelete.ForeColor = [System.Drawing.Color]::White
+$btnProfilDelete.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$pageProfil.Controls.Add($btnProfilDelete)
+
+$lblProfilInfo = New-Object System.Windows.Forms.Label
+$lblProfilInfo.Text = ""
+$lblProfilInfo.Font = New-Object System.Drawing.Font("Segoe UI", 9)
+$lblProfilInfo.ForeColor = $ColorWarn
+$lblProfilInfo.Location = New-Object System.Drawing.Point(15, 428)
+$lblProfilInfo.AutoSize = $true
+$pageProfil.Controls.Add($lblProfilInfo)
+
+function Update-ProfilTabUI {
+    $lvwProfiles.Items.Clear()
+    $profCount = 0
+    if (Test-Path $AdminProfilesDir) {
+        foreach ($f in (Get-ChildItem $AdminProfilesDir -Filter "*.json" -File -ErrorAction SilentlyContinue)) {
+            $profCount++
+            $money = 0.0
+            $lvl = 1
+            $lastStr = "-"
+            try {
+                $raw = [System.IO.File]::ReadAllText($f.FullName, [System.Text.Encoding]::UTF8) -replace "^\uFEFF", ""
+                if (-not [string]::IsNullOrWhiteSpace($raw)) {
+                    $d = $raw | ConvertFrom-Json
+                    if ($d.Player -and $null -ne $d.Player.Money) { $money = [double]$d.Player.Money }
+                    if ($d.Sectors -and $d.Sectors.Clicker -and $d.Sectors.Clicker.Level) { $lvl = [int]$d.Sectors.Clicker.Level }
+                    if ($d.Meta -and $d.Meta.LastSaveUtc) {
+                        try {
+                            $t = [DateTime]::Parse([string]$d.Meta.LastSaveUtc, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind)
+                            $lastStr = $t.ToLocalTime().ToString("yyyy-MM-dd HH:mm")
+                        } catch { }
+                    }
+                }
+            } catch { }
+            $lock = Test-AdminProfileLock $f.BaseName
+            $status = "Bebas"
+            if ($lock) { $status = ("TERKUNCI (PID {0})" -f $lock.Pid) }
+            $item = New-Object System.Windows.Forms.ListViewItem($f.BaseName)
+            [void]$item.SubItems.Add([string]$lvl)
+            [void]$item.SubItems.Add(("{0:N2}" -f $money))
+            [void]$item.SubItems.Add($lastStr)
+            [void]$item.SubItems.Add($status)
+            if ($lock) { $item.ForeColor = $ColorWarn }
+            [void]$lvwProfiles.Items.Add($item)
+        }
+    }
+    $threshold = 0
+    if ($profCount -ge 1) { $threshold = [Math]::Ceiling(0.51 * $profCount) }
+    $lblProfilInfo.Text = "Profil terdaftar: $profCount  |  Syarat hapus saham: $threshold suara (51%)"
+}
+
+$btnProfilRefresh.Add_Click({ Update-ProfilTabUI })
+
+$btnProfilDelete.Add_Click({
+    $sel = $lvwProfiles.SelectedItems
+    if (-not $sel -or @($sel).Count -eq 0) { [void][System.Windows.Forms.MessageBox]::Show("Pilih profil dulu di daftar."); return }
+    $name = $sel[0].Text
+    $lock = Test-AdminProfileLock $name
+    if ($lock) {
+        [void][System.Windows.Forms.MessageBox]::Show(("Profil '{0}' sedang berjalan (PID {1}). Tutup dulu window TUI/GUI-nya sebelum menghapus." -f $name, $lock.Pid))
+        return
+    }
+    $ans = [System.Windows.Forms.MessageBox]::Show(("Hapus profil '{0}' secara permanen? File save + .bak akan dihapus. Jumlah profil memengaruhi syarat hapus saham (51%)." -f $name), "Konfirmasi Hapus", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
+    if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+    $lock2 = Test-AdminProfileLock $name
+    if ($lock2) {
+        [void][System.Windows.Forms.MessageBox]::Show(("Profil '{0}' baru saja terkunci (PID {1}). Penghapusan dibatalkan." -f $name, $lock2.Pid))
+        Update-ProfilTabUI
+        return
+    }
+    $removed = $false
+    foreach ($ext in @(".json", ".json.bak", ".json.tmp")) {
+        $p = Join-Path $AdminProfilesDir ($name + $ext)
+        if (Test-Path $p) {
+            try { Remove-Item $p -Force -ErrorAction Stop; $removed = $true } catch { }
+        }
+    }
+    if ($removed) {
+        Add-AdminAnnounce ("Profil '{0}' dihapus via AdminGUI" -f $name)
+        Update-ProfilTabUI
+        Update-StockVotesUI
+        [void][System.Windows.Forms.MessageBox]::Show(("Profil '{0}' dihapus." -f $name))
+    } else {
+        [void][System.Windows.Forms.MessageBox]::Show("Gagal menghapus file profil (bisa karena file terkunci proses lain).")
+    }
+})
+
 $panelBottom = New-Object System.Windows.Forms.Panel
 $panelBottom.Location = New-Object System.Drawing.Point(12, 544)
 $panelBottom.Size = New-Object System.Drawing.Size(700, 50)
@@ -513,8 +660,12 @@ $stockTimer.Add_Tick({
 })
 $stockTimer.Start()
 
+$tabs.Add_SelectedIndexChanged({
+    try { if ($null -ne $pageProfil -and $tabs.SelectedTab -eq $pageProfil) { Update-ProfilTabUI } } catch { }
+})
+
 $btnReload = Create-AdminButton "Muat Ulang" 0 120 $ColorAccent
-$btnReload.Add_Click({ Reload-Config; Update-StockTabUI })
+$btnReload.Add_Click({ Reload-Config; Update-StockTabUI; Update-ProfilTabUI })
 $panelBottom.Controls.Add($btnReload)
 
 $btnSave = Create-AdminButton "Simpan" 130 120 $ColorSuccess
