@@ -68,13 +68,8 @@ $Global:AdminBoxes = @{}
 function Get-OverrideKeys {
     $set = @{}
     try {
-        if (Test-Path $AdminWorkCfgPath) {
-            $raw = [System.IO.File]::ReadAllText($AdminWorkCfgPath)
-            if (-not [string]::IsNullOrWhiteSpace($raw)) {
-                $wc = $raw -replace "^\uFEFF", "" | ConvertFrom-Json
-                foreach ($p in $wc.PSObject.Properties) { $set[$p.Name] = $true }
-            }
-        }
+        $wc = Read-JsonSafe $AdminWorkCfgPath $null
+        if ($null -ne $wc) { foreach ($p in $wc.PSObject.Properties) { $set[$p.Name] = $true } }
     } catch { }
     return $set
 }
@@ -92,16 +87,8 @@ function Convert-AdminNumber([string]$txt) {
 }
 
 function Save-WorkConfig([hashtable]$obj) {
-    $lastErr = $null
-    for ($i = 0; $i -lt 10; $i++) {
-        try {
-            $tmp = $AdminWorkCfgPath + ".tmp"
-            ConvertTo-Json -InputObject $obj -Depth 3 | Set-Content $tmp -Encoding UTF8
-            Move-Item $tmp $AdminWorkCfgPath -Force
-            return
-        } catch { $lastErr = $_; Start-Sleep -Milliseconds 100 }
-    }
-    [System.Windows.Forms.MessageBox]::Show(("Gagal menulis file: " + $lastErr.Exception.Message))
+    if (Write-JsonSafe $AdminWorkCfgPath $obj 3) { return }
+    [System.Windows.Forms.MessageBox]::Show("Gagal menulis work_config.json setelah 10 percobaan (file mungkin terkunci proses lain).")
 }
 
 function Read-AdminStocksRaw {
@@ -128,17 +115,12 @@ function Get-AdminStocks {
 
 function Add-AdminAnnounce($msg) {
     try {
-        $items = @()
-        if (Test-Path $AdminAnnouncePath) {
-            $raw = [System.IO.File]::ReadAllText($AdminAnnouncePath) -replace "^\uFEFF", ""
-            if (-not [string]::IsNullOrWhiteSpace($raw)) { try { $items = @($raw | ConvertFrom-Json) } catch { $items = @() } }
-        }
+        $items = Read-JsonSafe $AdminAnnouncePath @()
+        if ($null -eq $items) { $items = @() }
+        $items = @($items)
         $items += @{ Time = [DateTime]::UtcNow.ToString("o"); Message = $msg }
         while (@($items).Count -gt 50) { $items = @($items[1..(@($items).Count - 1)]) }
-        $tmp = "$AdminAnnouncePath.tmp"
-        [System.IO.File]::WriteAllText($tmp, ($items | ConvertTo-Json -Depth 4 -Compress), (New-Object System.Text.UTF8Encoding($false)))
-        if (Test-Path $AdminAnnouncePath) { Remove-Item $AdminAnnouncePath -Force -ErrorAction SilentlyContinue }
-        Move-Item $tmp $AdminAnnouncePath -Force
+        Write-JsonSafe $AdminAnnouncePath $items 4 | Out-Null
     } catch { }
 }
 

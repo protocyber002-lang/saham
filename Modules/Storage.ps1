@@ -1,7 +1,6 @@
 # Storage.ps1 - Fondasi I/O JSON aman utk semua file data (Fase A)
 # Pola: tulis atomik (.tmp + Move-Item) + retry, baca dgn fallback .bak,
 # kunci file singkat utk read-modify-write antar-proses.
-Set-StrictMode -Version 2.0
 
 function Write-JsonSafe {
     param([string]$Path, $Object, [int]$Depth = 5)
@@ -20,28 +19,32 @@ function Write-JsonSafe {
 
 function Read-JsonSafe {
     param([string]$Path, $Default = $null, $Validator = $null)
-    if (-not (Test-Path $Path)) { return $Default }
+    if (-not (Test-Path $Path)) { return ,$Default }
     $raw = ""
     try { $raw = [System.IO.File]::ReadAllText($Path, [System.Text.Encoding]::UTF8) } catch { $raw = "" }
-    if ([string]::IsNullOrWhiteSpace($raw)) { return $Default }
+    if ([string]::IsNullOrWhiteSpace($raw)) { return ,$Default }
     $parsed = $null
     try {
-        $parsed = ($raw -replace "^\uFEFF", "") | ConvertFrom-Json
+        $clean = $raw -replace "^\uFEFF", ""
+        $parsed = ConvertFrom-Json -InputObject $clean
+        if ($null -eq $parsed -and $clean.Trim() -eq "[]") { $parsed = @() }
         if ($null -ne $Validator -and -not (& $Validator $parsed)) { $parsed = $null }
     } catch { $parsed = $null }
-    if ($null -ne $parsed) { return $parsed }
+    if ($null -ne $parsed) { return ,$parsed }
     $bakPath = "$Path.bak"
     if (Test-Path $bakPath) {
         try {
             $rawBak = [System.IO.File]::ReadAllText($bakPath, [System.Text.Encoding]::UTF8)
             if (-not [string]::IsNullOrWhiteSpace($rawBak)) {
-                $parsed = ($rawBak -replace "^\uFEFF", "") | ConvertFrom-Json
+                $cleanBak = $rawBak -replace "^\uFEFF", ""
+                $parsed = ConvertFrom-Json -InputObject $cleanBak
+                if ($null -eq $parsed -and $cleanBak.Trim() -eq "[]") { $parsed = @() }
                 if ($null -ne $Validator -and -not (& $Validator $parsed)) { $parsed = $null }
-                if ($null -ne $parsed) { return $parsed }
+                if ($null -ne $parsed) { return ,$parsed }
             }
         } catch { }
     }
-    return $null
+    return ,$null
 }
 
 function Invoke-WithFileLock {
