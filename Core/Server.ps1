@@ -359,7 +359,7 @@ while ($listener.IsListening) {
                         Save-Devices $devs
                         $respJson = @{ status = "ok"; profile = $profName } | ConvertTo-Json -Compress
                     } else {
-                        $respJson = @{ status = "error"; message = "Profil tidak ditemukan" } | ConvertTo-Json -Compress
+                        $respJson = @{ status = "error"; message = "Profil tidak ditemukan. Pendaftaran profil baru hanya via TUI (Start-Game.ps1 -> [N] Profil baru)." } | ConvertTo-Json -Compress
                         $res.StatusCode = 404
                     }
                 }
