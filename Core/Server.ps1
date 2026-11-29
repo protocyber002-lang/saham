@@ -218,13 +218,14 @@ while ($listener.IsListening) {
                 if (Test-Path $profDir) {
                     foreach ($f in Get-ChildItem $profDir -Filter "*.json") {
                         try {
-                            $raw = [System.IO.File]::ReadAllText($f.FullName) -replace "^\uFEFF", ""
-                            $d = $raw | ConvertFrom-Json
-                            $money = 0
-                            $lvl = 1
-                            if ($d.Player -and $null -ne $d.Player.Money) { $money = $d.Player.Money }
-                            if ($d.Sectors -and $d.Sectors.Clicker -and $d.Sectors.Clicker.Level) { $lvl = $d.Sectors.Clicker.Level }
-                            $list += @{ name = $f.BaseName; money = $money; level = $lvl }
+                            $d = Read-JsonSafe $f.FullName $null
+                            if ($null -ne $d) {
+                                $money = 0
+                                $lvl = 1
+                                if ($d.Player -and $null -ne $d.Player.Money) { $money = $d.Player.Money }
+                                if ($d.Sectors -and $d.Sectors.Clicker -and $d.Sectors.Clicker.Level) { $lvl = $d.Sectors.Clicker.Level }
+                                $list += @{ name = $f.BaseName; money = $money; level = $lvl }
+                            }
                         } catch { }
                     }
                 }

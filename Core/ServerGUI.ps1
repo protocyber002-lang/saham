@@ -3,6 +3,7 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
+. (Join-Path $root "Modules\Storage.ps1")
 $form = New-Object System.Windows.Forms.Form
 $form.Text = "ClickTycoonIdle - Server Monitor"
 $form.Size = New-Object System.Drawing.Size(800, 600)
@@ -57,8 +58,8 @@ $timer.Add_Tick({
     $devsPath = Join-Path $root "Data\devices.json"
     if (Test-Path $devsPath) {
         try {
-            $rawDevs = [System.IO.File]::ReadAllText($devsPath)
-            $devs = $rawDevs | ConvertFrom-Json
+            $devs = Read-JsonSafe $devsPath $null
+            if ($null -eq $devs) { return }
             $dt = New-Object System.Data.DataTable
             $dt.Columns.Add("Nama Device") | Out-Null
             $dt.Columns.Add("Status") | Out-Null

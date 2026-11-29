@@ -33,6 +33,7 @@ $ColorGrid     = [System.Drawing.Color]::FromArgb(45, 45, 55)
 
 # --- VARIABEL GLOBAL ---
 $Global:RootPath = Split-Path -Parent $PSScriptRoot
+. (Join-Path $Global:RootPath "Modules\Storage.ps1")
 $Global:ProfilesDir = Join-Path $Global:RootPath "Data\profiles"
 $Global:StocksPath  = Join-Path $Global:RootPath "Data\stocks.json"
 $Global:QueuePath   = Join-Path $Global:RootPath "Data\queue.json"
@@ -119,11 +120,8 @@ function Unlock-GuiProfile {
 function Load-GameData {
     if ($Global:ProfilePath -ne "" -and (Test-Path $Global:ProfilePath)) {
         try {
-            $fs = [System.IO.File]::Open($Global:ProfilePath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
-            $reader = New-Object System.IO.StreamReader($fs)
-            $raw = $reader.ReadToEnd()
-            $reader.Close(); $fs.Close()
-            $Global:GameState = $raw | ConvertFrom-Json
+            $gs = Read-JsonSafe $Global:ProfilePath $null
+            if ($null -ne $gs) { $Global:GameState = $gs }
         } catch {}
     }
 }
@@ -132,8 +130,7 @@ function Save-GameData {
     if ($null -ne $Global:GameState -and $Global:ProfilePath -ne "") {
         try {
             $Global:GameState.Meta.LastSaveUtc = [DateTime]::UtcNow.ToString('o')
-            $json = $Global:GameState | ConvertTo-Json -Depth 10 -Compress
-            [System.IO.File]::WriteAllText($Global:ProfilePath, $json, [System.Text.Encoding]::UTF8)
+            Write-JsonSafe $Global:ProfilePath $Global:GameState 10 | Out-Null
         } catch {}
     }
 }
@@ -144,17 +141,11 @@ $Global:EngineCheckCounter = 0
 
 function Load-StocksData {
     if ($null -ne $Global:StocksCache -and ([DateTime]::Now - $Global:StocksCacheTime).TotalMilliseconds -lt 900) { return $Global:StocksCache }
-    if (Test-Path $Global:StocksPath) {
-        try {
-            $fs = [System.IO.File]::Open($Global:StocksPath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
-            $reader = New-Object System.IO.StreamReader($fs)
-            $raw = $reader.ReadToEnd()
-            $reader.Close(); $fs.Close()
-            $parsed = $raw | ConvertFrom-Json
-            $Global:StocksCache = $parsed
-            $Global:StocksCacheTime = [DateTime]::Now
-            return $parsed
-        } catch { return @() }
+    $parsed = Read-JsonSafe $Global:StocksPath $null
+    if ($null -ne $parsed) {
+        $Global:StocksCache = $parsed
+        $Global:StocksCacheTime = [DateTime]::Now
+        return $parsed
     }
     return @()
 }
@@ -1635,26 +1626,14 @@ function Get-FacilityDefs {
 }
 
 function Get-HouseMarket {
-    try {
-        if (-not (Test-Path $Global:HouseMarketPath)) { return @() }
-        $raw = [System.IO.File]::ReadAllText($Global:HouseMarketPath)
-        if ([string]::IsNullOrWhiteSpace($raw)) { return @() }
-        $parsed = $raw -replace "^\uFEFF", "" | ConvertFrom-Json
-        return @($parsed)
-    } catch { return @() }
+    $parsed = Read-JsonSafe $Global:HouseMarketPath $null
+    if ($null -eq $parsed) { return @() }
+    return @($parsed)
 }
 
 function Save-HouseMarket($list) {
-    $lastErr = $null
-    for ($i = 0; $i -lt 10; $i++) {
-        try {
-            $tmp = $Global:HouseMarketPath + ".tmp"
-            ConvertTo-Json -InputObject @($list) -Depth 5 -Compress | Set-Content $tmp -Encoding UTF8
-            Move-Item $tmp $Global:HouseMarketPath -Force
-            return
-        } catch { $lastErr = $_; Start-Sleep -Milliseconds 100 }
-    }
-    Write-Host ("[PASAR][ERROR] Gagal menulis Data\house_market.json: " + $lastErr.Exception.Message) -ForegroundColor Red
+    if (Write-JsonSafe $Global:HouseMarketPath @($list) 5) { return }
+    Write-Host "[PASAR][ERROR] Gagal menulis Data\house_market.json setelah 10 percobaan" -ForegroundColor Red
 }
 
 function Add-HouseMarketListing($h, $price) {
@@ -2377,9 +2356,9 @@ function Update-AnnounceUI {
             $mt = (Get-Item $Global:AnnouncePath).LastWriteTimeUtc.Ticks
             if ($mt -ne $Global:AnnounceStamp) {
                 $Global:AnnounceStamp = $mt
-                $raw = [System.IO.File]::ReadAllText($Global:AnnouncePath) -replace "^\uFEFF", ""
-                $items = @()
-                if (-not [string]::IsNullOrWhiteSpace($raw)) { try { $items = @($raw | ConvertFrom-Json) } catch { $items = @() } }
+                $items = Read-JsonSafe $Global:AnnouncePath @()
+                if ($null -eq $items) { $items = @() }
+                $items = @($items)
                 $lines = @()
                 $start = [Math]::Max(0, @($items).Count - 6)
                 for ($i = $start; $i -lt @($items).Count; $i++) {
@@ -2558,38 +2537,27 @@ function Do-Buy([int]$qty, [string]$tickerOverride = "") {
 function Add-Receipt($id, $status, $message) {
     try {
         $receipts = @()
-        try {
+        $rObj = Read-JsonSafe $Global:ReceiptsPath $null
+        if ($null -eq $rObj) {
             if (Test-Path $Global:ReceiptsPath) {
-                $rawR = [System.IO.File]::ReadAllText($Global:ReceiptsPath)
-                if (-not [string]::IsNullOrWhiteSpace($rawR)) {
-                    try { $receipts = @($rawR -replace "^\uFEFF", "" | ConvertFrom-Json) } catch { $receipts = @() }
-                }
+                Write-Host "[WEB BELI][WARN] Gagal baca receipts.json (lanjut dgn daftar baru)" -ForegroundColor Yellow
             }
-        } catch {
-            Write-Host ("[WEB BELI][WARN] Gagal baca receipts.json (lanjut dgn daftar baru): " + $_.Exception.Message) -ForegroundColor Yellow
-            $receipts = @()
-        }
-        $cutoff = [DateTime]::UtcNow.AddMinutes(-15).ToString('o')
+        } else { $receipts = @($rObj) }
+        $cutoffDt = [DateTime]::UtcNow.AddMinutes(-15)
         $kept = @()
         foreach ($r in $receipts) {
             $rId = $r.PSObject.Properties['Id']
             if ($null -ne $rId -and $rId.Value -eq $id) { continue }
-            $tProp = $r.PSObject.Properties['Time']
-            if ($null -ne $tProp -and $tProp.Value -and ([string]$tProp.Value) -ge $cutoff) { $kept += $r }
+            $tVal = $null
+            try { $tVal = [DateTime]$r.PSObject.Properties['Time'].Value } catch { }
+            if ($null -ne $tVal -and $tVal.ToUniversalTime() -ge $cutoffDt) { $kept += $r }
         }
         $receipts = @($kept)
         $receipts += @{ Id = $id; Status = $status; Message = $message; Time = [DateTime]::UtcNow.ToString('o') }
         if ($receipts.Count -gt 50) { $receipts = @($receipts | Select-Object -Last 50) }
-        $lastErr = $null
-        for ($i = 0; $i -lt 10; $i++) {
-            try {
-                $tmp = $Global:ReceiptsPath + ".tmp"
-                ConvertTo-Json -InputObject @($receipts) -Depth 5 -Compress | Set-Content $tmp -Encoding UTF8
-                Move-Item $tmp $Global:ReceiptsPath -Force
-                return
-            } catch { $lastErr = $_; Start-Sleep -Milliseconds 100 }
+        if (-not (Write-JsonSafe $Global:ReceiptsPath @($receipts) 5)) {
+            Write-Host ("[WEB BELI][ERROR] GAGAL menulis kuitansi " + $id + " setelah 10 percobaan") -ForegroundColor Red
         }
-        Write-Host ("[WEB BELI][ERROR] GAGAL menulis kuitansi " + $id + ": " + $lastErr.Exception.Message) -ForegroundColor Red
     } catch {
         Write-Host ("[WEB BELI][ERROR] Add-Receipt exception: " + $_.Exception.Message) -ForegroundColor Red
     }
@@ -2601,14 +2569,7 @@ function Get-OrderId($o) {
 }
 
 function Write-QueueSafe($orders) {
-    for ($i = 0; $i -lt 3; $i++) {
-        try {
-            if ($orders.Count -eq 0) { "[]" | Set-Content $Global:QueuePath -Encoding UTF8 }
-            else { ConvertTo-Json -InputObject @($orders) -Depth 5 -Compress | Set-Content $Global:QueuePath -Encoding UTF8 }
-            return $true
-        } catch { Start-Sleep -Milliseconds 50 }
-    }
-    return $false
+    return (Write-JsonSafe $Global:QueuePath @($orders) 5)
 }
 
 function Enter-QueueLock {
@@ -2625,15 +2586,13 @@ function Process-WebQueue {
     $lockFs = Enter-QueueLock
     if ($null -eq $lockFs) { Write-Host "[WEB BELI][WARN] Kunci antrian tidak tersedia (tunggu 3 detik habis) - tick ini dilewati" -ForegroundColor Yellow; return }
     try {
-        if (-not (Test-Path $Global:QueuePath)) { return }
-        $fs = [System.IO.File]::Open($Global:QueuePath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
-        $reader = New-Object System.IO.StreamReader($fs)
-        $raw = $reader.ReadToEnd()
-        $reader.Close(); $fs.Close()
-        if ([string]::IsNullOrWhiteSpace($raw)) { return }
+        $parsed = Read-JsonSafe $Global:QueuePath $null
+        if ($null -eq $parsed) {
+            if (Test-Path $Global:QueuePath) { Write-Host "[WEB BELI][WARN] Antrian tidak bisa dibaca (korup tanpa .bak baik) - tick dilewati" -ForegroundColor Yellow }
+            return
+        }
         $script:collected = @()
-        try { Collect-Orders ($raw -replace "^\uFEFF", "" | ConvertFrom-Json) }
-        catch { Write-Host ("[WEB BELI][WARN] Antrian tidak bisa dibaca (JSON parsial?): " + $_.Exception.Message) -ForegroundColor Yellow; return }
+        Collect-Orders $parsed
         $orders = @($script:collected)
         if ($orders.Count -eq 0) { return }
 
@@ -2694,13 +2653,11 @@ function Process-WebQueue {
             Write-Host ("[WEB BELI][WARN] Eksekusi tertunda utk {0} x{1} - order dikembalikan ke antrian" -f $o.Ticker, $x.qty) -ForegroundColor Yellow
             $lockFs2 = Enter-QueueLock
             try {
-                $q = @()
-                if (Test-Path $Global:QueuePath) {
-                    $rawQ = [System.IO.File]::ReadAllText($Global:QueuePath)
-                    if (-not [string]::IsNullOrWhiteSpace($rawQ)) { $q = @($rawQ -replace "^\uFEFF", "" | ConvertFrom-Json) }
-                }
+                $q = Read-JsonSafe $Global:QueuePath @()
+                if ($null -eq $q) { $q = @() }
+                $q = @($q)
                 $q += $o
-                ConvertTo-Json -InputObject @($q) -Depth 5 -Compress | Set-Content $Global:QueuePath -Encoding UTF8
+                Write-JsonSafe $Global:QueuePath @($q) 5 | Out-Null
             } catch { Write-Host ("[WEB BELI][ERROR] Gagal mengembalikan order ke antrian: " + $_.Exception.Message) -ForegroundColor Red } finally { if ($lockFs2) { try { $lockFs2.Close() } catch {} } }
         }
     }
