@@ -1,5 +1,6 @@
 # Engine.ps1 - state + loop + registry (Fase 2)
 Set-StrictMode -Version 2.0
+. (Join-Path $PSScriptRoot "..\Modules\Storage.ps1")
 
 $Global:GameState = $null
 $Global:Modules    = @{}
@@ -66,52 +67,33 @@ function Find-JsonNodesDeep($node, [string[]]$propNames) {
     return $found
 }
 
-function Write-QueueAtomic($path, $text) {
-    $lastErr = $null
-    for ($i = 0; $i -lt 10; $i++) {
-        try {
-            $tmp = "$path.tmp"
-            [System.IO.File]::WriteAllText($tmp, $text, [System.Text.Encoding]::UTF8)
-            Move-Item $tmp $path -Force
-            return
-        } catch { $lastErr = $_; Start-Sleep -Milliseconds 100 }
+function Write-QueueAtomic($path, $obj) {
+    if (-not (Write-JsonSafe $path $obj 5)) {
+        Write-WebQueueLog "ERROR" "Gagal tulis antrian setelah 10 percobaan"
     }
-    Write-WebQueueLog "ERROR" ("Gagal tulis antrian: " + $lastErr.Exception.Message)
 }
 
 function Add-WebReceipt($id, $status, $message) {
     $receiptsPath = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\Data\receipts.json'))
     try {
         $receipts = @()
-        try {
-            if (Test-Path $receiptsPath) {
-                $rawR = [System.IO.File]::ReadAllText($receiptsPath)
-                if (-not [string]::IsNullOrWhiteSpace($rawR)) {
-                    try { $receipts = @(Find-JsonNodesDeep (($rawR -replace "^\uFEFF", "") | ConvertFrom-Json) @('Id','Status')) } catch { $receipts = @() }
-                }
-            }
-        } catch { $receipts = @() }
-        $cutoff = [DateTime]::UtcNow.AddMinutes(-15).ToString('o')
+        $rObj = Read-JsonSafe $receiptsPath $null
+        if ($null -ne $rObj) { $receipts = @(Find-JsonNodesDeep $rObj @('Id','Status')) }
+        $cutoffDt = [DateTime]::UtcNow.AddMinutes(-15)
         $kept = @()
         foreach ($r in $receipts) {
             $rId = $r.PSObject.Properties['Id']
             if ($null -ne $rId -and $rId.Value -eq $id) { continue }
-            $tProp = $r.PSObject.Properties['Time']
-            if ($null -ne $tProp -and $tProp.Value -and ([string]$tProp.Value) -ge $cutoff) { $kept += $r }
+            $tVal = $null
+            try { $tVal = [DateTime]$r.PSObject.Properties['Time'].Value } catch { }
+            if ($null -ne $tVal -and $tVal.ToUniversalTime() -ge $cutoffDt) { $kept += $r }
         }
         $kept += @{ Id = $id; Status = $status; Message = $message; Time = [DateTime]::UtcNow.ToString('o') }
         if ($kept.Count -gt 50) { $kept = @($kept | Select-Object -Last 50) }
-        $lastErr = $null
-        for ($i = 0; $i -lt 10; $i++) {
-            try {
-                $tmp = $receiptsPath + ".tmp"
-                ConvertTo-Json -InputObject @($kept) -Depth 5 -Compress | Set-Content $tmp -Encoding UTF8
-                Move-Item $tmp $receiptsPath -Force
-                return
-            } catch { $lastErr = $_; Start-Sleep -Milliseconds 100 }
+        if (-not (Write-JsonSafe $receiptsPath @($kept) 5)) {
+            Write-Host ("[WEB BELI][WARN] Gagal tulis kuitansi " + $id + " setelah 10 percobaan") -ForegroundColor Yellow
+            Write-WebQueueLog "ERROR" ("Gagal tulis kuitansi " + $id + " setelah 10 percobaan")
         }
-        Write-Host ("[WEB BELI][WARN] Gagal tulis kuitansi " + $id + ": " + $lastErr.Exception.Message) -ForegroundColor Yellow
-        Write-WebQueueLog "ERROR" ("Gagal tulis kuitansi " + $id + " setelah 10 percobaan: " + $lastErr.Exception.Message)
     } catch {
         Write-Host ("[WEB BELI][WARN] Gagal tulis kuitansi " + $id + ": " + $_.Exception.Message) -ForegroundColor Yellow
         Write-WebQueueLog "ERROR" ("Add-WebReceipt exception untuk " + $id + ": " + $_.Exception.Message)
@@ -152,19 +134,9 @@ function Process-WebQueue {
     }
 
     try {
-        if (-not (Test-Path $queuePath)) { return }
-        $raw = $null
-        try {
-            $fs = [System.IO.File]::Open($queuePath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
-            $reader = New-Object System.IO.StreamReader($fs)
-            $raw = $reader.ReadToEnd()
-            $reader.Close(); $fs.Close()
-        } catch { return }
-
-        if ([string]::IsNullOrWhiteSpace($raw)) { return }
-        $parsed = $null
-        try { $parsed = ($raw -replace "^\uFEFF", "") | ConvertFrom-Json } catch {
-            Write-WebQueueLog "ERROR" ("queue.json rusak, tidak bisa di-parse: " + $_.Exception.Message)
+        $parsed = Read-JsonSafe $queuePath $null
+        if ($null -eq $parsed) {
+            if (Test-Path $queuePath) { Write-WebQueueLog "ERROR" "queue.json tidak bisa dibaca (korup tanpa .bak baik) - tick dilewati" }
             return
         }
         $queue = @(Find-JsonNodesDeep $parsed @('Action','Ticker'))
@@ -188,7 +160,7 @@ function Process-WebQueue {
                 Write-WebQueueLog "INFO" ("Antrian berisi {0} order utk profil '{1}' - monitor ini '{2}', dilewati" -f $queue.Count, $profiles, $activeProfile)
             }
             if ($queue.Count -ne $topCount) {
-                Write-QueueAtomic $queuePath (ConvertTo-Json -InputObject @($queue) -Depth 5 -Compress)
+                Write-QueueAtomic $queuePath @($queue)
             }
             return
         }
@@ -240,8 +212,8 @@ function Process-WebQueue {
         }
 
         $toWrite = @($remaining) + @($heldBack)
-        if ($toWrite.Count -eq 0) { Write-QueueAtomic $queuePath '[]' }
-        else { Write-QueueAtomic $queuePath (ConvertTo-Json -InputObject @($toWrite) -Depth 5 -Compress) }
+        if ($toWrite.Count -eq 0) { Write-QueueAtomic $queuePath @() }
+        else { Write-QueueAtomic $queuePath @($toWrite) }
     } catch {
         Write-Host ("[WEB QUEUE][ERROR] Process-WebQueue: " + $_.Exception.Message) -ForegroundColor Yellow
         Write-WebQueueLog "ERROR" ("Process-WebQueue: " + $_.Exception.Message)

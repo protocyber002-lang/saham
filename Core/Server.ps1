@@ -42,6 +42,7 @@ function Enter-QueueLock {
 }
 function Exit-QueueLock($fs) { if ($fs) { try { $fs.Close() } catch {} } }
 $webRoot     = Join-Path $root "web"
+. (Join-Path $root "Modules\Storage.ps1")
 
 if (-not (Test-Path (Join-Path $root "Data"))) { New-Item -ItemType Directory -Path (Join-Path $root "Data") -Force | Out-Null }
 $Global:PairingCode | Set-Content (Join-Path $root "Data\pairing.txt") -Encoding UTF8
@@ -67,13 +68,12 @@ Write-Log -Tag "SERVER" -Color Cyan -Message "Konfirmasi beli (/api/buy_status +
 Write-Log -Tag "SERVER" -Color Cyan -Message "Admin: http://localhost:$port/admin"
 Write-Host "=========================================" -ForegroundColor Cyan
 
-function Get-Devices { 
-    if (-not (Test-Path $devicesPath)) { return @{} }
-    $raw = Get-Content $devicesPath -Raw
-    if ([string]::IsNullOrWhiteSpace($raw)) { return @{} }
-    return $raw | ConvertFrom-Json 
+function Get-Devices {
+    $devs = Read-JsonSafe $devicesPath @{}
+    if ($null -eq $devs) { return @{} }
+    return $devs
 }
-function Save-Devices($devs) { $devs | ConvertTo-Json -Depth 5 | Set-Content $devicesPath -Encoding UTF8 }
+function Save-Devices($devs) { return (Write-JsonSafe $devicesPath $devs 5) }
 
 function Test-AdminKey($req) {
     $key = $req.Headers["X-Admin-Key"]
@@ -89,16 +89,6 @@ function Get-DeviceProfile {
         }
     }
     return ""
-}
-
-function Read-FileSafe {
-    param([string]$Path, [int]$Retries = 3, [int]$DelayMs = 50)
-    for ($i = 0; $i -lt $Retries; $i++) {
-        try {
-            if (Test-Path $Path) { return [System.IO.File]::ReadAllText($Path) } else { return $null }
-        } catch { Start-Sleep -Milliseconds $DelayMs }
-    }
-    return $null
 }
 
 function Find-JsonNodesDeep($node, [string[]]$propNames) {
@@ -242,23 +232,22 @@ while ($listener.IsListening) {
             }
             elseif ($path -eq "/api/admin/stocks") {
                 $out = @()
-                if (Test-Path $stocksPath) {
-                    $stocks = Read-FileSafe $stocksPath | ConvertFrom-Json
-                    foreach ($s in $stocks) {
-                        $chg = 0
-                        if ($s.History -and $s.History.Count -ge 2) {
-                            $prev = $s.History[$s.History.Count - 2].Price
-                            if ($prev -ne 0) { $chg = [Math]::Round((($s.Price - $prev) / $prev) * 100, 2) }
-                        }
-                        $out += @{ ticker = $s.Ticker; name = $s.Name; price = $s.Price; change = $chg }
+                $stocks = Read-JsonSafe $stocksPath @()
+                if ($null -eq $stocks) { $stocks = @() }
+                foreach ($s in $stocks) {
+                    $chg = 0
+                    if ($s.History -and $s.History.Count -ge 2) {
+                        $prev = $s.History[$s.History.Count - 2].Price
+                        if ($prev -ne 0) { $chg = [Math]::Round((($s.Price - $prev) / $prev) * 100, 2) }
                     }
+                    $out += @{ ticker = $s.Ticker; name = $s.Name; price = $s.Price; change = $chg }
                 }
                 $respJson = $out | ConvertTo-Json -Depth 5 -Compress
             }
             elseif ($path -eq "/api/admin/queue") {
                 $respJson = "[]"
-                $rawQ = Read-FileSafe $queuePath
-                if (-not [string]::IsNullOrWhiteSpace($rawQ)) { $respJson = $rawQ }
+                $qObj = Read-JsonSafe $queuePath $null
+                if ($null -ne $qObj) { $respJson = $qObj | ConvertTo-Json -Depth 5 -Compress }
             }
             else {
                 $respJson = '{"status":"error","message":"Not Found"}'
@@ -322,15 +311,12 @@ while ($listener.IsListening) {
                     if (-not $ticker) { $ticker = "AAPL" }
                     
                     $histData = @()
-                    if (Test-Path $stocksPath) {
-                        $rawStocks = Read-FileSafe $stocksPath
-                        if (-not [string]::IsNullOrWhiteSpace($rawStocks)) {
-                            $stocks = $rawStocks | ConvertFrom-Json
-                            foreach ($s in $stocks) {
-                                if ($s.Ticker -eq $ticker) {
-                                    if ($s.History) { $histData = $s.History }
-                                    break
-                                }
+                    $stocks = Read-JsonSafe $stocksPath $null
+                    if ($null -ne $stocks) {
+                        foreach ($s in $stocks) {
+                            if ($s.Ticker -eq $ticker) {
+                                if ($s.History) { $histData = $s.History }
+                                break
                             }
                         }
                     }
@@ -368,14 +354,14 @@ while ($listener.IsListening) {
                 if ($isValid) {
                     $token = $auth.Substring(7); $newDevs = @{}
                     foreach ($d in $devs.PSObject.Properties) { if ($d.Value.Token -ne $token) { $newDevs[$d.Name] = $d.Value } }
-                    $newDevs | ConvertTo-Json -Depth 5 | Set-Content $devicesPath -Encoding UTF8
+                    Save-Devices $newDevs | Out-Null
                 }
                 $respJson = '{"status":"ok","message":"Logout berhasil"}'
             }
             elseif ($path -eq "/api/stocks") {
                 if (-not $isValid) { $respJson = '{"status":"error","message":"Unauthorized"}'; $res.StatusCode = 401 }
                 elseif ([string]::IsNullOrWhiteSpace((Get-DeviceProfile $devs $auth.Substring(7)))) { $respJson = '{"status":"error","message":"Login profil dulu"}'; $res.StatusCode = 403 }
-                else { $raw = Read-FileSafe $stocksPath; if ($raw) { $respJson = $raw } else { $respJson = '[]' } }
+                else { $stocksObj = Read-JsonSafe $stocksPath $null; if ($null -ne $stocksObj) { $respJson = $stocksObj | ConvertTo-Json -Depth 5 -Compress } else { $respJson = '[]' } }
             }
             elseif ($path -eq "/api/stock_vote" -and $req.HttpMethod -eq "POST") {
                 if (-not $isValid) { $respJson = '{"status":"error","message":"Unauthorized"}'; $res.StatusCode = 401 }
@@ -390,10 +376,8 @@ while ($listener.IsListening) {
                         $ticker = (([string]$data.ticker).ToUpper()) -replace '[^A-Z0-9]', ''
                         $tickerExists = $false
                         if ($ticker) {
-                            $rawS = Read-FileSafe $stocksPath
-                            if (-not [string]::IsNullOrWhiteSpace($rawS)) {
-                                try { foreach ($s in @(($rawS | ConvertFrom-Json))) { if ($s.Ticker -eq $ticker) { $tickerExists = $true; break } } } catch { }
-                            }
+                            $stocksObj = Read-JsonSafe $stocksPath $null
+                            if ($null -ne $stocksObj) { foreach ($s in @($stocksObj)) { if ($s.Ticker -eq $ticker) { $tickerExists = $true; break } } }
                         }
                         if (-not $tickerExists) {
                             $respJson = '{"status":"error","message":"Saham tidak ditemukan"}'
@@ -402,16 +386,13 @@ while ($listener.IsListening) {
                         else {
                             $stockVotesPath = Join-Path $root "Data\stock_votes.json"
                             $votes = @{}
-                            $rawV = Read-FileSafe $stockVotesPath
-                            if (-not [string]::IsNullOrWhiteSpace($rawV)) {
-                                try {
-                                    $objV = ($rawV -replace "^\uFEFF", "") | ConvertFrom-Json
-                                    foreach ($p in $objV.PSObject.Properties) {
-                                        $listV = @()
-                                        if ($null -ne $p.Value) { foreach ($v in @($p.Value)) { $listV += [string]$v } }
-                                        $votes[[string]$p.Name] = $listV
-                                    }
-                                } catch { }
+                            $objV = Read-JsonSafe $stockVotesPath $null
+                            if ($null -ne $objV) {
+                                foreach ($p in $objV.PSObject.Properties) {
+                                    $listV = @()
+                                    if ($null -ne $p.Value) { foreach ($v in @($p.Value)) { $listV += [string]$v } }
+                                    $votes[[string]$p.Name] = $listV
+                                }
                             }
                             $curList = @()
                             if ($votes.ContainsKey($ticker)) { $curList = @($votes[$ticker]) }
@@ -423,16 +404,7 @@ while ($listener.IsListening) {
                             else {
                                 $curList += $profName
                                 $votes[$ticker] = $curList
-                                $saved = $false
-                                for ($vi = 0; $vi -lt 10 -and -not $saved; $vi++) {
-                                    try {
-                                        $tmpV = "$stockVotesPath.tmp"
-                                        [System.IO.File]::WriteAllText($tmpV, ($votes | ConvertTo-Json -Depth 5 -Compress), (New-Object System.Text.UTF8Encoding($false)))
-                                        if (Test-Path $stockVotesPath) { Remove-Item $stockVotesPath -Force -ErrorAction SilentlyContinue }
-                                        Move-Item $tmpV $stockVotesPath -Force
-                                        $saved = $true
-                                    } catch { Start-Sleep -Milliseconds 100 }
-                                }
+                                Write-JsonSafe $stockVotesPath $votes 5 | Out-Null
                                 $profCountNow = @(Get-ChildItem (Join-Path $root "Data\profiles") -Filter "*.json" -ErrorAction SilentlyContinue).Count
                                 $thresholdNow = if ($profCountNow -ge 1) { [Math]::Ceiling(0.51 * $profCountNow) } else { 1 }
                                 Write-Log -Tag "STOCK" -Level "OK" -Message ("Profil '{0}' meminta hapus saham {1} ({2}/{3} profil)" -f $profName, $ticker, $curList.Count, $thresholdNow)
@@ -462,17 +434,13 @@ while ($listener.IsListening) {
                         $lockFs = Enter-QueueLock
                         try {
                             $queue = @()
-                            if (Test-Path $queuePath) {
-                                $rawQ = Read-FileSafe $queuePath
-                                if (-not [string]::IsNullOrWhiteSpace($rawQ)) {
-                                    try { $queue = @(Find-JsonNodesDeep (($rawQ -replace "^\uFEFF", "") | ConvertFrom-Json) @('Action','Ticker')) } catch { $queue = @() }
-                                }
-                            }
+                            $qObj = Read-JsonSafe $queuePath $null
+                            if ($null -ne $qObj) { $queue = @(Find-JsonNodesDeep $qObj @('Action','Ticker')) }
                             
                             
                             $orderId = [Guid]::NewGuid().ToString("N")
                             $queue += @{ Id = $orderId; Action = "BUY"; Ticker = $ticker; Qty = $qty; Profile = $profName; Time = [DateTime]::UtcNow.ToString('o') }
-                            ConvertTo-Json -InputObject @($queue) -Depth 5 -Compress | Set-Content $queuePath -Encoding UTF8
+                            Write-JsonSafe $queuePath @($queue) 5 | Out-Null
                             
                             Write-Log -Tag "BELI" -Level "OK" -Message ("Profil '{0}' membeli {1} lembar {2} (order {3})" -f $profName, $qty, $ticker, $orderId.Substring(0, 8))
                             $respJson = @{ status = "ok"; message = "Perintah beli dikirim"; orderId = $orderId } | ConvertTo-Json -Compress
@@ -487,18 +455,16 @@ while ($listener.IsListening) {
                 else {
                     $orderId = $req.QueryString["orderId"]
                     $respJson = '{"status":"pending"}'
-                    if ($orderId -and (Test-Path $receiptsPath)) {
-                        $rawR = Read-FileSafe $receiptsPath
-                        if (-not [string]::IsNullOrWhiteSpace($rawR)) {
-                            try {
-                                $receipts = @(Find-JsonNodesDeep (($rawR -replace "^\uFEFF", "") | ConvertFrom-Json) @('Id','Status'))
-                                foreach ($r in $receipts) {
-                                    if ($r.Id -eq $orderId) {
-                                        $respJson = @{ status = $r.Status; message = $r.Message } | ConvertTo-Json -Compress
-                                        break
-                                    }
+                    if ($orderId) {
+                        $rObj = Read-JsonSafe $receiptsPath $null
+                        if ($null -ne $rObj) {
+                            $receipts = @(Find-JsonNodesDeep $rObj @('Id','Status'))
+                            foreach ($r in $receipts) {
+                                if ($r.Id -eq $orderId) {
+                                    $respJson = @{ status = $r.Status; message = $r.Message } | ConvertTo-Json -Compress
+                                    break
                                 }
-                            } catch { }
+                            }
                         }
                     }
                 }

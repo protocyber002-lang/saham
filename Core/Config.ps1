@@ -1,5 +1,6 @@
 # Config.ps1 - konstanta global game (ASCII-safe)
 Set-StrictMode -Version 2.0
+. (Join-Path $PSScriptRoot "..\Modules\Storage.ps1")
 
 $Global:Config = @{
     SaveVersion        = 1
@@ -137,25 +138,22 @@ function Import-WorkConfigOverride {
     param($Target, [string]$Path)
     $applied = 0
     try {
-        if (Test-Path $Path) {
-            $rawW = [System.IO.File]::ReadAllText($Path)
-            if (-not [string]::IsNullOrWhiteSpace($rawW)) {
-                $wc = $rawW -replace "^\uFEFF", "" | ConvertFrom-Json
-                foreach ($p in $wc.PSObject.Properties) {
-                    if ($Target.ContainsKey($p.Name)) {
-                        try {
-                            $val = [double]$p.Value
-                            if ($p.Name -eq 'WorkerCostGrowth' -and $val -lt 1) {
-                                Write-Host ("[ADMIN] Override diabaikan (WorkerCostGrowth harus >= 1): " + $p.Value) -ForegroundColor Yellow
-                            }
-                            elseif ($val -gt 0) {
-                                $Target[$p.Name] = $val
-                                $applied++
-                            } else {
-                                Write-Host ("[ADMIN] Override diabaikan (harus > 0): " + $p.Name + " = " + $p.Value) -ForegroundColor Yellow
-                            }
-                        } catch { }
-                    }
+        $wc = Read-JsonSafe $Path $null
+        if ($null -ne $wc) {
+            foreach ($p in $wc.PSObject.Properties) {
+                if ($Target.ContainsKey($p.Name)) {
+                    try {
+                        $val = [double]$p.Value
+                        if ($p.Name -eq 'WorkerCostGrowth' -and $val -lt 1) {
+                            Write-Host ("[ADMIN] Override diabaikan (WorkerCostGrowth harus >= 1): " + $p.Value) -ForegroundColor Yellow
+                        }
+                        elseif ($val -gt 0) {
+                            $Target[$p.Name] = $val
+                            $applied++
+                        } else {
+                            Write-Host ("[ADMIN] Override diabaikan (harus > 0): " + $p.Name + " = " + $p.Value) -ForegroundColor Yellow
+                        }
+                    } catch { }
                 }
             }
         }
