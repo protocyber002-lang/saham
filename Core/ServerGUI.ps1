@@ -2,7 +2,7 @@
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
-$root = Split-Path -Parent $MyInvocation.MyCommand.Path
+$root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $root "Modules\Storage.ps1")
 $form = New-Object System.Windows.Forms.Form
 $form.Text = "ClickTycoonIdle - Server Monitor"
