@@ -155,7 +155,9 @@ function Load-MarketData {
             }
             $s.Price = [Math]::Round($currentPrice, 2)
         }
-        Save-MarketData $parsed
+        # Out-Null: tanpa ini, return $true dari Save-MarketData bocor ke output
+        # Load-MarketData dan ikut terkumpul di $stocks (TICK ERROR 'Ticker' tidak ada).
+        Save-MarketData $parsed | Out-Null
     }
     elseif ($needsBackfill) {
         Write-Log "[ME] Ada saham dgn history <5 candle. Backfill HANYA saham tsb; saham lain (termasuk saham baru admin) DIPERTAHANKAN."
@@ -174,7 +176,9 @@ function Load-MarketData {
                 $s.Price = [Math]::Round($currentPrice, 2)
             }
         }
-        Save-MarketData $parsed
+        # Out-Null: tanpa ini, return $true dari Save-MarketData bocor ke output
+        # Load-MarketData dan ikut terkumpul di $stocks (TICK ERROR 'Ticker' tidak ada).
+        Save-MarketData $parsed | Out-Null
     }
 
     return $parsed
