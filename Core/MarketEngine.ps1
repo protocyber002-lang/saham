@@ -1,5 +1,6 @@
 # MarketEngine.ps1 - Entitas Tunggal Penggerak Harga Saham
 Set-StrictMode -Version 2.0
+. (Join-Path $PSScriptRoot "..\Modules\Storage.ps1")
 $Global:StockDataPath = Join-Path $PSScriptRoot '..\Data\stocks.json'
 $votesPath = Join-Path $PSScriptRoot '..\Data\stock_votes.json'
 $annPath = Join-Path $PSScriptRoot '..\Data\announcements.json'
@@ -27,11 +28,9 @@ function Save-MarketData($stocks) {
             }
             $s.History = $newHist
         }
-        $json = $stocks | ConvertTo-Json -Depth 5 -Compress
-        $tmp = "$Global:StockDataPath.tmp"
-        [System.IO.File]::WriteAllText($tmp, $json, (New-Object System.Text.UTF8Encoding($false)))
-        Move-Item $tmp $Global:StockDataPath -Force
-        return $true
+        $ok = Write-JsonSafe $Global:StockDataPath $stocks 5
+        if (-not $ok) { Write-Log "SAVE ERROR: tulis stocks.json gagal setelah 10x retry" }
+        return $ok
     } catch {
         Write-Log "SAVE ERROR: $($_.Exception.Message)"
         return $false
@@ -103,42 +102,36 @@ function Load-MarketData {
     $parsed = @()
 
     if (Test-Path $Global:StockDataPath) {
-        try {
-            $raw = [System.IO.File]::ReadAllText($Global:StockDataPath, [System.Text.Encoding]::UTF8)
-            if (-not [string]::IsNullOrWhiteSpace($raw)) {
-                $loaded = $raw | ConvertFrom-Json
-                foreach ($s in $loaded) {
-                    $trend = 0; $trendTime = 0
-                    if ($null -ne $s.Trend) { $trend = [int]$s.Trend }
-                    if ($null -ne $s.TrendTimeLeft) { $trendTime = [int]$s.TrendTimeLeft }
-                    
-                    $hist = @()
-                    if ($null -ne $s.History) {
-                        foreach ($h in $s.History) {
-                            if ($h -is [string] -or $h -is [double] -or $h -is [int]) {
-                                $hist += @{ Time = [DateTime]::Now; Price = [double]$h }
-                            } else {
-                                $t = [DateTime]::Now
-                                if ($null -ne $h.Time) { [DateTime]::TryParse([string]$h.Time, [ref]$t) | Out-Null }
-                                $hist += @{ Time = $t; Price = [double]$h.Price }
-                            }
-                        }
-                    }
-                    
-                    if ($hist.Count -lt 5) { $needsBackfill = $true }
+        $parsedRaw = Read-JsonSafe $Global:StockDataPath $null
+        if ($null -eq $parsedRaw) {
+            Write-Log "[ME] stocks.json gagal dibaca (kosong/korup/race, dan .bak tak membantu). Tick ini dilewati - TIDAK ada reset."
+            return $null
+        }
+        $loaded = @($parsedRaw)
+        foreach ($s in $loaded) {
+            $trend = 0; $trendTime = 0
+            if ($null -ne $s.Trend) { $trend = [int]$s.Trend }
+            if ($null -ne $s.TrendTimeLeft) { $trendTime = [int]$s.TrendTimeLeft }
 
-                    $parsed += @{
-                        Ticker = [string]$s.Ticker; Name = [string]$s.Name; Price = [double]$s.Price
-                        History = $hist; Trend = $trend; TrendTimeLeft = $trendTime
+            $hist = @()
+            if ($null -ne $s.History) {
+                foreach ($h in $s.History) {
+                    if ($h -is [string] -or $h -is [double] -or $h -is [int]) {
+                        $hist += @{ Time = [DateTime]::Now; Price = [double]$h }
+                    } else {
+                        $t = [DateTime]::Now
+                        if ($null -ne $h.Time) { [DateTime]::TryParse([string]$h.Time, [ref]$t) | Out-Null }
+                        $hist += @{ Time = $t; Price = [double]$h.Price }
                     }
                 }
-            } else {
-                Write-Log "[ME] stocks.json kosong (kemungkinan sedang ditulis proses lain). Tick ini dilewati - TIDAK ada reset."
-                return $null
             }
-        } catch {
-            Write-Log ("[ME] Gagal membaca stocks.json (race penulisan?): " + $_.Exception.Message + " - Tick ini dilewati, TIDAK ada reset.")
-            return $null
+
+            if ($hist.Count -lt 5) { $needsBackfill = $true }
+
+            $parsed += @{
+                Ticker = [string]$s.Ticker; Name = [string]$s.Name; Price = [double]$s.Price
+                History = $hist; Trend = $trend; TrendTimeLeft = $trendTime
+            }
         }
     } else {
         if (Test-Path "$Global:StockDataPath.tmp") {
