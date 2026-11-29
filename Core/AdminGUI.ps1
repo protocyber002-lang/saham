@@ -12,6 +12,7 @@ $AdminProfilesDir = Join-Path $AdminRoot "Data\profiles"
 
 $Global:Config = @{}
 if (Test-Path $AdminConfigPath) { . $AdminConfigPath }
+. (Join-Path $AdminRoot "Modules\Storage.ps1")
 
 $ColorBg      = [System.Drawing.Color]::FromArgb(24, 24, 28)
 $ColorPanel   = [System.Drawing.Color]::FromArgb(36, 36, 42)
@@ -114,15 +115,7 @@ function Read-AdminStocksRaw {
 }
 
 function Save-AdminStocksRaw($arr) {
-    for ($i = 0; $i -lt 10; $i++) {
-        try {
-            $tmp = "$AdminStocksPath.tmp"
-            [System.IO.File]::WriteAllText($tmp, ($arr | ConvertTo-Json -Depth 6 -Compress), (New-Object System.Text.UTF8Encoding($false)))
-            Move-Item $tmp $AdminStocksPath -Force
-            return $true
-        } catch { Start-Sleep -Milliseconds 100 }
-    }
-    return $false
+    return (Write-JsonSafe $AdminStocksPath $arr 6)
 }
 
 function Get-AdminStocks {
