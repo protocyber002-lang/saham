@@ -5,6 +5,11 @@ Data/receipts.json
 Data/web_queue_tui.log
 Data/house_market.json
 Data/house_requests.json
+Data/trades.json
+Data/ipo_requests.json
+Data/companies.json
+Data/dividend_pool.json
+Data/dividend_payouts.json
 Data/work_config.json
 Data/stock_votes.json
 Data/announcements.json

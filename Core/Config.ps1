@@ -88,6 +88,14 @@ $Global:Config = @{
     PasarRumah_PeluangBeliPenuh  = 0.05   # peluang pembeli random per jam di harga penuh
     PasarRumah_PajakJualPersen   = 10.0   # pajak jual lewat pasar (%)
 
+    # --- EKONOMI SAHAM (Fase C-1) ---
+    Saham_BiasWindowSec      = 900.0   # jendela trade utk bias tren (detik)
+    Saham_BiasMinTrader      = 2       # min profil berbeda agar bias tren aktif (anti-pompa)
+    Saham_BiasSkalaLembar    = 500.0   # net lembar utk bias maksimum
+    Saham_BiasMaxPctPerTick  = 0.004   # bias maks per tick (% harga)
+    Saham_DividenPct         = 5.0     # fee dividen dari nilai beli saham IPO (%)
+    Saham_DividenIntervalSec = 60.0    # interval pembagian dividen (detik)
+
     # --- JENIS RUMAH (Developer Bangunan) ---
     # Cost = harga jual dasar. Wait = lama (tidak dipakai utk bangun baru, pekerja yg menentukan)
     HouseType21_Cost  = 500000.0

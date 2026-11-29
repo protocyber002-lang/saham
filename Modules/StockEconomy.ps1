@@ -1,0 +1,386 @@
+# StockEconomy.ps1 - Ekonomi Saham Lanjutan (Fase C-1)
+# MarketEngine = pemilik tunggal Data\stocks.json + Data\companies.json.
+# Aksi profil lewat antrian (pola queue.json):
+#   trades.json          : log transaksi BELI/JUAL (utk bias tren ME)
+#   ipo_requests.json    : permintaan IPO pemain
+#   dividend_pool.json   : akumulasi fee dividen per saham pemain
+#   dividend_payouts.json: payout dividen ke pemilik (GUI penjual memproses)
+# GUI/web hanya menulis permintaan + membaca. Tulis atomik via Storage.ps1.
+. (Join-Path $PSScriptRoot "Storage.ps1")
+
+$Global:TradesPath        = Join-Path $PSScriptRoot "..\Data\trades.json"
+$Global:IpoRequestsPath   = Join-Path $PSScriptRoot "..\Data\ipo_requests.json"
+$Global:CompaniesPath     = Join-Path $PSScriptRoot "..\Data\companies.json"
+$Global:DivPoolPath       = Join-Path $PSScriptRoot "..\Data\dividend_pool.json"
+$Global:DivPayoutsPath    = Join-Path $PSScriptRoot "..\Data\dividend_payouts.json"
+$Global:WorkCfgPath       = Join-Path $PSScriptRoot "..\Data\work_config.json"
+$Global:SeLogPath         = Join-Path $PSScriptRoot "..\Data\market.log"
+$Global:AnnouncementsPath = Join-Path $PSScriptRoot "..\Data\announcements.json"
+
+# Default pengaturan (dioverride work_config.json, hot-reload via stempel mtime)
+$script:SeCfg = @{
+    BiasWindowSec      = 900.0   # jendela trade utk bias tren (detik)
+    BiasMinTrader      = 2.0     # min profil berbeda agar bias aktif (anti-pompa)
+    BiasSkalaLembar    = 500.0   # net lembar utk bias maksimum
+    BiasMaxPctPerTick  = 0.004   # bias maks per tick (% harga)
+    DividenPct         = 5.0     # fee dividen dari nilai beli saham pemain (%)
+    DividenIntervalSec = 60.0    # interval pembagian dividen (detik)
+}
+$script:SeWorkCfgStamp = 0
+$script:SeDivClock     = 0.0
+$script:SeTradesCache  = $null
+$script:SeTradesStamp  = -1
+
+# Konteks payout aktif (dibaca scriptblock terkunci; tidak ada parameter lock)
+$script:SePayoutOwner   = ""
+$script:SePayoutTicker  = ""
+$script:SePayoutNominal = 0.0
+
+function Get-SeCfg([string]$key, [double]$def) {
+    try { if ($script:SeCfg.ContainsKey($key)) { return [double]$script:SeCfg[$key] } } catch { }
+    return $def
+}
+
+function Write-SeLog([string]$msg) {
+    try {
+        $stamp = [DateTime]::Now.ToString("HH:mm:ss")
+        [System.IO.File]::AppendAllText($Global:SeLogPath, "[$stamp] $msg`r`n")
+    } catch { }
+}
+
+function Add-SeAnnouncement([string]$msg) {
+    try {
+        $items = Read-JsonSafe $Global:AnnouncementsPath @()
+        if ($null -eq $items) { $items = @() }
+        $items = @($items)
+        $items += @{ Time = [DateTime]::UtcNow.ToString("o"); Message = $msg }
+        while (@($items).Count -gt 50) { $items = @($items[1..(@($items).Count - 1)]) }
+        Write-JsonSafe $Global:AnnouncementsPath $items 4 | Out-Null
+    } catch { }
+}
+
+function Reload-SeConfig {
+    try {
+        if (Test-Path $Global:WorkCfgPath) {
+            $mt = (Get-Item $Global:WorkCfgPath).LastWriteTimeUtc.Ticks
+            if ($mt -ne $script:SeWorkCfgStamp) {
+                $script:SeWorkCfgStamp = $mt
+                $wc = Read-JsonSafe $Global:WorkCfgPath $null
+                if ($null -ne $wc) {
+                    foreach ($pair in @(
+                        @('Saham_BiasWindowSec', 'BiasWindowSec'),
+                        @('Saham_BiasMinTrader', 'BiasMinTrader'),
+                        @('Saham_BiasSkalaLembar', 'BiasSkalaLembar'),
+                        @('Saham_BiasMaxPctPerTick', 'BiasMaxPctPerTick'),
+                        @('Saham_DividenPct', 'DividenPct'),
+                        @('Saham_DividenIntervalSec', 'DividenIntervalSec'))) {
+                        $p = $wc.PSObject.Properties[$pair[0]]
+                        if ($null -ne $p) { try { $script:SeCfg[$pair[1]] = [double]$p.Value } catch { } }
+                    }
+                    if ((Get-SeCfg 'BiasWindowSec' 900.0) -lt 1.0) { $script:SeCfg['BiasWindowSec'] = 1.0 }
+                    if ((Get-SeCfg 'BiasMinTrader' 2.0) -lt 1.0) { $script:SeCfg['BiasMinTrader'] = 1.0 }
+                    if ((Get-SeCfg 'BiasSkalaLembar' 500.0) -lt 1.0) { $script:SeCfg['BiasSkalaLembar'] = 1.0 }
+                    if ((Get-SeCfg 'BiasMaxPctPerTick' 0.004) -lt 0.0) { $script:SeCfg['BiasMaxPctPerTick'] = 0.0 }
+                    if ((Get-SeCfg 'DividenPct' 5.0) -lt 0.0) { $script:SeCfg['DividenPct'] = 0.0 }
+                    if ((Get-SeCfg 'DividenIntervalSec' 60.0) -lt 1.0) { $script:SeCfg['DividenIntervalSec'] = 1.0 }
+                }
+            }
+        }
+    } catch { }
+}
+
+# --- SISI GUI/WEB (tulis antrian, read-only lainnya) ---
+
+function Send-TradeLog($t) {
+    $entry = [PSCustomObject]@{
+        Ticker = [string]$t.Ticker
+        Side   = [string]$t.Side
+        Qty    = [double]$t.Qty
+        Price  = [double]$t.Price
+        Trader = [string]$t.Trader
+        Sec    = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+        Time   = [DateTime]::UtcNow.ToString('o')
+    }
+    $res = Invoke-WithFileLock -Path "$Global:TradesPath.lock" -TimeoutMs 2000 -ScriptBlock {
+        $list = Read-JsonSafe $Global:TradesPath @()
+        if ($null -eq $list) { $list = @() }
+        $list = @($list) + @($entry)
+        if ($list.Count -gt 500) { $list = @($list | Select-Object -Last 500) }
+        return (Write-JsonSafe $Global:TradesPath @($list) 5)
+    }
+    if ($null -eq $res) { return $false }
+    return ([bool]$res)
+}
+
+function Send-IpoRequest($req) {
+    $entry = [PSCustomObject]@{
+        Action  = "IPO"
+        Profile = [string]$req.Profile
+        Ticker  = [string]$req.Ticker
+        Name    = [string]$req.Name
+        Shares  = [double]$req.Shares
+        Harga   = [double]$req.Harga
+    }
+    $res = Invoke-WithFileLock -Path "$Global:IpoRequestsPath.lock" -TimeoutMs 2000 -ScriptBlock {
+        $list = Read-JsonSafe $Global:IpoRequestsPath @()
+        if ($null -eq $list) { $list = @() }
+        $list = @($list) + @($entry)
+        if ($list.Count -gt 50) { $list = @($list | Select-Object -Last 50) }
+        return (Write-JsonSafe $Global:IpoRequestsPath @($list) 5)
+    }
+    if ($null -eq $res) { return $false }
+    return ([bool]$res)
+}
+
+function Send-DividendPool([string]$ticker, [double]$nominal) {
+    $entry = [PSCustomObject]@{ Ticker = $ticker; Nominal = [Math]::Round($nominal, 2) }
+    $res = Invoke-WithFileLock -Path "$Global:DivPoolPath.lock" -TimeoutMs 2000 -ScriptBlock {
+        $list = Read-JsonSafe $Global:DivPoolPath @()
+        if ($null -eq $list) { $list = @() }
+        $list = @($list) + @($entry)
+        if ($list.Count -gt 2000) { $list = @($list | Select-Object -Last 2000) }
+        return (Write-JsonSafe $Global:DivPoolPath @($list) 5)
+    }
+    if ($null -eq $res) { return $false }
+    return ([bool]$res)
+}
+
+function Get-Companies {
+    $parsed = Read-JsonSafe $Global:CompaniesPath $null
+    if ($null -eq $parsed) { return @() }
+    return @($parsed)
+}
+
+function Get-DividendPayouts {
+    $parsed = Read-JsonSafe $Global:DivPayoutsPath $null
+    if ($null -eq $parsed) { return @() }
+    return @($parsed)
+}
+
+function Save-DividendPayouts($list) {
+    return (Write-JsonSafe $Global:DivPayoutsPath @($list) 5)
+}
+
+# --- SISI MARKETENGINE ---
+
+# Cache baca trades.json (stempel mtime) - dipanggil tiap tick ME.
+function Get-TradesCached {
+    try {
+        if (-not (Test-Path $Global:TradesPath)) { return @() }
+        $mt = (Get-Item $Global:TradesPath).LastWriteTimeUtc.Ticks
+        if ($mt -eq $script:SeTradesStamp -and $null -ne $script:SeTradesCache) { return $script:SeTradesCache }
+        $parsed = Read-JsonSafe $Global:TradesPath $null
+        if ($null -eq $parsed) { return @() }
+        $script:SeTradesCache = @($parsed)
+        $script:SeTradesStamp = $mt
+        return $script:SeTradesCache
+    } catch { return @() }
+}
+
+# Peta bias per ticker (% per tick). Anti-pompa: min trader berbeda + saturasi + jendela.
+function Get-StockBiasMap {
+    Reload-SeConfig
+    $map = @{}
+    try {
+        $trades = @(Get-TradesCached)
+        if ($trades.Count -eq 0) { return $map }
+        $nowSec = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+        $window = Get-SeCfg 'BiasWindowSec' 900.0
+        $minTrader = [int](Get-SeCfg 'BiasMinTrader' 2.0)
+        $skala = Get-SeCfg 'BiasSkalaLembar' 500.0
+        $maxPct = Get-SeCfg 'BiasMaxPctPerTick' 0.004
+        $buy = @{}
+        $sell = @{}
+        $traders = @{}
+        foreach ($t in $trades) {
+            $tkP = $t.PSObject.Properties['Ticker']
+            if ($null -eq $tkP) { continue }
+            $tk = [string]$tkP.Value
+            if ($tk -eq "") { continue }
+            $sec = 0
+            $sP = $t.PSObject.Properties['Sec']
+            if ($null -ne $sP) { try { $sec = [long]$sP.Value } catch { $sec = 0 } }
+            if ($sec -gt 0 -and ($nowSec - $sec) -gt $window) { continue }
+            $qty = 0.0
+            $qP = $t.PSObject.Properties['Qty']
+            if ($null -ne $qP) { try { $qty = [double]$qP.Value } catch { $qty = 0.0 } }
+            $side = ""
+            $sdP = $t.PSObject.Properties['Side']
+            if ($null -ne $sdP) { $side = [string]$sdP.Value }
+            $tr = ""
+            $trP = $t.PSObject.Properties['Trader']
+            if ($null -ne $trP) { $tr = [string]$trP.Value }
+            if ($side -ieq "BELI") {
+                if (-not $buy.ContainsKey($tk)) { $buy[$tk] = 0.0 }
+                $buy[$tk] += $qty
+            } elseif ($side -ieq "JUAL") {
+                if (-not $sell.ContainsKey($tk)) { $sell[$tk] = 0.0 }
+                $sell[$tk] += $qty
+            } else { continue }
+            if (-not $traders.ContainsKey($tk)) { $traders[$tk] = @{} }
+            if (-not $traders[$tk].ContainsKey($tr)) { $traders[$tk][$tr] = $true }
+        }
+        $allTk = @()
+        foreach ($tk in @($buy.Keys)) { $allTk += $tk }
+        foreach ($tk in @($sell.Keys)) { if (-not ($allTk -contains $tk)) { $allTk += $tk } }
+        foreach ($tk in $allTk) {
+            if (-not $buy.ContainsKey($tk)) { $buy[$tk] = 0.0 }
+            if (-not $sell.ContainsKey($tk)) { $sell[$tk] = 0.0 }
+            $net = $buy[$tk] - $sell[$tk]
+            if ($net -eq 0) { continue }
+            $nTrader = 0
+            if ($traders.ContainsKey($tk)) { $nTrader = $traders[$tk].Keys.Count }
+            if ($nTrader -lt $minTrader) { continue }
+            $frac = [Math]::Min(1.0, [Math]::Abs($net) / $skala)
+            $bias = $maxPct * $frac
+            if ($net -lt 0) { $bias = -$bias }
+            $map[$tk] = $bias
+        }
+    } catch { }
+    return $map
+}
+
+# Proses permintaan IPO pemain. Mengembalikan daftar saham (mungkin bertambah).
+function Process-IpoRequests($stocks) {
+    Reload-SeConfig
+    try {
+        $reqs = Read-JsonSafe $Global:IpoRequestsPath $null
+        if ($null -eq $reqs -or @($reqs).Count -eq 0) { return $stocks }
+        $hadReqs = $true
+        $companies = @(Get-Companies)
+        $out = @($stocks)
+        $changed = $false
+        foreach ($r in @($reqs)) {
+            if ($null -eq $r) { continue }
+            $actP = $r.PSObject.Properties['Action']
+            if ($null -eq $actP -or [string]$actP.Value -ne "IPO") { continue }
+            $prof = ""
+            $pp = $r.PSObject.Properties['Profile']
+            if ($null -ne $pp) { $prof = [string]$pp.Value }
+            $ticker = ""
+            $tp = $r.PSObject.Properties['Ticker']
+            if ($null -ne $tp) { $ticker = (([string]$tp.Value).ToUpper()) -replace '[^A-Z0-9]', '' }
+            $name = ""
+            $np = $r.PSObject.Properties['Name']
+            if ($null -ne $np) { $name = [string]$np.Value }
+            $shares = 0.0
+            $sp = $r.PSObject.Properties['Shares']
+            if ($null -ne $sp) { try { $shares = [double]$sp.Value } catch { $shares = 0.0 } }
+            $harga = 0.0
+            $hp = $r.PSObject.Properties['Harga']
+            if ($null -ne $hp) { try { $harga = [double]$hp.Value } catch { $harga = 0.0 } }
+            if ($prof -eq "" -or $ticker.Length -lt 3 -or $ticker.Length -gt 6 -or $name -eq "" -or $shares -lt 100 -or $shares -gt 100000 -or $harga -le 0) {
+                Write-SeLog ("[SAHAM][WARN] Permintaan IPO tidak valid ({0}/{1}) - dibuang" -f $prof, $ticker)
+                continue
+            }
+            $exists = $false
+            foreach ($s in $out) { if ([string]$s.Ticker -eq $ticker) { $exists = $true; break } }
+            if (-not $exists) { foreach ($c in $companies) { if ([string]$c.Ticker -eq $ticker) { $exists = $true; break } } }
+            if ($exists) { Write-SeLog ("[SAHAM][WARN] IPO {0} ditolak: ticker sudah dipakai" -f $ticker); continue }
+            $hasIpo = $false
+            foreach ($c in $companies) {
+                $op = $c.PSObject.Properties['Owner']
+                if ($null -ne $op -and [string]$op.Value -ieq $prof) { $hasIpo = $true; break }
+            }
+            if ($hasIpo) { Write-SeLog ("[SAHAM][WARN] IPO {0} ditolak: {1} sudah punya perusahaan (1 IPO per profil)" -f $ticker, $prof); continue }
+            $out += @{
+                Ticker = $ticker; Name = $name; Price = [Math]::Round($harga, 2)
+                History = @(); Trend = 0; TrendTimeLeft = 0
+                IsPlayer = $true; Owner = $prof; DivPool = 0.0; DivPaid = 0.0
+            }
+            $companies += [PSCustomObject]@{
+                Ticker = $ticker; Name = $name; Owner = $prof
+                ListedAt = [DateTime]::UtcNow.ToString('o')
+                HargaPapan = [Math]::Round($harga, 2); Lembar = $shares
+                DivPaid = 0.0; Status = "AKTIF"
+            }
+            $changed = $true
+            Write-SeLog ("[SAHAM] IPO {0} ({1}) terdaftar oleh {2} - {3} lembar @ Rp {4:N0}" -f $ticker, $name, $prof, $shares, $harga)
+            Add-SeAnnouncement ("Perusahaan {0} ({1}) IPO oleh {2} - {3} lembar @ Rp {4:N0}" -f $name, $ticker, $prof, $shares, $harga)
+        }
+        if ($changed) { Write-JsonSafe $Global:CompaniesPath @($companies) 5 | Out-Null }
+        if ($hadReqs) { Write-JsonSafe $Global:IpoRequestsPath @() 5 | Out-Null }
+        return $out
+    } catch { return $stocks }
+}
+
+# Akumulasi pool dividen + pembagian berkala ke antrian payout.
+function Tick-Dividend($stocks) {
+    Reload-SeConfig
+    try {
+        $out = @($stocks)
+        $changed = $false
+        $pool = Read-JsonSafe $Global:DivPoolPath $null
+        if ($null -ne $pool -and @($pool).Count -gt 0) {
+            foreach ($e in @($pool)) {
+                $tkP = $e.PSObject.Properties['Ticker']
+                if ($null -eq $tkP) { continue }
+                $nom = 0.0
+                $nP = $e.PSObject.Properties['Nominal']
+                if ($null -ne $nP) { try { $nom = [double]$nP.Value } catch { $nom = 0.0 } }
+                if ($nom -le 0) { continue }
+                for ($i = 0; $i -lt $out.Count; $i++) {
+                    if ([string]$out[$i].Ticker -eq [string]$tkP.Value) {
+                        if (-not $out[$i].ContainsKey('DivPool')) { $out[$i].DivPool = 0.0 }
+                        $out[$i].DivPool = [double]$out[$i].DivPool + $nom
+                        $changed = $true
+                        break
+                    }
+                }
+            }
+            Write-JsonSafe $Global:DivPoolPath @() 5 | Out-Null
+        }
+        $script:SeDivClock += 1.0
+        $interval = Get-SeCfg 'DividenIntervalSec' 60.0
+        if ($script:SeDivClock -ge $interval) {
+            $script:SeDivClock = 0.0
+            $due = @()
+            foreach ($s in $out) {
+                if (-not $s.ContainsKey('IsPlayer') -or -not $s.IsPlayer) { continue }
+                $poolAmt = 0.0
+                if ($s.ContainsKey('DivPool')) { $poolAmt = [double]$s.DivPool }
+                if ($poolAmt -le 0) { continue }
+                $owner = ""
+                if ($s.ContainsKey('Owner')) { $owner = [string]$s.Owner }
+                if ($owner -eq "") { continue }
+                $due += @{ S = $s; Owner = $owner; Ticker = [string]$s.Ticker; Amt = [Math]::Round($poolAmt, 2) }
+            }
+            $script:SeDueList = $due
+            $paid = Invoke-WithFileLock -Path "$Global:DivPayoutsPath.lock" -TimeoutMs 2000 -ScriptBlock {
+                $list = Read-JsonSafe $Global:DivPayoutsPath @()
+                if ($null -eq $list) { $list = @() }
+                $origCount = @($list).Count
+                $kept = @()
+                foreach ($x in @($list)) {
+                    $st = $x.PSObject.Properties['Status']
+                    if ($null -ne $st -and [string]$st.Value -eq "Lunas") { continue }
+                    $kept += $x
+                }
+                foreach ($d in $script:SeDueList) {
+                    $kept += [PSCustomObject]@{
+                        Id = [Guid]::NewGuid().ToString("N")
+                        Owner = [string]$d.Owner; Ticker = [string]$d.Ticker
+                        Nominal = [double]$d.Amt
+                        Time = [DateTime]::UtcNow.ToString('o'); Status = "Menunggu"
+                    }
+                }
+                if ($kept.Count -gt 200) { $kept = @($kept | Select-Object -Last 200) }
+                if ($kept.Count -ne $origCount -or $script:SeDueList.Count -gt 0) {
+                    if (Write-JsonSafe $Global:DivPayoutsPath @($kept) 5) { return $true }
+                    return $false
+                }
+                return $true
+            }
+            if ($paid) {
+                foreach ($d in $due) {
+                    $d.S.DivPool = 0.0
+                    if ($d.S.ContainsKey('DivPaid')) { $d.S.DivPaid = [double]$d.S.DivPaid + $d.Amt } else { $d.S.DivPaid = $d.Amt }
+                    $changed = $true
+                    Write-SeLog ("[SAHAM] Dividen {0} dibayarkan ke {1}: Rp {2:N0}" -f $d.Ticker, $d.Owner, $d.Amt)
+                }
+            }
+        }
+        if ($changed) { return $out }
+        return $stocks
+    } catch { return $stocks }
+}

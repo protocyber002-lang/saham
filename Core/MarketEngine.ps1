@@ -2,6 +2,7 @@
 Set-StrictMode -Version 2.0
 . (Join-Path $PSScriptRoot "..\Modules\Storage.ps1")
 . (Join-Path $PSScriptRoot "..\Modules\HouseMarket.ps1")
+. (Join-Path $PSScriptRoot "..\Modules\StockEconomy.ps1")
 $Global:StockDataPath = Join-Path $PSScriptRoot '..\Data\stocks.json'
 $votesPath = Join-Path $PSScriptRoot '..\Data\stock_votes.json'
 $annPath = Join-Path $PSScriptRoot '..\Data\announcements.json'
@@ -114,10 +115,21 @@ function Load-MarketData {
 
             if ($hist.Count -lt 5) { $needsBackfill = $true }
 
-            $parsed += @{
+            $entry = @{
                 Ticker = [string]$s.Ticker; Name = [string]$s.Name; Price = [double]$s.Price
                 History = $hist; Trend = $trend; TrendTimeLeft = $trendTime
             }
+            $ipP = $s.PSObject.Properties['IsPlayer']
+            if ($null -ne $ipP -and $ipP.Value) {
+                $entry.IsPlayer = $true
+                $op = $s.PSObject.Properties['Owner']
+                if ($null -ne $op) { $entry.Owner = [string]$op.Value } else { $entry.Owner = "" }
+                $dp = $s.PSObject.Properties['DivPool']
+                if ($null -ne $dp) { $entry.DivPool = [double]$dp.Value } else { $entry.DivPool = 0.0 }
+                $dpd = $s.PSObject.Properties['DivPaid']
+                if ($null -ne $dpd) { $entry.DivPaid = [double]$dpd.Value } else { $entry.DivPaid = 0.0 }
+            }
+            $parsed += $entry
         }
     } else {
         if (Test-Path "$Global:StockDataPath.tmp") {
@@ -218,7 +230,13 @@ while ($true) {
                     if ($voters.Count -ge $threshold) {
                         $target = $null
                         foreach ($s in $stocks) { if ($s.Ticker -eq $tk) { $target = $s; break } }
-                        if ($null -ne $target) {
+                        if ($null -ne $target -and $target.ContainsKey('IsPlayer') -and $target.IsPlayer) {
+                            Add-Announcement ("Saham {0} tidak dihapus - saham IPO pemain imun vote" -f $tk)
+                            Write-Log ("Saham {0} imun vote (IPO pemain {1}) - vote diabaikan" -f $tk, [string]$target.Owner)
+                            $votes.Remove($tk)
+                            $votesChanged = $true
+                        }
+                        elseif ($null -ne $target) {
                             $stocks = @($stocks | Where-Object { $_.Ticker -ne $tk })
                             Add-Announcement ("Saham {0} ({1}) dihapus - disetujui {2} dari {3} profil" -f $tk, $target.Name, $voters.Count, $profCount)
                             Write-Log ("Saham {0} dihapus (vote {1}/{2} profil)" -f $tk, $voters.Count, $profCount)
@@ -234,6 +252,14 @@ while ($true) {
         # Pasar rumah (Fase C-2): MarketEngine = pemilik tunggal house_market.json
         try { Tick-PasarRumah } catch { Write-Log ("PASAR ERROR: " + $_.Exception.Message) }
 
+        # Ekonomi saham (Fase C-1): IPO pemain + dividen (pemilik tunggal companies.json)
+        try {
+            $stocks = Process-IpoRequests $stocks
+            $stocks = Tick-Dividend $stocks
+        } catch { Write-Log ("SE ERROR: " + $_.Exception.Message) }
+        $script:SeBiasMap = @{}
+        try { $script:SeBiasMap = Get-StockBiasMap } catch { Write-Log ("SE BIAS ERROR: " + $_.Exception.Message) }
+
         foreach ($s in $stocks) {
             if ($s.TrendTimeLeft -le 0) {
                 $s.Trend = Get-Random -Minimum 0 -Maximum 3
@@ -246,6 +272,9 @@ while ($true) {
             if ($s.Trend -eq 1) { $change = $s.Price * ((Get-Random -Minimum 2 -Maximum 10) / 1000000.0) }
             elseif ($s.Trend -eq 2) { $change = $s.Price * ((Get-Random -Minimum -9 -Maximum -1) / 1000000.0) }
             else { $change = $s.Price * ((Get-Random -Minimum -7 -Maximum 8) / 1000000.0) }
+            $seBias = 0.0
+            if ($script:SeBiasMap.ContainsKey($s.Ticker)) { $seBias = [double]$script:SeBiasMap[$s.Ticker] }
+            $change = $change + ($s.Price * $seBias / 100.0)
 
             $s.Price = [Math]::Round($s.Price + $change, 2)
             if ($s.Price -lt 1.0) { $s.Price = 1.0 }
