@@ -34,6 +34,7 @@ $ColorGrid     = [System.Drawing.Color]::FromArgb(45, 45, 55)
 # --- VARIABEL GLOBAL ---
 $Global:RootPath = Split-Path -Parent $PSScriptRoot
 . (Join-Path $Global:RootPath "Modules\Storage.ps1")
+. (Join-Path $Global:RootPath "Modules\HouseMarket.ps1")
 $Global:ProfilesDir = Join-Path $Global:RootPath "Data\profiles"
 $Global:StocksPath  = Join-Path $Global:RootPath "Data\stocks.json"
 $Global:QueuePath   = Join-Path $Global:RootPath "Data\queue.json"
@@ -1071,15 +1072,21 @@ $lvMarketList.GridLines = $true
 $lvMarketList.Location = New-Object System.Drawing.Point(20, 68)
 $lvMarketList.Size = New-Object System.Drawing.Size(540, 150)
 $lvMarketList.Anchor = ([System.Windows.Forms.AnchorStyles]::Top -bor [System.Windows.Forms.AnchorStyles]::Left -bor [System.Windows.Forms.AnchorStyles]::Right)
-[void]$lvMarketList.Columns.Add("Tipe", 100)
-[void]$lvMarketList.Columns.Add("Harga", 110)
-[void]$lvMarketList.Columns.Add("Fasilitas", 150)
-[void]$lvMarketList.Columns.Add("Dari Profil", 160)
+[void]$lvMarketList.Columns.Add("Tipe", 90)
+[void]$lvMarketList.Columns.Add("Harga", 95)
+[void]$lvMarketList.Columns.Add("Fasilitas", 115)
+[void]$lvMarketList.Columns.Add("Dari Profil", 105)
+[void]$lvMarketList.Columns.Add("Pembeli", 105)
+[void]$lvMarketList.Columns.Add("Status", 85)
 $panelMarket.Controls.Add($lvMarketList)
 
 $btnMarketBuy = Create-ActionButton "Beli Rumah" 20 228 160 40 $ColorSuccess
 $btnMarketBuy.Enabled = $false
 $panelMarket.Controls.Add($btnMarketBuy)
+
+$btnMarketWithdraw = Create-ActionButton "Tarik Iklan" 190 228 160 40 $ColorDanger
+$btnMarketWithdraw.Enabled = $false
+$panelMarket.Controls.Add($btnMarketWithdraw)
 
 $lblRentTitle = New-Object System.Windows.Forms.Label
 $lblRentTitle.Text = "Rumah Milik (Sewa)"
@@ -1333,6 +1340,15 @@ $btnMenuContract.Add_Click({ Show-WorkPanel $panelContract; Update-ContractsUI }
 $btnMenuWorker.Add_Click({ Show-WorkPanel $panelWorker; Update-WorkerUI })
 $btnMenuMarket.Add_Click({ Show-WorkPanel $panelMarket; Update-MarketUI })
 $btnMarketBuy.Add_Click({ Buy-MarketHouse })
+$btnMarketWithdraw.Add_Click({
+    if ($lvMarketList.SelectedItems.Count -eq 0) { return }
+    $id = $lvMarketList.SelectedItems[0].Tag
+    if (Send-HouseRequest (@{ Action = "Tarik"; ListingId = [string]$id; Profile = $Global:ActiveProfileName })) {
+        [System.Windows.Forms.MessageBox]::Show("Permintaan tarik iklan dikirim - rumah tetap milik Anda.")
+    } else {
+        [System.Windows.Forms.MessageBox]::Show("Gagal menulis antrian permintaan (house_requests.json). Coba lagi.")
+    }
+})
 $btnRentToggle.Add_Click({ Toggle-Rent })
 $btnFacilityAdd.Add_Click({ Add-FacilityToSelected })
 
@@ -1625,35 +1641,115 @@ function Get-FacilityDefs {
     return @($list)
 }
 
-function Get-HouseMarket {
-    $parsed = Read-JsonSafe $Global:HouseMarketPath $null
-    if ($null -eq $parsed) { return @() }
-    return @($parsed)
-}
+$Global:HousePayoutAppliedIds = @()
 
-function Save-HouseMarket($list) {
-    if (Write-JsonSafe $Global:HouseMarketPath @($list) 5) { return }
-    Write-Host "[PASAR][ERROR] Gagal menulis Data\house_market.json setelah 10 percobaan" -ForegroundColor Red
-}
-
-function Add-HouseMarketListing($h, $price) {
+function Process-HousePayout {
+    if ($Global:ActiveProfileName -eq "" -or $null -eq $Global:GameState) { return }
     try {
-        $type = "Rumah"
-        $tProp = $h.PSObject.Properties['Type']
-        if ($null -ne $tProp) { $type = [string]$tProp.Value }
-        $cost = 0.0
-        $cProp = $h.PSObject.Properties['Cost']
-        if ($null -ne $cProp) { try { $cost = [double]$cProp.Value } catch { $cost = 0.0 } }
-        $fac = @()
-        $fProp = $h.PSObject.Properties['Facilities']
-        if ($null -ne $fProp -and $null -ne $fProp.Value) { $fac = @($fProp.Value) }
-        $entry = @{ Id = [Guid]::NewGuid().ToString("N"); Type = $type; Price = [Math]::Round([double]$price, 2); Cost = $cost; Facilities = $fac; Seller = [string]$Global:ActiveProfileName; Time = [DateTime]::UtcNow.ToString('o') }
-        $list = @(Get-HouseMarket)
-        $list += $entry
-        if ($list.Count -gt 100) { $list = @($list | Select-Object -Last 100) }
-        Save-HouseMarket $list
+        $list = @(Get-HouseMarketME)
+        $changed = $false
+        foreach ($e in $list) {
+            $lbP = $e.PSObject.Properties['ListedBy']
+            if ($null -eq $lbP -or [string]$lbP.Value -ine $Global:ActiveProfileName) { continue }
+            $psP = $e.PSObject.Properties['PayoutStatus']
+            if ($null -eq $psP -or [string]$psP.Value -ne "Menunggu") { continue }
+            $iP = $e.PSObject.Properties['Id']
+            $lid = ""
+            if ($null -ne $iP) { $lid = [string]$iP.Value }
+            if ($Global:HousePayoutAppliedIds -contains $lid) {
+                $e | Add-Member -MemberType NoteProperty -Name PayoutStatus -Value "Lunas" -Force
+                $changed = $true
+                continue
+            }
+            $nom = 0.0
+            $nP = $e.PSObject.Properties['PayoutNominal']
+            if ($null -ne $nP) { try { $nom = [double]$nP.Value } catch { $nom = 0.0 } }
+            $Global:GameState.Player.Money += $nom
+            Add-WorkStat 'HouseSold' 1
+            Add-WorkStat 'HouseIncome' $nom
+            $bonusPct = (Get-Cfg 'SellMaterialBonusPct' 2.0) / 100.0
+            $tB = Get-TypeNeeds ([string]$e.Type)
+            if ($null -ne $tB) {
+                $mB = Get-Materials
+                $bHebel = $tB.Hebel * $bonusPct
+                $bSemen = $tB.Semen * $bonusPct
+                $bPasir = $tB.Pasir * $bonusPct
+                $mB | Add-Member -MemberType NoteProperty -Name Hebel -Value (([double]$mB.Hebel) + $bHebel) -Force
+                $mB | Add-Member -MemberType NoteProperty -Name Semen -Value (([double]$mB.Semen) + $bSemen) -Force
+                $mB | Add-Member -MemberType NoteProperty -Name Pasir -Value (([double]$mB.Pasir) + $bPasir) -Force
+            }
+            $Global:GameState.Houses = @(@(Get-Houses) | Where-Object { $_.Id -ne $lid })
+            $Global:HousePayoutAppliedIds += $lid
+            $e | Add-Member -MemberType NoteProperty -Name PayoutStatus -Value "Lunas" -Force
+            $changed = $true
+            Write-Host ("[PASAR] Payout Rp {0:N0} masuk ke profil {1} - lunas" -f $nom, $Global:ActiveProfileName) -ForegroundColor Green
+        }
+        if ($changed) {
+            Save-HouseMarketME $list | Out-Null
+            Update-BuildUI
+            Update-WorkStatsUI
+            Update-AllUI
+        }
     } catch {
-        Write-Host ("[PASAR][ERROR] Gagal mencatat rumah ke pasar: " + $_.Exception.Message) -ForegroundColor Red
+        Write-Host ("[PASAR][ERROR] Proses payout: " + $_.Exception.Message) -ForegroundColor Red
+    }
+}
+
+function Process-HouseBuyer {
+    if ($Global:ActiveProfileName -eq "" -or $null -eq $Global:GameState) { return }
+    try {
+        foreach ($e in @(Get-HouseMarketME)) {
+            $bP = $e.PSObject.Properties['Pembeli']
+            if ($null -eq $bP -or $null -eq $bP.Value) { continue }
+            $jP = $bP.Value.PSObject.Properties['Jenis']
+            if ($null -eq $jP -or [string]$jP.Value -ne "profil") { continue }
+            $nP = $bP.Value.PSObject.Properties['Nama']
+            if ($null -eq $nP -or [string]$nP.Value -ine $Global:ActiveProfileName) { continue }
+            $rid = ""
+            $iP = $e.PSObject.Properties['Id']
+            if ($null -ne $iP) { $rid = [string]$iP.Value }
+            if ($rid -eq "") { continue }
+            $already = $false
+            foreach ($r in (Get-Rentals)) { if ([string]$r.Id -eq $rid) { $already = $true; break } }
+            if ($already) { continue }
+            $price = 0.0
+            $hjP = $e.PSObject.Properties['HargaJual']
+            if ($null -ne $hjP) { try { $price = [double]$hjP.Value } catch { $price = 0.0 } }
+            if ($price -le 0) {
+                $hsP = $e.PSObject.Properties['HargaSekarang']
+                if ($null -ne $hsP) { try { $price = [double]$hsP.Value } catch { $price = 0.0 } }
+            }
+            if ($price -le 0) { continue }
+            if ([double]$Global:GameState.Player.Money -lt $price) { continue }
+            $ok = Invoke-WithFileLock -Path "$Global:HouseMarketPath.lock" -TimeoutMs 2000 -ScriptBlock {
+                $fresh = @(Get-HouseMarketME)
+                foreach ($x in $fresh) {
+                    $xId = $x.PSObject.Properties['Id']
+                    if ($null -eq $xId -or [string]$xId.Value -ne $rid) { continue }
+                    $x | Add-Member -MemberType NoteProperty -Name Diambil -Value $true -Force
+                }
+                return (Save-HouseMarketME $fresh)
+            }
+            if (-not $ok) { continue }
+            $type = "Rumah"
+            $tP = $e.PSObject.Properties['Type']
+            if ($null -ne $tP -and $tP.Value) { $type = [string]$tP.Value }
+            $cost = 0.0
+            $cP = $e.PSObject.Properties['Cost']
+            if ($null -ne $cP) { try { $cost = [double]$cP.Value } catch { $cost = 0.0 } }
+            $fac = @()
+            $fP = $e.PSObject.Properties['Facilities']
+            if ($null -ne $fP -and $null -ne $fP.Value) { $fac = @($fP.Value) }
+            $Global:GameState.Player.Money -= $price
+            $rental = [PSCustomObject]@{ Id = $rid; Type = $type; Cost = $cost; Facilities = $fac; Renting = $true }
+            $Global:GameState.Rentals = @(Get-Rentals) + @($rental)
+            Add-WorkStat 'HouseBought' 1
+            Update-MarketUI
+            Update-AllUI
+            Write-Host ("[PASAR] Rumah {0} resmi milik profil {1} (Rp {2:N0}) - masuk Rumah Milik (Sewa)" -f $rid.Substring(0, [Math]::Min(8, $rid.Length)), $Global:ActiveProfileName, $price) -ForegroundColor Green
+        }
+    } catch {
+        Write-Host ("[PASAR][ERROR] Proses ambil rumah beli: " + $_.Exception.Message) -ForegroundColor Red
     }
 }
 
@@ -1693,43 +1789,46 @@ function Advance-Rentals([double]$sec) {
 function Buy-MarketHouse {
     if ($lvMarketList.SelectedItems.Count -eq 0) { return }
     $id = $lvMarketList.SelectedItems[0].Tag
-    $list = @(Get-HouseMarket)
     $entry = $null
-    foreach ($m in $list) {
+    foreach ($m in @(Get-HouseMarketME)) {
         $idP = $m.PSObject.Properties['Id']
         if ($null -ne $idP -and $idP.Value -eq $id) { $entry = $m; break }
     }
     if ($null -eq $entry) { return }
+    $stP = $entry.PSObject.Properties['Status']
+    $status = "DIJUAL"
+    if ($null -ne $stP -and $stP.Value) { $status = [string]$stP.Value }
+    if ($status -ne "DIJUAL") {
+        [System.Windows.Forms.MessageBox]::Show("Rumah itu sudah tidak tersedia (status: " + $status + ").")
+        return
+    }
+    $spP = $entry.PSObject.Properties['ListedBy']
+    $seller = ""
+    if ($null -ne $spP -and $spP.Value) { $seller = [string]$spP.Value }
+    if ($seller -ieq $Global:ActiveProfileName) {
+        [System.Windows.Forms.MessageBox]::Show("Itu rumah Anda sendiri - gunakan tombol Tarik Iklan untuk menariknya dari pasar.")
+        return
+    }
     $price = 0.0
-    $pp = $entry.PSObject.Properties['Price']
+    $pp = $entry.PSObject.Properties['HargaSekarang']
     if ($null -ne $pp) { try { $price = [double]$pp.Value } catch { $price = 0.0 } }
+    if ($price -le 0) {
+        $pp2 = $entry.PSObject.Properties['Price']
+        if ($null -ne $pp2) { try { $price = [double]$pp2.Value } catch { $price = 0.0 } }
+    }
+    if ($price -le 0) {
+        [System.Windows.Forms.MessageBox]::Show("Harga rumah tidak valid.")
+        return
+    }
     if ([double]$Global:GameState.Player.Money -lt $price) {
         [System.Windows.Forms.MessageBox]::Show(("Cash kurang. Harga Rp {0:N0}, cash Rp {1:N0}." -f $price, [double]$Global:GameState.Player.Money))
         return
     }
-    $type = "Rumah"
-    $tp = $entry.PSObject.Properties['Type']
-    if ($null -ne $tp) { $type = [string]$tp.Value }
-    $cost = 0.0
-    $cp = $entry.PSObject.Properties['Cost']
-    if ($null -ne $cp) { try { $cost = [double]$cp.Value } catch { $cost = 0.0 } }
-    $fac = @()
-    $fp = $entry.PSObject.Properties['Facilities']
-    if ($null -ne $fp -and $null -ne $fp.Value) { $fac = @($fp.Value) }
-    $Global:GameState.Player.Money -= $price
-    $rental = [PSCustomObject]@{ Id = [Guid]::NewGuid().ToString("N"); Type = $type; Cost = $cost; Facilities = $fac; Renting = $true }
-    $Global:GameState.Rentals = @(Get-Rentals) + @($rental)
-    $kept = @()
-    foreach ($m in $list) {
-        $idP = $m.PSObject.Properties['Id']
-        if ($null -ne $idP -and $idP.Value -eq $id) { continue }
-        $kept += $m
+    if (Send-HouseRequest (@{ Action = "Beli"; ListingId = [string]$id; Profile = $Global:ActiveProfileName; Harga = $price })) {
+        [System.Windows.Forms.MessageBox]::Show(("Permintaan beli Rp {0:N0} dikirim - MarketEngine memprosesnya dalam beberapa detik; rumah masuk tab Sewa setelah itu." -f $price))
+    } else {
+        [System.Windows.Forms.MessageBox]::Show("Gagal menulis antrian permintaan (house_requests.json). Coba lagi.")
     }
-    Save-HouseMarket $kept
-    Add-WorkStat 'HouseBought' 1
-    Update-MarketUI
-    Update-AllUI
-    [System.Windows.Forms.MessageBox]::Show(("Rumah {0} dibeli Rp {1:N0}! Sewa langsung masuk per jam." -f $type, $price))
 }
 
 function Toggle-Rent {
@@ -1782,21 +1881,39 @@ function Add-FacilityToSelected {
 
 function Update-MarketUI {
     if ($null -eq $Global:GameState) { return }
-    $list = @(Get-HouseMarket)
+    $list = @(Get-HouseMarketME)
     $selId = $null
     if ($lvMarketList.SelectedItems.Count -gt 0) { $selId = $lvMarketList.SelectedItems[0].Tag }
+    $selEntry = $null
     $lvMarketList.BeginUpdate()
     $lvMarketList.Items.Clear()
     foreach ($m in $list) {
         $mType = "Rumah"
         $p = $m.PSObject.Properties['Type']
-        if ($null -ne $p) { $mType = [string]$p.Value }
+        if ($null -ne $p -and $p.Value) { $mType = [string]$p.Value }
         $price = 0.0
-        $p2 = $m.PSObject.Properties['Price']
+        $p2 = $m.PSObject.Properties['HargaSekarang']
         if ($null -ne $p2) { try { $price = [double]$p2.Value } catch { $price = 0.0 } }
+        if ($price -le 0) {
+            $p2b = $m.PSObject.Properties['Price']
+            if ($null -ne $p2b) { try { $price = [double]$p2b.Value } catch { $price = 0.0 } }
+        }
         $seller = "-"
-        $p3 = $m.PSObject.Properties['Seller']
+        $p3 = $m.PSObject.Properties['ListedBy']
         if ($null -ne $p3 -and $p3.Value) { $seller = [string]$p3.Value }
+        else {
+            $p3b = $m.PSObject.Properties['Seller']
+            if ($null -ne $p3b -and $p3b.Value) { $seller = [string]$p3b.Value }
+        }
+        $pembeli = "-"
+        $p5 = $m.PSObject.Properties['Pembeli']
+        if ($null -ne $p5 -and $null -ne $p5.Value) {
+            $p5n = $p5.Value.PSObject.Properties['Nama']
+            if ($null -ne $p5n -and $p5n.Value) { $pembeli = [string]$p5n.Value }
+        }
+        $mStatus = "DIJUAL"
+        $p6 = $m.PSObject.Properties['Status']
+        if ($null -ne $p6 -and $p6.Value) { $mStatus = [string]$p6.Value }
         $fac = "-"
         $p4 = $m.PSObject.Properties['Facilities']
         if ($null -ne $p4 -and $null -ne $p4.Value -and @($p4.Value).Count -gt 0) { $fac = (@($p4.Value) -join ", ") }
@@ -1804,13 +1921,33 @@ function Update-MarketUI {
         [void]$item.SubItems.Add(("Rp {0:N0}" -f $price))
         [void]$item.SubItems.Add($fac)
         [void]$item.SubItems.Add($seller)
+        [void]$item.SubItems.Add($pembeli)
+        [void]$item.SubItems.Add($mStatus)
         $idP = $m.PSObject.Properties['Id']
-        if ($null -ne $idP) { $item.Tag = $idP.Value }
+        if ($null -ne $idP) {
+            $item.Tag = $idP.Value
+            if ($selId -and $idP.Value -eq $selId) { $selEntry = $m }
+        }
         [void]$lvMarketList.Items.Add($item)
     }
     $lvMarketList.EndUpdate()
     if ($selId) { foreach ($it in $lvMarketList.Items) { if ($it.Tag -eq $selId) { $it.Selected = $true; break } } }
-    $btnMarketBuy.Enabled = ($lvMarketList.SelectedItems.Count -gt 0)
+    $canBuy = $false
+    $canTarik = $false
+    if ($null -ne $selEntry) {
+        $stP = $selEntry.PSObject.Properties['Status']
+        $mStatus = "DIJUAL"
+        if ($null -ne $stP -and $stP.Value) { $mStatus = [string]$stP.Value }
+        $spP = $selEntry.PSObject.Properties['ListedBy']
+        $mSeller = ""
+        if ($null -ne $spP -and $spP.Value) { $mSeller = [string]$spP.Value }
+        if ($mStatus -eq "DIJUAL") {
+            if ($mSeller -ieq $Global:ActiveProfileName) { $canTarik = $true }
+            else { $canBuy = $true }
+        }
+    }
+    $btnMarketBuy.Enabled = $canBuy
+    $btnMarketWithdraw.Enabled = $canTarik
 
     $selRid = $null
     if ($lvRentals.SelectedItems.Count -gt 0) { $selRid = $lvRentals.SelectedItems[0].Tag }
@@ -2045,32 +2182,28 @@ $btnBuildSell.Add_Click({
         [System.Windows.Forms.MessageBox]::Show("Rumah itu belum selesai dibangun.")
         return
     }
-    $sellPrice = Get-HouseSellPrice $h
+    foreach ($m in @(Get-HouseMarketME)) {
+        $mIdP = $m.PSObject.Properties['Id']
+        if ($null -ne $mIdP -and [string]$mIdP.Value -eq [string]$id) {
+            [System.Windows.Forms.MessageBox]::Show("Rumah itu sudah dipasang di Pasar Rumah - menunggu pembeli.")
+            return
+        }
+    }
+    $ask = Get-HouseSellPrice $h
     $a = Get-Auction
     if ((Test-AuctionAlive $a) -and [string]$a.HouseId -eq [string]$id) {
-        $sellPrice = Get-AuctionSellPrice $a $h
+        $ask = Get-AuctionSellPrice $a $h
         $Global:GameState | Add-Member -MemberType NoteProperty -Name Auction -Value $null -Force
     }
-    $net = Get-HouseNet $sellPrice
-    $tax = $sellPrice - $net
-    $Global:GameState.Player.Money += $net
-    $Global:GameState.Houses = @(@(Get-Houses) | Where-Object { $_.Id -ne $id })
-    Add-HouseMarketListing $h $sellPrice
-    $bonusPct = (Get-Cfg 'SellMaterialBonusPct' 2.0) / 100.0
-    $tB = Get-TypeNeeds ([string]$h.Type)
-    $mB = Get-Materials
-    $bHebel = $tB.Hebel * $bonusPct
-    $bSemen = $tB.Semen * $bonusPct
-    $bPasir = $tB.Pasir * $bonusPct
-    $mB | Add-Member -MemberType NoteProperty -Name Hebel -Value (([double]$mB.Hebel) + $bHebel) -Force
-    $mB | Add-Member -MemberType NoteProperty -Name Semen -Value (([double]$mB.Semen) + $bSemen) -Force
-    $mB | Add-Member -MemberType NoteProperty -Name Pasir -Value (([double]$mB.Pasir) + $bPasir) -Force
-    Add-WorkStat 'HouseSold' 1
-    Add-WorkStat 'HouseIncome' $net
-    Update-BuildUI
-    Update-WorkStatsUI
-    Update-AllUI
-    [System.Windows.Forms.MessageBox]::Show(("Rumah terjual! Harga Rp {0:N0}, pajak Rp {1:N0}, diterima Rp {2:N0}. Bonus bahan: +{3:N1} hebel, +{4:N1} semen, +{5:N1} pasir" -f $sellPrice, $tax, $net, $bHebel, $bSemen, $bPasir))
+    $fac = @()
+    $fP = $h.PSObject.Properties['Facilities']
+    if ($null -ne $fP -and $null -ne $fP.Value) { $fac = @($fP.Value) }
+    if (Send-HouseRequest (@{ Action = "Jual"; HouseId = [string]$id; Profile = $Global:ActiveProfileName; HargaMinta = $ask; Type = [string]$h.Type; Cost = $h.Cost; Facilities = $fac })) {
+        Update-AllUI
+        [System.Windows.Forms.MessageBox]::Show(("Rumah dipasang di Pasar Rumah - harga minta Rp {0:N0}. Uang masuk (setelah pajak) saat payout diproses, rumah keluar dari daftar bangunan saat itu." -f $ask))
+    } else {
+        [System.Windows.Forms.MessageBox]::Show("Gagal menulis antrian permintaan (house_requests.json). Coba lagi.")
+    }
 })
 
 $btnBuildAuction.Add_Click({
@@ -2736,6 +2869,8 @@ $timer.Interval = 1000
 $timer.Add_Tick({
     if ($null -ne $Global:GameState) {
         Process-WebQueue
+        Process-HousePayout
+        Process-HouseBuyer
         $rate = [double]$Global:GameState.Sectors.Clicker.AutoRate
         $buff = 1.0
         

@@ -1,7 +1,15 @@
 # Rencana: Pasar Rumah Ekonomi Nyata (Listing + Pembeli)
 
-Status: **DISEPAKUI (desain)** — belum diimplementasikan.
+Status: **TERIMPLEMENTASI (Fase C-2)**.
 Disepakati di diskusi setelah PR #52 (satu pengelola stocks.json).
+
+Catatan implementasi:
+- Pengaturan disimpan sebagai kunci flat `PasarRumah_*` + `TempoPasar` di
+  work_config.json agar kompatibel dengan editor AdminGUI yang sudah ada.
+- Pembeli random dan pembeli profil sama-sama berakhir di payout
+  (Status `TERJUAL`/`MenungguPayout`) yang diproses GUI penjual; listing
+  dibersihkan MarketEngine setelah lunas (+ rumah sudah diambil pembeli).
+- NPC listing-ulang (markup) dan jalur web/TUI menyusul; lelang tetap terpisah.
 
 ## Alur inti
 
