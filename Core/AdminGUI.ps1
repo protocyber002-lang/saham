@@ -92,13 +92,9 @@ function Save-WorkConfig([hashtable]$obj) {
 }
 
 function Read-AdminStocksRaw {
-    try {
-        if (Test-Path $AdminStocksPath) {
-            $raw = [System.IO.File]::ReadAllText($AdminStocksPath) -replace "^\uFEFF", ""
-            if (-not [string]::IsNullOrWhiteSpace($raw)) { return @($raw | ConvertFrom-Json) }
-        }
-    } catch { }
-    return @()
+    $arr = Read-JsonSafe $AdminStocksPath @()
+    if ($null -eq $arr) { return @() }
+    return @($arr)
 }
 
 function Save-AdminStocksRaw($arr) {
@@ -446,9 +442,8 @@ function Update-ProfilTabUI {
             $lvl = 1
             $lastStr = "-"
             try {
-                $raw = [System.IO.File]::ReadAllText($f.FullName, [System.Text.Encoding]::UTF8) -replace "^\uFEFF", ""
-                if (-not [string]::IsNullOrWhiteSpace($raw)) {
-                    $d = $raw | ConvertFrom-Json
+                $d = Read-JsonSafe $f.FullName $null
+                if ($null -ne $d) {
                     if ($d.Player -and $null -ne $d.Player.Money) { $money = [double]$d.Player.Money }
                     if ($d.Sectors -and $d.Sectors.Clicker -and $d.Sectors.Clicker.Level) { $lvl = [int]$d.Sectors.Clicker.Level }
                     if ($d.Meta -and $d.Meta.LastSaveUtc) {
@@ -537,12 +532,9 @@ function Update-StockVotesUI {
     if ($profCount -ge 1) { $threshold = [Math]::Ceiling(0.51 * $profCount) }
     $voteCounts = @{}
     try {
-        if (Test-Path $AdminVotesPath) {
-            $rawV = [System.IO.File]::ReadAllText($AdminVotesPath) -replace "^\uFEFF", ""
-            if (-not [string]::IsNullOrWhiteSpace($rawV)) {
-                $objV = $rawV | ConvertFrom-Json
-                foreach ($p in $objV.PSObject.Properties) { $voteCounts[[string]$p.Name] = @($p.Value).Count }
-            }
+        $objV = Read-JsonSafe $AdminVotesPath $null
+        if ($null -ne $objV) {
+            foreach ($p in $objV.PSObject.Properties) { $voteCounts[[string]$p.Name] = @($p.Value).Count }
         }
     } catch { }
     $lines = @("Profil terdaftar: $profCount  |  Syarat hapus: $threshold suara (51%)")

@@ -47,15 +47,12 @@ function Get-ProfileCountV {
 function Get-StockVotes {
     $result = @{}
     try {
-        if (Test-Path $votesPath) {
-            $raw = [System.IO.File]::ReadAllText($votesPath) -replace "^\uFEFF", ""
-            if (-not [string]::IsNullOrWhiteSpace($raw)) {
-                $obj = $raw | ConvertFrom-Json
-                foreach ($p in $obj.PSObject.Properties) {
-                    $list = @()
-                    if ($null -ne $p.Value) { foreach ($v in @($p.Value)) { $list += [string]$v } }
-                    $result[[string]$p.Name] = $list
-                }
+        $obj = Read-JsonSafe $votesPath $null
+        if ($null -ne $obj) {
+            foreach ($p in $obj.PSObject.Properties) {
+                $list = @()
+                if ($null -ne $p.Value) { foreach ($v in @($p.Value)) { $list += [string]$v } }
+                $result[[string]$p.Name] = $list
             }
         }
     } catch { }
@@ -63,29 +60,17 @@ function Get-StockVotes {
 }
 
 function Save-StockVotes($votes) {
-    try {
-        $tmp = "$votesPath.tmp"
-        $json = "{}"
-        if ($votes.Count -gt 0) { $json = $votes | ConvertTo-Json -Depth 5 -Compress }
-        [System.IO.File]::WriteAllText($tmp, $json, (New-Object System.Text.UTF8Encoding($false)))
-        if (Test-Path $votesPath) { Remove-Item $votesPath -Force -ErrorAction SilentlyContinue }
-        Move-Item $tmp $votesPath -Force
-    } catch { }
+    try { Write-JsonSafe $votesPath $votes 5 | Out-Null } catch { }
 }
 
 function Add-Announcement($msg) {
     try {
-        $items = @()
-        if (Test-Path $annPath) {
-            $raw = [System.IO.File]::ReadAllText($annPath) -replace "^\uFEFF", ""
-            if (-not [string]::IsNullOrWhiteSpace($raw)) { try { $items = @($raw | ConvertFrom-Json) } catch { $items = @() } }
-        }
+        $items = Read-JsonSafe $annPath @()
+        if ($null -eq $items) { $items = @() }
+        $items = @($items)
         $items += @{ Time = [DateTime]::UtcNow.ToString("o"); Message = $msg }
         while (@($items).Count -gt 50) { $items = @($items[1..(@($items).Count - 1)]) }
-        $tmp = "$annPath.tmp"
-        [System.IO.File]::WriteAllText($tmp, ($items | ConvertTo-Json -Depth 4 -Compress), (New-Object System.Text.UTF8Encoding($false)))
-        if (Test-Path $annPath) { Remove-Item $annPath -Force -ErrorAction SilentlyContinue }
-        Move-Item $tmp $annPath -Force
+        Write-JsonSafe $annPath $items 4 | Out-Null
     } catch { }
 }
 
