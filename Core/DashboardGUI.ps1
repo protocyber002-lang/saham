@@ -1,4 +1,5 @@
 # DashboardGUI.ps1 - GUI Utama ClickTycoonIdle (V19 - Tab Kerja)
+param([string]$ProfileName = "")
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName System.Windows.Forms.DataVisualization
@@ -202,6 +203,26 @@ $formLogin.Controls.Add($listBoxProfiles)
 if (Test-Path $Global:ProfilesDir) {
     $files = Get-ChildItem -Path $Global:ProfilesDir -Filter "*.json" | Select-Object -ExpandProperty BaseName
     foreach ($f in $files) { $listBoxProfiles.Items.Add($f) | Out-Null }
+}
+
+if ($ProfileName -ne "") {
+    $autoMatch = $false
+    foreach ($f in $listBoxProfiles.Items) {
+        if ($f -eq $ProfileName) { $autoMatch = $true; break }
+    }
+    if ($autoMatch) {
+        try {
+            Lock-GuiProfile $ProfileName
+            $Global:ActiveProfileName = $ProfileName
+            $Global:ProfilePath = Join-Path $Global:ProfilesDir ($ProfileName + ".json")
+            Write-Host ("[DashboardGUI] Auto-login profil '{0}' (parameter -ProfileName)" -f $ProfileName) -ForegroundColor Cyan
+            $formLogin.Close()
+        } catch {
+            [System.Windows.Forms.MessageBox]::Show($_.Exception.Message, "Profil Sedang Dipakai")
+        }
+    } else {
+        [System.Windows.Forms.MessageBox]::Show(("Profil '{0}' tidak ditemukan di Data\profiles" -f $ProfileName), "Auto-Login Gagal")
+    }
 }
 
 $btnLogin = New-Object System.Windows.Forms.Button
