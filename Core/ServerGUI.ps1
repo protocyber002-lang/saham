@@ -68,7 +68,7 @@ $timer.Add_Tick({
             foreach ($prop in $devs.PSObject.Properties) {
                 $d = $prop.Value
                 $prof = "-"
-                if ($d.PSObject.Properties.Name -contains "Profile") { $prof = $d.Profile }
+                if ($null -ne $d.PSObject.Properties["Profile"]) { $prof = $d.Profile }
                 $dt.Rows.Add($d.Name, $d.Status, $prof) | Out-Null
             }
             $dgvClients.DataSource = $dt
