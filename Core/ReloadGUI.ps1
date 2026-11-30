@@ -105,7 +105,7 @@ function Update-Status {
 
 $form = New-Object System.Windows.Forms.Form
 $form.Text = "ClickTycoonIdle - Restart Center"
-$form.Size = New-Object System.Drawing.Size(520, 590)
+$form.Size = New-Object System.Drawing.Size(520, 650)
 $form.StartPosition = "CenterScreen"
 $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedSingle
 $form.MaximizeBox = $false
@@ -140,7 +140,8 @@ foreach ($c in $script:Components) {
 
     $btn = New-Object System.Windows.Forms.Button
     $btn.Text = "Restart"
-    $btn.Location = New-Object System.Drawing.Point(355, $y - 3)
+    $btnY = $y - 3
+    $btn.Location = New-Object System.Drawing.Point(355, $btnY)
     $btn.Size = New-Object System.Drawing.Size(120, 28)
     $btn.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btn.BackColor = [System.Drawing.Color]::FromArgb(36, 36, 42)
@@ -169,8 +170,9 @@ foreach ($c in $script:Components) {
 $lblProf = New-Object System.Windows.Forms.Label
 $lblProf.Text = "Profil DashboardGUI saat restart (centang = auto-login):"
 $lblProf.Font = New-Object System.Drawing.Font("Segoe UI", 9)
-$lblProf.Location = New-Object System.Drawing.Point(15, $y + 4)
 $lblProf.AutoSize = $true
+$profLabelY = $y + 4
+$lblProf.Location = New-Object System.Drawing.Point(15, $profLabelY)
 $form.Controls.Add($lblProf)
 $y += 28
 
@@ -232,7 +234,8 @@ $btnRefresh.Add_Click({ Update-Status })
 $form.Controls.Add($btnRefresh)
 
 $txtLog = New-Object System.Windows.Forms.RichTextBox
-$txtLog.Location = New-Object System.Drawing.Point(15, $y + 38)
+$logY = $y + 38
+$txtLog.Location = New-Object System.Drawing.Point(15, $logY)
 $txtLog.Size = New-Object System.Drawing.Size(465, 140)
 $txtLog.ReadOnly = $true
 $txtLog.BackColor = [System.Drawing.Color]::Black
