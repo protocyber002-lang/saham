@@ -10,10 +10,15 @@ $profilesDir = Join-Path $PSScriptRoot '..\Data\profiles'
 $logPath = Join-Path $PSScriptRoot '..\Data\market.log'
 
 function Write-Log($msg) {
+    $timestamp = [DateTime]::Now.ToString("HH:mm:ss")
     try {
-        $timestamp = [DateTime]::Now.ToString("HH:mm:ss")
         [System.IO.File]::AppendAllText($logPath, "[$timestamp] $msg`r`n")
     } catch {}
+    # Tampil juga di console: jendela ME tidak lagi diam total (dulu sulit
+    # dibedakan hidup vs mati saat diagnosis).
+    $color = "Gray"
+    if ($msg -match "ERROR|WARN") { $color = "Yellow" }
+    try { Write-Host "[$timestamp] $msg" -ForegroundColor $color } catch {}
 }
 
 function Save-MarketData($stocks) {
@@ -188,20 +193,42 @@ function Load-MarketData {
 # Kunci file dipegang selama proses hidup; OS melepaskan otomatis saat proses mati/crash
 # (tidak ada deadlock). Instance kedua langsung keluar.
 $script:MeLock = $null
+$lockPath = Join-Path $PSScriptRoot '..\Data\market_engine.lock'
+$dataDir = Split-Path -Parent $lockPath
+if (-not (Test-Path $dataDir)) { try { New-Item -ItemType Directory -Path $dataDir | Out-Null } catch {} }
 try {
-    $lockPath = Join-Path $PSScriptRoot '..\Data\market_engine.lock'
     $script:MeLock = [System.IO.File]::Open($lockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+    try { [System.IO.File]::WriteAllText($lockPath, "$PID") } catch {}
     Write-Log "[ME] Singleton lock didapat (PID $PID)."
 } catch {
-    Write-Log "[ME] Instance MarketEngine lain sedang berjalan (lock tertahan). Instance ini keluar."
-    exit 0
+    $holder = ""
+    try { $holder = [System.IO.File]::ReadAllText($lockPath).Trim() } catch {}
+    if ($holder -eq "") { $holder = "tidak diketahui" }
+    Write-Log "[ME] Instance MarketEngine lain sedang berjalan (lock dipegang PID $holder). Instance ini keluar."
+    Write-Host ""
+    Write-Host "[ME] GAGAL MULAI: sudah ada MarketEngine lain (PID $holder)." -ForegroundColor Red
+    Write-Host "[ME] Cek Task Manager / jalankan: Get-Process powershell | Select Id" -ForegroundColor Red
+    Write-Host "[ME] Jendela ini ditutup otomatis dalam 10 detik..." -ForegroundColor Red
+    Start-Sleep -Seconds 10
+    exit 1
 }
 
 # Snapshot ticker yang berhasil ditulis tick terakhir - untuk deteksi penimpaan proses lama
 $script:PrevStocks = @()
 $script:PrevSaved = $false
 
-Write-Log "=== MARKET ENGINE STARTED ==="
+$codeStamp = (Get-Item $PSCommandPath).LastWriteTime.ToString("yyyy-MM-dd HH:mm:ss")
+Write-Log ("=== MARKET ENGINE STARTED === (PID {0} | kode dimuat: {1})" -f $PID, $codeStamp)
+Write-Host ""
+Write-Host "==============================================================" -ForegroundColor Cyan
+Write-Host " MARKET ENGINE berjalan - BIARKAN JENDELA INI TERBUKA" -ForegroundColor Cyan
+Write-Host " PID: $PID  |  Kode dimuat: $codeStamp" -ForegroundColor Cyan
+Write-Host " Hanya boleh ada SATU MarketEngine." -ForegroundColor Cyan
+Write-Host " Log lengkap: $logPath" -ForegroundColor Cyan
+Write-Host " Hentikan dengan Ctrl+C atau tutup jendela ini." -ForegroundColor Cyan
+Write-Host "==============================================================" -ForegroundColor Cyan
+$script:MeTick = 0
+try {
 while ($true) {
     try {
         $stocks = Load-MarketData
@@ -299,7 +326,17 @@ while ($true) {
             $script:PrevSaved = $false
         }
     } catch {
-        Write-Log "TICK ERROR: $($_.Exception.Message)"
+        $pos = ""
+        try { $pos = ("baris {0}" -f $_.InvocationInfo.ScriptLineNumber) } catch {}
+        Write-Log ("TICK ERROR: {0} ({1})" -f $_.Exception.Message, $pos)
+    }
+    $script:MeTick++
+    if (($script:MeTick % 60) -eq 0) {
+        Write-Log ("[ME] Heartbeat: {0} tick - {1} saham terpantau" -f $script:MeTick, @($stocks).Count)
     }
     Start-Sleep -Seconds 1
+}
+} finally {
+    Write-Log "[ME] === MARKET ENGINE STOPPED === (PID $PID)"
+    if ($null -ne $script:MeLock) { try { $script:MeLock.Dispose() } catch {} }
 }

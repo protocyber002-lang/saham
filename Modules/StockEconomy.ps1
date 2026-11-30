@@ -42,10 +42,13 @@ function Get-SeCfg([string]$key, [double]$def) {
 }
 
 function Write-SeLog([string]$msg) {
+    $stamp = [DateTime]::Now.ToString("HH:mm:ss")
     try {
-        $stamp = [DateTime]::Now.ToString("HH:mm:ss")
         [System.IO.File]::AppendAllText($Global:SeLogPath, "[$stamp] $msg`r`n")
     } catch { }
+    $color = "Gray"
+    if ($msg -match "ERROR|WARN") { $color = "Yellow" }
+    try { Write-Host "[$stamp] $msg" -ForegroundColor $color } catch { }
 }
 
 function Add-SeAnnouncement([string]$msg) {
