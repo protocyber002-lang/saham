@@ -1,6 +1,19 @@
-# ReloadGUI.ps1 - Restart Center ClickTycoonIdle (1 klik reload semua instance)
+# ReloadGUI.ps1 - Restart Center ClickTycoonIdle (matikan aman 1 klik + restart semua instance)
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
+
+if (-not ([System.Management.Automation.PSTypeName]'Win32.ConsoleCtrl').Type) {
+    Add-Type -Namespace Win32 -Name ConsoleCtrl -MemberDefinition @'
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool FreeConsole();
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool AttachConsole(uint dwProcessId);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool GenerateConsoleCtrlEvent(uint dwCtrlEvent, uint dwProcessGroupId);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool SetConsoleCtrlHandler(IntPtr handler, bool add);
+'@
+}
 
 $Global:RootPath = Split-Path -Parent $PSScriptRoot
 $Global:ReloadLogPath = Join-Path $Global:RootPath "Data\reload.log"
@@ -66,12 +79,68 @@ function Start-ComponentScript([string]$scriptRel, [string[]]$extraArgs = @()) {
     Start-Process -FilePath "powershell" -ArgumentList $procArgs -WorkingDirectory $Global:RootPath | Out-Null
 }
 
-function Stop-Instances([string]$key, [string]$scriptRel) {
+function Stop-InstancesForce([string]$key, [string]$scriptRel) {
     $instances = @(Get-InstancesFor $key $scriptRel)
     foreach ($p in $instances) {
-        Write-ReloadLog ("STOP {0} PID {1}" -f $key, $p.ProcessId)
+        Write-ReloadLog ("STOP (paksa) {0} PID {1}" -f $key, $p.ProcessId)
         try { Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop } catch { Write-ReloadLog ("Gagal stop PID {0}: {1}" -f $p.ProcessId, $_.Exception.Message) }
     }
+}
+
+function Invoke-GracefulConsoleStop([int]$targetPid) {
+    try {
+        [Win32.ConsoleCtrl]::FreeConsole() | Out-Null
+        if ([Win32.ConsoleCtrl]::AttachConsole([uint32]$targetPid)) {
+            [Win32.ConsoleCtrl]::SetConsoleCtrlHandler([IntPtr]::Zero, $true) | Out-Null
+            [Win32.ConsoleCtrl]::GenerateConsoleCtrlEvent(0, 0) | Out-Null
+            Start-Sleep -Milliseconds 300
+            [Win32.ConsoleCtrl]::SetConsoleCtrlHandler([IntPtr]::Zero, $false) | Out-Null
+            [Win32.ConsoleCtrl]::FreeConsole() | Out-Null
+            return $true
+        }
+        [Win32.ConsoleCtrl]::FreeConsole() | Out-Null
+    } catch {}
+    return $false
+}
+
+function Send-GracefulStop([string]$key, [object]$inst) {
+    $targetPid = [int]$inst.ProcessId
+    $gp = Get-Process -Id $targetPid -ErrorAction SilentlyContinue
+    if ($null -eq $gp) {
+        Write-ReloadLog ("{0} PID {1} sudah berhenti" -f $key, $targetPid)
+        return
+    }
+    if ($key -eq "TUI") {
+        Write-ReloadLog ("TUI PID {0}: interaktif, tidak dikirim sinyal. Tekan Q di jendelanya." -f $targetPid)
+        return
+    }
+    if ($gp.MainWindowHandle -ne [IntPtr]::Zero) {
+        try {
+            $null = $gp.CloseMainWindow()
+            Write-ReloadLog ("CLOSE (aman) {0} PID {1} via jendela" -f $key, $targetPid)
+            return
+        } catch {}
+    }
+    $ok = Invoke-GracefulConsoleStop $targetPid
+    if ($ok) {
+        Write-ReloadLog ("CTRL+C (aman) dikirim ke {0} PID {1}" -f $key, $targetPid)
+    } else {
+        Write-ReloadLog ("{0} PID {1}: tidak bisa dikirim sinyal aman (tutup manual / paksa)" -f $key, $targetPid)
+    }
+}
+
+function Wait-InstancesExit([int[]]$pids, [int]$timeoutSec) {
+    $remaining = @()
+    for ($i = 0; $i -lt $timeoutSec; $i++) {
+        Start-Sleep -Seconds 1
+        $remaining = @()
+        foreach ($tp in $pids) {
+            $gp = Get-Process -Id $tp -ErrorAction SilentlyContinue
+            if ($null -ne $gp) { $remaining += $tp }
+        }
+        if ($remaining.Count -eq 0) { break }
+    }
+    return ,$remaining
 }
 
 function Start-DashboardInstances {
@@ -83,7 +152,7 @@ function Start-DashboardInstances {
     } else {
         foreach ($name in $sel) {
             Start-ComponentScript $c.Script @("-ProfileName", [string]$name)
-            Write-ReloadLog ("START {0} -Profile {1}" -f $c.Key, $name)
+            Write-ReloadLog ("START {0} -ProfileName {1}" -f $c.Key, $name)
         }
     }
 }
@@ -105,7 +174,7 @@ function Update-Status {
 
 $form = New-Object System.Windows.Forms.Form
 $form.Text = "ClickTycoonIdle - Restart Center"
-$form.Size = New-Object System.Drawing.Size(520, 650)
+$form.Size = New-Object System.Drawing.Size(560, 690)
 $form.StartPosition = "CenterScreen"
 $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedSingle
 $form.MaximizeBox = $false
@@ -121,7 +190,7 @@ $lblTitle.AutoSize = $true
 $form.Controls.Add($lblTitle)
 
 $lblHint = New-Object System.Windows.Forms.Label
-$lblHint.Text = "Deteksi instance yang berjalan, tutup paksa, lalu jalankan ulang."
+$lblHint.Text = "Matikan aman = Ctrl+C / tutup jendela (cleanup jalan). Restart = tutup paksa lalu jalan ulang."
 $lblHint.Font = New-Object System.Drawing.Font("Segoe UI", 9)
 $lblHint.ForeColor = [System.Drawing.Color]::Gray
 $lblHint.Location = New-Object System.Drawing.Point(15, 42)
@@ -134,15 +203,15 @@ foreach ($c in $script:Components) {
     $lbl.Text = ("{0}: ..." -f $c.Title)
     $lbl.Font = New-Object System.Drawing.Font("Consolas", 10)
     $lbl.Location = New-Object System.Drawing.Point(15, $y)
-    $lbl.Size = New-Object System.Drawing.Size(330, 22)
+    $lbl.Size = New-Object System.Drawing.Size(350, 22)
     $form.Controls.Add($lbl)
     $script:StatusLabels[$c.Key] = $lbl
 
     $btn = New-Object System.Windows.Forms.Button
-    $btn.Text = "Restart"
+    $btn.Text = "Restart (paksa)"
     $btnY = $y - 3
-    $btn.Location = New-Object System.Drawing.Point(355, $btnY)
-    $btn.Size = New-Object System.Drawing.Size(120, 28)
+    $btn.Location = New-Object System.Drawing.Point(375, $btnY)
+    $btn.Size = New-Object System.Drawing.Size(155, 28)
     $btn.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btn.BackColor = [System.Drawing.Color]::FromArgb(36, 36, 42)
     $btn.ForeColor = [System.Drawing.Color]::White
@@ -150,7 +219,7 @@ foreach ($c in $script:Components) {
         $c2 = $c
         $instances = @(Get-InstancesFor $c2.Key $c2.Script)
         foreach ($p in $instances) {
-            Write-ReloadLog ("STOP {0} PID {1}" -f $c2.Key, $p.ProcessId)
+            Write-ReloadLog ("STOP (paksa) {0} PID {1}" -f $c2.Key, $p.ProcessId)
             try { Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop } catch { Write-ReloadLog ("Gagal stop PID {0}: {1}" -f $p.ProcessId, $_.Exception.Message) }
         }
         Start-Sleep -Seconds 2
@@ -178,7 +247,7 @@ $y += 28
 
 $clbProfiles = New-Object System.Windows.Forms.CheckedListBox
 $clbProfiles.Location = New-Object System.Drawing.Point(15, $y)
-$clbProfiles.Size = New-Object System.Drawing.Size(220, 95)
+$clbProfiles.Size = New-Object System.Drawing.Size(240, 105)
 $clbProfiles.CheckOnClick = $true
 $clbProfiles.BackColor = [System.Drawing.Color]::FromArgb(36, 36, 42)
 $clbProfiles.ForeColor = [System.Drawing.Color]::FromArgb(220, 220, 225)
@@ -188,14 +257,56 @@ if (Test-Path $profDir) {
 }
 $form.Controls.Add($clbProfiles)
 
+$btnKillAll = New-Object System.Windows.Forms.Button
+$btnKillAll.Text = "MATIKAN SEMUA (aman)"
+$btnKillAll.Location = New-Object System.Drawing.Point(270, $y)
+$btnKillAll.Size = New-Object System.Drawing.Size(260, 40)
+$btnKillAll.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnKillAll.BackColor = [System.Drawing.Color]::FromArgb(170, 60, 20)
+$btnKillAll.ForeColor = [System.Drawing.Color]::White
+$btnKillAll.Font = New-Object System.Drawing.Font("Segoe UI", 10, [System.Drawing.FontStyle]::Bold)
+$btnKillAll.Add_Click({
+    $confirm = [System.Windows.Forms.MessageBox]::Show(
+        "Sinyal aman akan dikirim ke semua instance:`n- GUI ditutup via jendela (kunci profil dilepas)`n- Konsol (ME/Server) dikirim Ctrl+C (cleanup jalan)`n- TUI interaktif: tekan Q manual di jendelanya`n`nTidak ada yang dipaksa mati. Lanjutkan?",
+        "Matikan Semua (aman)",
+        [System.Windows.Forms.MessageBoxButtons]::YesNo,
+        [System.Windows.Forms.MessageBoxIcon]::Question)
+    if ($confirm -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+    Write-ReloadLog "=== MATIKAN SEMUA (aman) dimulai ==="
+    $targets = @()
+    foreach ($c in $script:Components) {
+        $instances = @(Get-InstancesFor $c.Key $c.Script)
+        foreach ($p in $instances) {
+            Send-GracefulStop $c.Key $p
+            $targets += [int]$p.ProcessId
+        }
+    }
+    if ($targets.Count -eq 0) {
+        Write-ReloadLog "Tidak ada instance yang berjalan."
+        Update-Status
+        return
+    }
+    $uniqueTargets = @($targets | Sort-Object -Unique)
+    $survivors = @(Wait-InstancesExit $uniqueTargets 15)
+    if ($survivors.Count -eq 0) {
+        Write-ReloadLog "Semua instance berhenti dengan aman."
+    } else {
+        Write-ReloadLog ("MASIH JALAN (tidak dipaksa): PID {0}. Kemungkinan console -NoExit tersisa (script sudah berhenti) atau TUI. Tutup manual, atau pakai Restart (paksa)." -f ($survivors -join ", "))
+    }
+    Write-ReloadLog "=== MATIKAN SEMUA (aman) selesai ==="
+    Update-Status
+})
+$form.Controls.Add($btnKillAll)
+
 $btnRestartAll = New-Object System.Windows.Forms.Button
-$btnRestartAll.Text = "RESTART SEMUA"
-$btnRestartAll.Location = New-Object System.Drawing.Point(255, $y)
-$btnRestartAll.Size = New-Object System.Drawing.Size(220, 40)
+$restartAllY = $y + 46
+$btnRestartAll.Location = New-Object System.Drawing.Point(270, $restartAllY)
+$btnRestartAll.Size = New-Object System.Drawing.Size(260, 40)
+$btnRestartAll.Text = "RESTART SEMUA (paksa)"
 $btnRestartAll.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnRestartAll.BackColor = [System.Drawing.Color]::FromArgb(0, 150, 255)
 $btnRestartAll.ForeColor = [System.Drawing.Color]::White
-$btnRestartAll.Font = New-Object System.Drawing.Font("Segoe UI", 11, [System.Drawing.FontStyle]::Bold)
+$btnRestartAll.Font = New-Object System.Drawing.Font("Segoe UI", 10, [System.Drawing.FontStyle]::Bold)
 $btnRestartAll.Add_Click({
     $confirm = [System.Windows.Forms.MessageBox]::Show(
         "Semua instance akan ditutup PAKSA lalu dijalankan ulang.`n`nProgres sejak save terakhir tiap profil bisa hilang beberapa detik.`n`nLanjutkan?",
@@ -203,9 +314,9 @@ $btnRestartAll.Add_Click({
         [System.Windows.Forms.MessageBoxButtons]::YesNo,
         [System.Windows.Forms.MessageBoxIcon]::Warning)
     if ($confirm -ne [System.Windows.Forms.DialogResult]::Yes) { return }
-    Write-ReloadLog "=== RESTART SEMUA dimulai ==="
+    Write-ReloadLog "=== RESTART SEMUA (paksa) dimulai ==="
     foreach ($c in $script:Components) {
-        Stop-Instances $c.Key $c.Script
+        Stop-InstancesForce $c.Key $c.Script
     }
     Start-Sleep -Seconds 3
     for ($i = 0; $i -lt 4; $i++) {
@@ -217,26 +328,26 @@ $btnRestartAll.Add_Click({
     $cTui = $script:Components[5]
     Start-ComponentScript $cTui.Script
     Write-ReloadLog ("START {0} (pilih profil di menu)" -f $cTui.Key)
-    Write-ReloadLog "=== RESTART SEMUA selesai ==="
+    Write-ReloadLog "=== RESTART SEMUA (paksa) selesai ==="
     Update-Status
 })
 $form.Controls.Add($btnRestartAll)
-$y += 110
+$y += 137
 
 $btnRefresh = New-Object System.Windows.Forms.Button
 $btnRefresh.Text = "Refresh Status"
 $btnRefresh.Location = New-Object System.Drawing.Point(15, $y)
-$btnRefresh.Size = New-Object System.Drawing.Size(120, 30)
+$btnRefresh.Size = New-Object System.Drawing.Size(130, 30)
 $btnRefresh.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnRefresh.BackColor = [System.Drawing.Color]::FromArgb(36, 36, 42)
 $btnRefresh.ForeColor = [System.Drawing.Color]::White
 $btnRefresh.Add_Click({ Update-Status })
 $form.Controls.Add($btnRefresh)
 
-$txtLog = New-Object System.Windows.Forms.RichTextBox
 $logY = $y + 38
+$txtLog = New-Object System.Windows.Forms.RichTextBox
 $txtLog.Location = New-Object System.Drawing.Point(15, $logY)
-$txtLog.Size = New-Object System.Drawing.Size(465, 140)
+$txtLog.Size = New-Object System.Drawing.Size(515, 160)
 $txtLog.ReadOnly = $true
 $txtLog.BackColor = [System.Drawing.Color]::Black
 $txtLog.ForeColor = [System.Drawing.Color]::LimeGreen
