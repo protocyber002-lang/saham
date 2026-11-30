@@ -84,7 +84,7 @@ function Get-DeviceProfile {
     param($Devs, [string]$Token)
     foreach ($d in $Devs.PSObject.Properties) {
         if ($d.Value.Token -eq $Token) {
-            if ($d.Value.PSObject.Properties.Name -contains "Profile") { return [string]$d.Value.Profile }
+            if ($null -ne $d.Value.PSObject.Properties["Profile"]) { return [string]$d.Value.Profile }
             return ""
         }
     }
@@ -181,7 +181,7 @@ while ($listener.IsListening) {
                 $sanitized = @()
                 foreach ($d in $devs.PSObject.Properties) {
                     $prof = ""
-                    if ($d.Value.PSObject.Properties.Name -contains "Profile") { $prof = $d.Value.Profile }
+                    if ($null -ne $d.Value.PSObject.Properties["Profile"]) { $prof = $d.Value.Profile }
                     $sanitized += @{ id = $d.Name; name = $d.Value.Name; status = $d.Value.Status; profile = $prof }
                 }
                 $respJson = $sanitized | ConvertTo-Json -Depth 5 -Compress
@@ -197,7 +197,7 @@ while ($listener.IsListening) {
             elseif ($path -eq "/api/admin/toggle" -and $req.HttpMethod -eq "POST") {
                 $data = $body | ConvertFrom-Json
                 $devs = Get-Devices
-                if ($devs.PSObject.Properties.Name -contains $data.id -and ($data.status -eq "Allowed" -or $data.status -eq "Denied")) {
+                if (($null -ne $devs.PSObject.Properties[$data.id]) -and ($data.status -eq "Allowed" -or $data.status -eq "Denied")) {
                     $devs.$($data.id).Status = $data.status
                     Save-Devices $devs
                 }
@@ -206,7 +206,7 @@ while ($listener.IsListening) {
             elseif ($path -eq "/api/admin/remove" -and $req.HttpMethod -eq "POST") {
                 $data = $body | ConvertFrom-Json
                 $devs = Get-Devices
-                if ($devs.PSObject.Properties.Name -contains $data.id) {
+                if ($null -ne $devs.PSObject.Properties[$data.id]) {
                     $devs.PSObject.Properties.Remove($data.id)
                     Save-Devices $devs
                 }
