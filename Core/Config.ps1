@@ -1,5 +1,6 @@
 # Config.ps1 - konstanta global game (ASCII-safe)
-Set-StrictMode -Version 2.0
+# TANPA Set-StrictMode: file ini di-dot-source GUI di scope script;
+# StrictMode dari sini menginfeksi seluruh GUI (pelajaran sama dgn Storage, PR #56).
 . (Join-Path $PSScriptRoot "..\Modules\Storage.ps1")
 
 $Global:Config = @{

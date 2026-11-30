@@ -373,10 +373,10 @@ $btnClick.Add_Click({
     if ($null -eq $Global:GameState) { return }
     $lvl = [int]$Global:GameState.Sectors.Clicker.Level
     $buff = 1.0
-    if ($Global:GameState.Flags.PSObject.Properties.Name -contains 'ClickBuffUntil') {
+    if ($null -ne $Global:GameState.Flags.PSObject.Properties['ClickBuffUntil']) {
         try { $until = [DateTime]::Parse($Global:GameState.Flags.ClickBuffUntil, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind); if ([DateTime]::UtcNow -lt $until) { $buff = [double]$Global:GameState.Flags.ClickBuffMult } } catch {}
     }
-    if ($Global:GameState.Flags.PSObject.Properties.Name -contains 'StockBuffUntil') {
+    if ($null -ne $Global:GameState.Flags.PSObject.Properties['StockBuffUntil']) {
         try { $until = [DateTime]::Parse($Global:GameState.Flags.StockBuffUntil, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind); if ([DateTime]::UtcNow -lt $until) { $buff *= [double]$Global:GameState.Flags.StockBuffMult } } catch {}
     }
     $gain = [Math]::Max(1.0, [double]$lvl) * $buff
@@ -2361,7 +2361,7 @@ function Update-AllUI {
         $timeStr = ""
         $stockSecLeft = 0
         
-        if ($Global:GameState.Flags.PSObject.Properties.Name -contains 'StockBuffUntil') {
+        if ($null -ne $Global:GameState.Flags.PSObject.Properties['StockBuffUntil']) {
             try {
                 $until = [DateTime]::Parse($Global:GameState.Flags.StockBuffUntil, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind)
                 if ([DateTime]::UtcNow -lt $until) {
@@ -2375,7 +2375,7 @@ function Update-AllUI {
         
         $clickBuffMult = 1.0
         $clickSecLeft = 0
-        if ($Global:GameState.Flags.PSObject.Properties.Name -contains 'ClickBuffUntil') {
+        if ($null -ne $Global:GameState.Flags.PSObject.Properties['ClickBuffUntil']) {
             try {
                 $untilC = [DateTime]::Parse($Global:GameState.Flags.ClickBuffUntil, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind)
                 if ([DateTime]::UtcNow -lt $untilC) {
@@ -2420,7 +2420,7 @@ function Update-AllUI {
         if (-not $s) { continue }
         
         $owned = 0; $avg = 0.0; $plVal = 0.0
-        if ($Global:GameState.PSObject.Properties.Name -contains 'Portfolio' -and $Global:GameState.Portfolio.PSObject.Properties.Name -contains $ticker) {
+        if (($null -ne $Global:GameState.PSObject.Properties['Portfolio']) -and ($null -ne $Global:GameState.Portfolio.PSObject.Properties[$ticker])) {
             $p = $Global:GameState.Portfolio.$ticker
             $owned = [int]$p.Shares; $avg = [double]$p.AvgPrice
             if ($owned -gt 0) { 
@@ -2667,10 +2667,10 @@ function Do-Buy([int]$qty, [string]$tickerOverride = "") {
         $Global:GameState.Player.Money -= $total
         if ($fee -gt 0) { Send-DividendPool $target $fee | Out-Null }
         Send-TradeLog (@{ Ticker = $target; Side = "BELI"; Qty = [double]$qty; Price = [double]$stock.Price; Trader = [string]$Global:ActiveProfileName }) | Out-Null
-        if ($Global:GameState.PSObject.Properties.Name -notcontains 'Portfolio') {
+        if ($null -eq $Global:GameState.PSObject.Properties['Portfolio']) {
             $Global:GameState | Add-Member -MemberType NoteProperty -Name "Portfolio" -Value (New-Object PSObject)
         }
-        if ($Global:GameState.Portfolio.PSObject.Properties.Name -notcontains $target) {
+        if ($null -eq $Global:GameState.Portfolio.PSObject.Properties[$target]) {
             $Global:GameState.Portfolio | Add-Member -MemberType NoteProperty -Name $target -Value ([PSCustomObject]@{ Shares = 0; AvgPrice = 0.0 })
         }
         $port = $Global:GameState.Portfolio.$target
@@ -2732,7 +2732,7 @@ function Add-Receipt($id, $status, $message) {
 }
 
 function Get-OrderId($o) {
-    if ($o.PSObject.Properties.Name -contains 'Id' -and $o.Id) { return [string]$o.Id }
+    if (($null -ne $o.PSObject.Properties['Id']) -and $o.Id) { return [string]$o.Id }
     return ([string]$o.Ticker) + "|" + [string]$o.Qty + "|" + [string]$o.Time
 }
 
@@ -2834,7 +2834,7 @@ function Process-WebQueue {
 function Collect-Orders($node) {
     if ($node -is [System.Array]) { foreach ($i in $node) { Collect-Orders $i }; return }
     if ($node -is [System.Management.Automation.PSCustomObject]) {
-        if ($node.PSObject.Properties.Name -contains 'Ticker') { $script:collected += , $node; return }
+        if ($null -ne $node.PSObject.Properties['Ticker']) { $script:collected += , $node; return }
         foreach ($p in $node.PSObject.Properties) { Collect-Orders $p.Value }
     }
 }
@@ -2866,8 +2866,8 @@ function Do-Sell($qty) {
 function Do-SellGlobal() {
     $totalEarn = 0
     $stocks = Load-StocksData
-    if ($Global:GameState.PSObject.Properties.Name -contains 'Portfolio') {
-        foreach ($ticker in $Global:GameState.Portfolio.PSObject.Properties.Name) {
+    if ($null -ne $Global:GameState.PSObject.Properties['Portfolio']) {
+        foreach ($ticker in @($Global:GameState.Portfolio.PSObject.Properties | ForEach-Object { $_.Name })) {
             $port = $Global:GameState.Portfolio.$ticker
             if ($port.Shares -gt 0) {
                 $s = $stocks | Where-Object { $_.Ticker -eq $ticker } | Select-Object -First 1
@@ -3059,7 +3059,7 @@ $timer.Add_Tick({
         $rate = [double]$Global:GameState.Sectors.Clicker.AutoRate
         $buff = 1.0
         
-        if ($Global:GameState.Flags.PSObject.Properties.Name -contains 'StockBuffUntil') {
+        if ($null -ne $Global:GameState.Flags.PSObject.Properties['StockBuffUntil']) {
             try { $until = [DateTime]::Parse($Global:GameState.Flags.StockBuffUntil, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind); if ([DateTime]::UtcNow -lt $until) { $buff = [double]$Global:GameState.Flags.StockBuffMult } } catch {}
         }
         
