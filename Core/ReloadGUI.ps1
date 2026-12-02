@@ -15,17 +15,38 @@ if (-not ([System.Management.Automation.PSTypeName]'Win32.ConsoleCtrl').Type) {
 '@
 }
 
+if (-not ([System.Management.Automation.PSTypeName]'Win32.ConsoleWindow').Type) {
+    Add-Type -Namespace Win32 -Name ConsoleWindow -MemberDefinition @'
+    [DllImport("kernel32.dll")]
+    public static extern IntPtr GetConsoleWindow();
+    [DllImport("user32.dll")]
+    public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+    [DllImport("kernel32.dll")]
+    public static extern int GetConsoleProcessList(int[] processList, int processCount);
+'@
+}
+try {
+    $cw = [Win32.ConsoleWindow]::GetConsoleWindow()
+    if ($cw -ne [IntPtr]::Zero) {
+        $clBuf = New-Object int[] 16
+        $clCount = [Win32.ConsoleWindow]::GetConsoleProcessList($clBuf, 16)
+        if ($clCount -le 1) {
+            [Win32.ConsoleWindow]::ShowWindow($cw, 0) | Out-Null
+        }
+    }
+} catch {}
+
 $Global:RootPath = Split-Path -Parent $PSScriptRoot
 $Global:ReloadLogPath = Join-Path $Global:RootPath "Data\reload.log"
 $Global:MeLockPath = Join-Path $Global:RootPath "Data\market_engine.lock"
 
 $script:Components = @(
-    @{ Key = "MarketEngine"; Title = "Market Engine";    Script = "Core\MarketEngine.ps1" }
-    @{ Key = "Server";       Title = "Server (Web API)"; Script = "Core\Server.ps1" }
-    @{ Key = "ServerGUI";    Title = "Server Monitor";   Script = "Core\ServerGUI.ps1" }
-    @{ Key = "AdminGUI";     Title = "Admin GUI";        Script = "Core\AdminGUI.ps1" }
-    @{ Key = "DashboardGUI"; Title = "Dashboard GUI";    Script = "Core\DashboardGUI.ps1" }
-    @{ Key = "TUI";          Title = "TUI (Start-Game)"; Script = "Start-Game.ps1" }
+    @{ Key = "MarketEngine"; Title = "Market Engine";    Script = "Core\MarketEngine.ps1"; Window = "Hidden" }
+    @{ Key = "Server";       Title = "Server (Web API)"; Script = "Core\Server.ps1";       Window = "Hidden" }
+    @{ Key = "ServerGUI";    Title = "Server Monitor";   Script = "Core\ServerGUI.ps1";    Window = "Hidden" }
+    @{ Key = "AdminGUI";     Title = "Admin GUI";        Script = "Core\AdminGUI.ps1";     Window = "Hidden" }
+    @{ Key = "DashboardGUI"; Title = "Dashboard GUI";    Script = "Core\DashboardGUI.ps1"; Window = "Hidden" }
+    @{ Key = "TUI";          Title = "TUI (Start-Game)"; Script = "Start-Game.ps1";        Window = "Minimized" }
 )
 
 $script:StatusLabels = @{}
@@ -73,9 +94,11 @@ function Get-InstancesFor([string]$key, [string]$scriptRel) {
     return ,$found
 }
 
-function Start-ComponentScript([string]$scriptRel, [string[]]$extraArgs = @()) {
+function Start-ComponentScript([string]$scriptRel, [string[]]$extraArgs = @(), [string]$windowMode = "Normal") {
     $full = Join-Path $Global:RootPath $scriptRel
     $procArgs = @("-ExecutionPolicy", "Bypass", "-File", $full) + $extraArgs
+    if ($windowMode -eq "Hidden") { $procArgs = @("-WindowStyle", "Hidden") + $procArgs }
+    elseif ($windowMode -eq "Minimized") { $procArgs = @("-WindowStyle", "Minimized") + $procArgs }
     Start-Process -FilePath "powershell" -ArgumentList $procArgs -WorkingDirectory $Global:RootPath | Out-Null
 }
 
@@ -151,11 +174,11 @@ function Start-DashboardInstances {
     $c = $script:Components[4]
     $sel = @($clbProfiles.CheckedItems)
     if ($sel.Count -eq 0) {
-        Start-ComponentScript $c.Script
+        Start-ComponentScript $c.Script @() "Hidden"
         Write-ReloadLog ("START {0} (tanpa -ProfileName: pilih profil manual di jendela login)" -f $c.Key)
     } else {
         foreach ($name in $sel) {
-            Start-ComponentScript $c.Script @("-ProfileName", [string]$name)
+            Start-ComponentScript $c.Script @("-ProfileName", [string]$name) "Hidden"
             Write-ReloadLog ("START {0} -ProfileName {1}" -f $c.Key, $name)
         }
     }
@@ -234,8 +257,8 @@ foreach ($c in $script:Components) {
         if ($c2.Key -eq "DashboardGUI") {
             Start-DashboardInstances
         } else {
-            Start-ComponentScript $c2.Script
-            Write-ReloadLog ("START {0}" -f $c2.Key)
+            Start-ComponentScript $c2.Script @() $c2.Window
+            Write-ReloadLog ("START {0} ({1})" -f $c2.Key, $c2.Window)
         }
         Update-Status
     }.GetNewClosure())
@@ -333,13 +356,13 @@ $btnRestartAll.Add_Click({
     Start-Sleep -Seconds 3
     for ($i = 0; $i -lt 4; $i++) {
         $c = $script:Components[$i]
-        Start-ComponentScript $c.Script
-        Write-ReloadLog ("START {0}" -f $c.Key)
+        Start-ComponentScript $c.Script @() $c.Window
+        Write-ReloadLog ("START {0} ({1})" -f $c.Key, $c.Window)
     }
     Start-DashboardInstances
     $cTui = $script:Components[5]
-    Start-ComponentScript $cTui.Script
-    Write-ReloadLog ("START {0} (pilih profil di menu)" -f $cTui.Key)
+    Start-ComponentScript $cTui.Script @() $cTui.Window
+    Write-ReloadLog ("START {0} (minimized - pilih profil di menu)" -f $cTui.Key)
     Write-ReloadLog "=== RESTART SEMUA (paksa) selesai ==="
     Update-Status
 })
