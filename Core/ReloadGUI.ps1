@@ -82,6 +82,10 @@ function Start-ComponentScript([string]$scriptRel, [string[]]$extraArgs = @()) {
 function Stop-InstancesForce([string]$key, [string]$scriptRel) {
     $instances = @(Get-InstancesFor $key $scriptRel)
     foreach ($p in $instances) {
+        if ($null -eq $p -or $null -eq $p.ProcessId -or [int]$p.ProcessId -le 0) {
+            Write-ReloadLog ("SKIP {0}: entri proses tanpa PID valid (lock file mungkin basi)" -f $key)
+            continue
+        }
         Write-ReloadLog ("STOP (paksa) {0} PID {1}" -f $key, $p.ProcessId)
         try { Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop } catch { Write-ReloadLog ("Gagal stop PID {0}: {1}" -f $p.ProcessId, $_.Exception.Message) }
     }
@@ -219,6 +223,10 @@ foreach ($c in $script:Components) {
         $c2 = $c
         $instances = @(Get-InstancesFor $c2.Key $c2.Script)
         foreach ($p in $instances) {
+            if ($null -eq $p -or $null -eq $p.ProcessId -or [int]$p.ProcessId -le 0) {
+                Write-ReloadLog ("SKIP {0}: entri proses tanpa PID valid (lock file mungkin basi)" -f $c2.Key)
+                continue
+            }
             Write-ReloadLog ("STOP (paksa) {0} PID {1}" -f $c2.Key, $p.ProcessId)
             try { Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop } catch { Write-ReloadLog ("Gagal stop PID {0}: {1}" -f $p.ProcessId, $_.Exception.Message) }
         }
@@ -277,6 +285,10 @@ $btnKillAll.Add_Click({
     foreach ($c in $script:Components) {
         $instances = @(Get-InstancesFor $c.Key $c.Script)
         foreach ($p in $instances) {
+            if ($null -eq $p -or $null -eq $p.ProcessId -or [int]$p.ProcessId -le 0) {
+                Write-ReloadLog ("SKIP {0}: entri proses tanpa PID valid (lock file mungkin basi)" -f $c.Key)
+                continue
+            }
             Send-GracefulStop $c.Key $p
             $targets += [int]$p.ProcessId
         }
