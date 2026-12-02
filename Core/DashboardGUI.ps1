@@ -1535,6 +1535,14 @@ function Get-HouseValue($h) {
     return [double]$h.Cost
 }
 
+function Get-HouseBaseValue($h) {
+    $c = 0.0
+    $cP = $h.PSObject.Properties['Cost']
+    if ($null -ne $cP) { try { $c = [double]$cP.Value } catch { $c = 0.0 } }
+    if ($c -gt 0) { return $c }
+    return (Get-HouseValue $h)
+}
+
 function Get-Materials {
     if ($null -eq $Global:GameState.PSObject.Properties['Materials'] -or $null -eq $Global:GameState.Materials) {
         $Global:GameState | Add-Member -MemberType NoteProperty -Name "Materials" -Value ([PSCustomObject]@{ Hebel = 0.0; Semen = 0.0; Pasir = 0.0 }) -Force
@@ -1590,7 +1598,7 @@ function Get-HouseById($id) {
 }
 
 function Get-HouseSellPrice($h) {
-    return (Get-HouseValue $h) * (1 + ((Get-Cfg 'BuildSellMarkupPct' 50.0) / 100))
+    return (Get-HouseBaseValue $h) * (1 + ((Get-Cfg 'BuildSellMarkupPct' 50.0) / 100))
 }
 
 function Get-HouseNet($price) {
@@ -1618,7 +1626,7 @@ function Get-AuctionPct($a) {
 }
 
 function Get-AuctionSellPrice($a, $h) {
-    return (Get-HouseValue $h) * (1 + (Get-AuctionPct $a) / 100)
+    return (Get-HouseBaseValue $h) * (1 + (Get-AuctionPct $a) / 100)
 }
 
 function Build-House([string]$typeName) {
@@ -1788,7 +1796,7 @@ function Get-Rentals {
 }
 
 function Get-RentPerHour($r) {
-    $base = (Get-HouseValue $r) * ((Get-Cfg 'RentYieldPctPerHour' 0.10) / 100.0)
+    $base = (Get-HouseBaseValue $r) * ((Get-Cfg 'RentYieldPctPerHour' 0.10) / 100.0)
     $mult = 1.0
     $fProp = $r.PSObject.Properties['Facilities']
     if ($null -ne $fProp -and $null -ne $fProp.Value) {
@@ -2002,7 +2010,7 @@ function Update-MarketUI {
         [void]$item.SubItems.Add($fac)
         [void]$item.SubItems.Add(("Rp {0:N0}" -f $rent))
         [void]$item.SubItems.Add($(if ($on) { "Disewa" } else { "Kosong" }))
-        [void]$item.SubItems.Add(("Rp {0:N0}" -f (Get-HouseValue $r)))
+        [void]$item.SubItems.Add(("Rp {0:N0}" -f (Get-HouseBaseValue $r)))
         [void]$item.SubItems.Add(("Rp {0:N0}" -f $earned))
         $item.Tag = $r.Id
         if ($on) { $item.ForeColor = [System.Drawing.Color]::Green }
@@ -2310,7 +2318,7 @@ $lvBuilds.Add_DoubleClick({
     $cost = [double]$h.Cost
     $hireCost = $cost - $matCost
     if ($hireCost -lt 0) { $hireCost = 0.0 }
-    $nilai = Get-HouseValue $h
+    $nilai = Get-HouseBaseValue $h
     $markup = Get-Cfg 'BuildSellMarkupPct' 50.0
     $pajakPct = Get-Cfg 'SellTaxPct' 10.0
     $jual = $nilai * (1 + ($markup / 100))
@@ -2333,7 +2341,7 @@ $lvBuilds.Add_DoubleClick({
     $lines += ("  Pengadaan pekerja   = Rp {0:N0}" -f $hireCost)
     $lines += ""
     $lines += "--- RUMUS HARGA JUAL ---"
-    $lines += ("Nilai dasar (config tipe)   : Rp {0:N0}" -f $nilai)
+    $lines += ("Nilai dasar (biaya aktual)   : Rp {0:N0}" -f $nilai)
     $lines += ("+ Markup jual {0:N0}%          : Rp {1:N0}" -f $markup, $jual)
     $lines += ("- Pajak jual {0:N0}%           : Rp {1:N0}" -f $pajakPct, $pajak)
     $lines += ("= Diterima (net)            : Rp {0:N0}" -f $net)
@@ -2467,8 +2475,8 @@ function Update-AllUI {
     if ($pl -gt 0) { $lblPL.ForeColor = $ColorSuccess } elseif ($pl -lt 0) { $lblPL.ForeColor = $ColorDanger } else { $lblPL.ForeColor = $ColorText }
     
     $houseVal = 0.0
-    foreach ($h in @(Get-Houses)) { $houseVal += Get-HouseValue $h }
-    foreach ($r in @(Get-Rentals)) { $houseVal += Get-HouseValue $r }
+    foreach ($h in @(Get-Houses)) { $houseVal += Get-HouseBaseValue $h }
+    foreach ($r in @(Get-Rentals)) { $houseVal += Get-HouseBaseValue $r }
     $netWorth = [double]$Global:GameState.Player.Money + $totalVal + $houseVal
     $lblAssets.Text = "Assets: Rp " + ("{0:N2}" -f ($totalVal + $houseVal))
     $lblNetWorth.Text = "Net Worth: Rp " + ("{0:N2}" -f $netWorth)
