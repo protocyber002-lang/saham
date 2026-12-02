@@ -268,6 +268,18 @@ function Tick-PasarRumah {
 
     $result = Invoke-WithFileLock -Path "$Global:HouseMarketPath.lock" -TimeoutMs 2000 -ScriptBlock {
         $list = @(Get-HouseMarketME)
+        $normalized = $false
+        foreach ($e in $list) {
+            $lbP = $e.PSObject.Properties['ListedBy']
+            $lbVal = ""
+            if ($null -ne $lbP -and $null -ne $lbP.Value) { $lbVal = [string]$lbP.Value }
+            if ($lbVal -ne "") { continue }
+            $svP = $e.PSObject.Properties['Seller']
+            if ($null -ne $svP -and $null -ne $svP.Value -and ([string]$svP.Value) -ne "") {
+                $e | Add-Member -MemberType NoteProperty -Name ListedBy -Value ([string]$svP.Value) -Force
+                $normalized = $true
+            }
+        }
         $reqs = Read-JsonSafe $Global:HouseRequestsPath $null
         $hadReqs = $false
         if ($null -ne $reqs -and @($reqs).Count -gt 0) {
@@ -293,7 +305,7 @@ function Tick-PasarRumah {
             $clean += $e
         }
         $list = $clean
-        if ($hadReqs -or $hourTick -or $removedLunas) {
+        if ($hadReqs -or $hourTick -or $removedLunas -or $normalized) {
             if (-not (Save-HouseMarketME $list)) { return $false }
             if ($hadReqs) { Write-JsonSafe $Global:HouseRequestsPath @() 5 | Out-Null }
         }
