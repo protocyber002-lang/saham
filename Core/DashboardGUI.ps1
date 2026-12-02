@@ -1839,7 +1839,11 @@ function Buy-MarketHouse {
     }
     $spP = $entry.PSObject.Properties['ListedBy']
     $seller = ""
-    if ($null -ne $spP -and $spP.Value) { $seller = [string]$spP.Value }
+    if ($null -ne $spP -and $null -ne $spP.Value) { $seller = [string]$spP.Value }
+    if ($seller -eq "") {
+        $spP2 = $entry.PSObject.Properties['Seller']
+        if ($null -ne $spP2 -and $null -ne $spP2.Value) { $seller = [string]$spP2.Value }
+    }
     if ($seller -ieq $Global:ActiveProfileName) {
         [System.Windows.Forms.MessageBox]::Show("Itu rumah Anda sendiri - gunakan tombol Tarik Iklan untuk menariknya dari pasar.")
         return
@@ -1975,7 +1979,11 @@ function Update-MarketUI {
         if ($null -ne $stP -and $stP.Value) { $mStatus = [string]$stP.Value }
         $spP = $selEntry.PSObject.Properties['ListedBy']
         $mSeller = ""
-        if ($null -ne $spP -and $spP.Value) { $mSeller = [string]$spP.Value }
+        if ($null -ne $spP -and $null -ne $spP.Value) { $mSeller = [string]$spP.Value }
+        if ($mSeller -eq "") {
+            $spP2 = $selEntry.PSObject.Properties['Seller']
+            if ($null -ne $spP2 -and $null -ne $spP2.Value) { $mSeller = [string]$spP2.Value }
+        }
         if ($mStatus -eq "DIJUAL") {
             if ($mSeller -ieq $Global:ActiveProfileName) { $canTarik = $true }
             else { $canBuy = $true }
