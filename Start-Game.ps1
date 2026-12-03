@@ -8,6 +8,10 @@ param(
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
 
+# Judul console khas agar Restart Center bisa mendeteksi TUI via judul jendela
+# (berlaku juga untuk TUI yang dijalankan manual dari console sendiri)
+try { $Host.UI.RawUI.WindowTitle = "ClickTycoonIdle - TUI" } catch { }
+
 # --- ANTI-SLEEP (MENCEGAH PC/LAPTOP SLEEP) ---
 if (-not ([System.Management.Automation.PSTypeName]'SleepPreventer').Type) {
     Add-Type -TypeDefinition @"
@@ -202,6 +206,7 @@ while (-not $globalQuit) {
     }
     if ($globalQuit) { break }
 
+    try { $Host.UI.RawUI.WindowTitle = "ClickTycoonIdle - TUI ($selectedProfile)" } catch { }
     Write-Host ("Profil aktif: {0}" -f $selectedProfile) -ForegroundColor Cyan
     if (-not $profile -or $selectedProfile -ne $profile) {
         Write-Host "Tekan tombol apa saja untuk mulai..." -ForegroundColor Cyan
