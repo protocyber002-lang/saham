@@ -68,8 +68,18 @@ $script:Components = @(
     @{ Key = "TUI";          Title = "TUI (Start-Game)"; Script = "Start-Game.ps1";        Window = "Minimized" }
 )
 
+# Tampilan dikelompokkan: Core (Market Engine + Server) tetap 2 proses terpisah,
+# tapi tampil sebagai SATU baris + satu tombol restart grup (Opsi 3, kosmetik saja).
+$script:DisplayGroups = @(
+    @{ Key = "Core";         Title = "Core (ME + Server)"; Members = @("MarketEngine", "Server") }
+    @{ Key = "ServerGUI";    Title = "Server Monitor";     Members = @("ServerGUI") }
+    @{ Key = "AdminGUI";     Title = "Admin GUI";          Members = @("AdminGUI") }
+    @{ Key = "DashboardGUI"; Title = "Dashboard GUI";      Members = @("DashboardGUI") }
+    @{ Key = "TUI";          Title = "TUI (Start-Game)";   Members = @("TUI") }
+)
+$script:GroupLabels = @{}
+
 $script:WarnedBadWmi = $false
-$script:StatusLabels = @{}
 
 function Write-ReloadLog([string]$msg) {
     $line = "[{0}] {1}" -f [DateTime]::Now.ToString("yyyy-MM-dd HH:mm:ss"), $msg
@@ -263,32 +273,50 @@ function Update-Status {
     # Satu query WMI dipakai bersama untuk semua komponen (hemat waktu saat WMI lambat)
     $sharedProcs = $null
     try { $sharedProcs = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe' OR Name='pwsh.exe'" -ErrorAction Stop) } catch { $sharedProcs = @() }
+    $instBy = @{}
     foreach ($c in $script:Components) {
-        $instances = @(Get-InstancesFor $c.Key $c.Script $sharedProcs)
-        $lbl = $script:StatusLabels[$c.Key]
-        if ($instances.Count -gt 0) {
-            $pids = ($instances | ForEach-Object { $_.ProcessId }) -join ", "
-            $lbl.Text = ("{0}: JALAN ({1})" -f $c.Title, $pids)
+        $instBy[$c.Key] = @(Get-InstancesFor $c.Key $c.Script $sharedProcs)
+    }
+    foreach ($g in $script:DisplayGroups) {
+        $lbl = $script:GroupLabels[$g.Key]
+        $aliveCount = 0
+        $alivePids = @()
+        foreach ($mKey in $g.Members) {
+            $inst = $instBy[$mKey]
+            if ($inst.Count -gt 0) {
+                $aliveCount++
+                $alivePids += @($inst | ForEach-Object { $_.ProcessId })
+            }
+        }
+        if ($aliveCount -eq 0) {
+            $lbl.Text = ("{0}: MATI" -f $g.Title)
+            $lbl.ForeColor = [System.Drawing.Color]::FromArgb(255, 60, 60)
+        } elseif ($aliveCount -eq $g.Members.Count) {
+            $lbl.Text = ("{0}: JALAN ({1})" -f $g.Title, ($alivePids -join ", "))
             $lbl.ForeColor = [System.Drawing.Color]::FromArgb(0, 200, 100)
         } else {
-            $lbl.Text = ("{0}: MATI" -f $c.Title)
-            $lbl.ForeColor = [System.Drawing.Color]::FromArgb(255, 60, 60)
+            $lbl.Text = ("{0}: SEBAGIAN JALAN ({1})" -f $g.Title, ($alivePids -join ", "))
+            $lbl.ForeColor = [System.Drawing.Color]::FromArgb(255, 180, 0)
         }
     }
 }
 
-# Refresh status tertunda: komponen yang baru di-start butuh beberapa detik sebelum
-# terdeteksi (WMI lambat / form GUI belum selesai load) - refresh ulang otomatis sekali.
+# Refresh status tertunda DUA TAHAP: komponen yang baru di-start butuh beberapa detik
+# sebelum terdeteksi (WMI lambat / form GUI belum selesai load). Refresh +5 dtk dan
+# +10 dtk agar STATUS HIDUP di layar selalu sinkron dengan KONDISI BERJALAN sebenarnya.
+$script:RefreshTicksLeft = 0
 $script:StatusRefreshTimer = New-Object System.Windows.Forms.Timer
 $script:StatusRefreshTimer.Interval = 5000
 $script:StatusRefreshTimer.Add_Tick({
     try {
-        $script:StatusRefreshTimer.Stop()
         Update-Status
+        $script:RefreshTicksLeft--
+        if ($script:RefreshTicksLeft -le 0) { $script:StatusRefreshTimer.Stop() }
     } catch {}
 })
 function Schedule-StatusRefresh {
     try {
+        $script:RefreshTicksLeft = 2
         $script:StatusRefreshTimer.Stop()
         $script:StatusRefreshTimer.Start()
     } catch {}
@@ -320,14 +348,14 @@ $lblHint.AutoSize = $true
 $form.Controls.Add($lblHint)
 
 $y = 75
-foreach ($c in $script:Components) {
+foreach ($g in $script:DisplayGroups) {
     $lbl = New-Object System.Windows.Forms.Label
-    $lbl.Text = ("{0}: ..." -f $c.Title)
+    $lbl.Text = ("{0}: ..." -f $g.Title)
     $lbl.Font = New-Object System.Drawing.Font("Consolas", 10)
     $lbl.Location = New-Object System.Drawing.Point(15, $y)
-    $lbl.Size = New-Object System.Drawing.Size(350, 22)
+    $lbl.Size = New-Object System.Drawing.Size(355, 22)
     $form.Controls.Add($lbl)
-    $script:StatusLabels[$c.Key] = $lbl
+    $script:GroupLabels[$g.Key] = $lbl
 
     $btn = New-Object System.Windows.Forms.Button
     $btn.Text = "Restart (paksa)"
@@ -338,22 +366,33 @@ foreach ($c in $script:Components) {
     $btn.BackColor = [System.Drawing.Color]::FromArgb(36, 36, 42)
     $btn.ForeColor = [System.Drawing.Color]::White
     $btn.Add_Click({
-        $c2 = $c
-        $instances = @(Get-InstancesFor $c2.Key $c2.Script)
-        foreach ($p in $instances) {
-            if ($null -eq $p -or $null -eq $p.ProcessId -or [int]$p.ProcessId -le 0) {
-                Write-ReloadLog ("SKIP {0}: entri proses tanpa PID valid (tipe entri: {1})" -f $c2.Key, $(if ($null -ne $p) { $p.GetType().Name } else { "null" }))
-                continue
+        # Stop paksa semua anggota grup
+        foreach ($mKey in $g.Members) {
+            $c2 = $null
+            foreach ($cc in $script:Components) { if ($cc.Key -eq $mKey) { $c2 = $cc; break } }
+            if ($null -eq $c2) { continue }
+            $instances = @(Get-InstancesFor $c2.Key $c2.Script)
+            foreach ($p in $instances) {
+                if ($null -eq $p -or $null -eq $p.ProcessId -or [int]$p.ProcessId -le 0) {
+                    Write-ReloadLog ("SKIP {0}: entri proses tanpa PID valid (tipe entri: {1})" -f $c2.Key, $(if ($null -ne $p) { $p.GetType().Name } else { "null" }))
+                    continue
+                }
+                Write-ReloadLog ("STOP (paksa) {0} PID {1}" -f $c2.Key, $p.ProcessId)
+                try { Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop } catch { Write-ReloadLog ("Gagal stop PID {0}: {1}" -f $p.ProcessId, $_.Exception.Message) }
             }
-            Write-ReloadLog ("STOP (paksa) {0} PID {1}" -f $c2.Key, $p.ProcessId)
-            try { Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop } catch { Write-ReloadLog ("Gagal stop PID {0}: {1}" -f $p.ProcessId, $_.Exception.Message) }
         }
         Start-Sleep -Seconds 2
-        if ($c2.Key -eq "DashboardGUI") {
-            Start-DashboardInstances
-        } else {
-            Start-ComponentScript $c2.Script @() $c2.Window
-            Write-ReloadLog ("START {0} ({1})" -f $c2.Key, $c2.Window)
+        # Start ulang semua anggota grup secara berurutan
+        foreach ($mKey in $g.Members) {
+            $c2 = $null
+            foreach ($cc in $script:Components) { if ($cc.Key -eq $mKey) { $c2 = $cc; break } }
+            if ($null -eq $c2) { continue }
+            if ($c2.Key -eq "DashboardGUI") {
+                Start-DashboardInstances
+            } else {
+                Start-ComponentScript $c2.Script @() $c2.Window
+                Write-ReloadLog ("START {0} ({1})" -f $c2.Key, $c2.Window)
+            }
         }
         Update-Status
         Schedule-StatusRefresh
@@ -487,7 +526,7 @@ $btnRefresh.Size = New-Object System.Drawing.Size(130, 30)
 $btnRefresh.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
 $btnRefresh.BackColor = [System.Drawing.Color]::FromArgb(36, 36, 42)
 $btnRefresh.ForeColor = [System.Drawing.Color]::White
-$btnRefresh.Add_Click({ Update-Status })
+$btnRefresh.Add_Click({ Update-Status; Schedule-StatusRefresh })
 $form.Controls.Add($btnRefresh)
 
 $logY = $y + 38
@@ -502,6 +541,7 @@ $form.Controls.Add($txtLog)
 
 $form.Add_Shown({
     Update-Status
+    Schedule-StatusRefresh
     if (Test-Path $Global:ReloadLogPath) {
         try {
             Get-Content $Global:ReloadLogPath -Tail 30 -ErrorAction Stop | ForEach-Object { $txtLog.AppendText($_ + [Environment]::NewLine) }
