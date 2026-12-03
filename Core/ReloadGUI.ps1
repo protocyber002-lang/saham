@@ -108,6 +108,7 @@ function Get-InstancesFor([string]$key, [string]$scriptRel) {
     if ($key -eq "DashboardGUI") { $titlePats = @("*- Dashboard (*", "Pilih Profil - ClickTycoonIdle*") }
     elseif ($key -eq "AdminGUI") { $titlePats = @("Admin ClickTycoonIdle*") }
     elseif ($key -eq "ServerGUI") { $titlePats = @("*Server Monitor") }
+    elseif ($key -eq "TUI") { $titlePats = @("ClickTycoonIdle - TUI*") }
     if ($titlePats.Count -gt 0) {
         try {
             $gps = Get-Process -Name powershell, pwsh -ErrorAction SilentlyContinue
@@ -200,6 +201,14 @@ function Send-GracefulStop([string]$key, [object]$inst) {
         } else {
             Write-ReloadLog ("TUI PID {0}: tidak bisa dikirim sinyal aman. Tekan Q di jendelanya." -f $targetPid)
         }
+        try {
+            Start-Sleep -Milliseconds 800
+            $gp2 = Get-Process -Id $targetPid -ErrorAction SilentlyContinue
+            if ($null -ne $gp2 -and $gp2.MainWindowHandle -ne [IntPtr]::Zero) {
+                $null = $gp2.CloseMainWindow()
+                Write-ReloadLog ("CLOSE (aman) TUI PID {0} via jendela" -f $targetPid)
+            }
+        } catch {}
         return
     }
     if ($gp.MainWindowHandle -ne [IntPtr]::Zero) {
@@ -359,7 +368,7 @@ $btnKillAll.ForeColor = [System.Drawing.Color]::White
 $btnKillAll.Font = New-Object System.Drawing.Font("Segoe UI", 10, [System.Drawing.FontStyle]::Bold)
 $btnKillAll.Add_Click({
     $confirm = [System.Windows.Forms.MessageBox]::Show(
-        "Sinyal aman akan dikirim ke semua instance:`n- GUI ditutup via jendela (kunci profil dilepas)`n- Konsol (ME/Server) dan TUI dikirim Ctrl+C (cleanup/auto-save jalan)`n`nTidak ada yang dipaksa mati. Lanjutkan?",
+        "Sinyal aman akan dikirim ke semua instance:`n- GUI ditutup via jendela (kunci profil dilepas)`n- Konsol (ME/Server) dikirim Ctrl+C (cleanup jalan)`n- TUI dikirim Ctrl+C lalu jendelanya ditutup (auto-save jalan)`n`nTidak ada yang dipaksa mati. Lanjutkan?",
         "Matikan Semua (aman)",
         [System.Windows.Forms.MessageBoxButtons]::YesNo,
         [System.Windows.Forms.MessageBoxIcon]::Question)
