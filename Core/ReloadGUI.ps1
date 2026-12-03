@@ -25,6 +25,24 @@ if (-not ([System.Management.Automation.PSTypeName]'Win32.ConsoleWindow').Type) 
     public static extern int GetConsoleProcessList(int[] processList, int processCount);
 '@
 }
+# Pastikan berjalan elevated (setara instance game) - tanpa ini WMI tak bisa membaca
+# CommandLine proses yang elevated dan stop/deteksi akan gagal senyap.
+if ($env:OS -eq "Windows_NT") {
+    $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = New-Object System.Security.Principal.WindowsPrincipal($identity)
+    if (-not $principal.IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        try {
+            Start-Process powershell -Verb RunAs -WindowStyle Hidden -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $PSCommandPath) | Out-Null
+            exit
+        } catch {
+            Write-Host "Gagal menjalankan sebagai Administrator: $($_.Exception.Message)" -ForegroundColor Red
+            Write-Host "Tutup jendela ini, lalu jalankan ulang dari console Administrator."
+            Start-Sleep -Seconds 5
+            exit 1
+        }
+    }
+}
+
 try {
     $cw = [Win32.ConsoleWindow]::GetConsoleWindow()
     if ($cw -ne [IntPtr]::Zero) {
@@ -39,6 +57,7 @@ try {
 $Global:RootPath = Split-Path -Parent $PSScriptRoot
 $Global:ReloadLogPath = Join-Path $Global:RootPath "Data\reload.log"
 $Global:MeLockPath = Join-Path $Global:RootPath "Data\market_engine.lock"
+$Global:ServerLockPath = Join-Path $Global:RootPath "Data\server.lock"
 
 $script:Components = @(
     @{ Key = "MarketEngine"; Title = "Market Engine";    Script = "Core\MarketEngine.ps1"; Window = "Hidden" }
@@ -49,6 +68,7 @@ $script:Components = @(
     @{ Key = "TUI";          Title = "TUI (Start-Game)"; Script = "Start-Game.ps1";        Window = "Minimized" }
 )
 
+$script:WarnedBadWmi = $false
 $script:StatusLabels = @{}
 
 function Write-ReloadLog([string]$msg) {
@@ -67,31 +87,65 @@ function Write-ReloadLog([string]$msg) {
 function Get-InstancesFor([string]$key, [string]$scriptRel) {
     $pattern = "*" + $scriptRel
     $found = @()
+    # Kanal A: WMI/CIM via CommandLine. Di beberapa kondisi WMI tidak sehat dan
+    # mengembalikan entri dengan CommandLine tapi ProcessId null - entri itu dibuang.
     try {
         $procs = Get-CimInstance Win32_Process -Filter "Name='powershell.exe' OR Name='pwsh.exe'" -ErrorAction Stop
         foreach ($p in $procs) {
+            if ($null -eq $p.ProcessId -or [int]$p.ProcessId -le 0) {
+                if (-not $script:WarnedBadWmi) {
+                    Write-ReloadLog "PERINGATAN: WMI mengembalikan entri proses tanpa PID (deteksi WMI tidak sehat) - beralih ke kanal alternatif: judul jendela / lock file"
+                    $script:WarnedBadWmi = $true
+                }
+                continue
+            }
             if ($p.ProcessId -eq $PID) { continue }
             if ($p.CommandLine -and $p.CommandLine -like $pattern) { $found += $p }
         }
     } catch {}
-    if ($key -eq "MarketEngine" -and (Test-Path $Global:MeLockPath)) {
+    # Kanal B: judul jendela via Get-Process (tidak tergantung WMI) untuk komponen berjendela
+    $titlePats = @()
+    if ($key -eq "DashboardGUI") { $titlePats = @("*- Dashboard (*", "Pilih Profil - ClickTycoonIdle*") }
+    elseif ($key -eq "AdminGUI") { $titlePats = @("Admin ClickTycoonIdle*") }
+    elseif ($key -eq "ServerGUI") { $titlePats = @("*Server Monitor") }
+    if ($titlePats.Count -gt 0) {
         try {
-            $raw = [System.IO.File]::ReadAllText($Global:MeLockPath, [System.Text.Encoding]::UTF8).Trim()
-            $lockPid = 0
-            if ([int]::TryParse(($raw -split '\|')[0], [ref]$lockPid) -and $lockPid -gt 0 -and $lockPid -ne $PID) {
-                $dup = $false
-                foreach ($p in $found) { if ($p.ProcessId -eq $lockPid) { $dup = $true; break } }
-                if (-not $dup) {
-                    $alive = Get-Process -Id $lockPid -ErrorAction SilentlyContinue
-                    if ($null -ne $alive) {
-                        $stub = New-Object PSObject -Property @{ ProcessId = $lockPid }
-                        $found += $stub
+            $gps = Get-Process -Name powershell, pwsh -ErrorAction SilentlyContinue
+            foreach ($gp in $gps) {
+                if ($null -eq $gp.Id -or $gp.Id -eq $PID) { continue }
+                if ([string]::IsNullOrEmpty($gp.MainWindowTitle)) { continue }
+                foreach ($tp in $titlePats) {
+                    if ($gp.MainWindowTitle -like $tp) {
+                        $dup = $false
+                        foreach ($p in $found) { if ([int]$p.ProcessId -eq $gp.Id) { $dup = $true; break } }
+                        if (-not $dup) { $found += (New-Object PSObject -Property @{ ProcessId = $gp.Id }) }
+                        break
                     }
                 }
             }
         } catch {}
     }
-    return ,$found
+    # Kanal C: lock file berisi PID (MarketEngine, Server)
+    $lockPath = $null
+    if ($key -eq "MarketEngine") { $lockPath = $Global:MeLockPath }
+    elseif ($key -eq "Server") { $lockPath = $Global:ServerLockPath }
+    if ($null -ne $lockPath -and (Test-Path $lockPath)) {
+        try {
+            $raw = [System.IO.File]::ReadAllText($lockPath, [System.Text.Encoding]::UTF8).Trim()
+            $lockPid = 0
+            if ([int]::TryParse(($raw -split '\|')[0], [ref]$lockPid) -and $lockPid -gt 0 -and $lockPid -ne $PID) {
+                $dup = $false
+                foreach ($p in $found) { if ([int]$p.ProcessId -eq $lockPid) { $dup = $true; break } }
+                if (-not $dup) {
+                    $alive = Get-Process -Id $lockPid -ErrorAction SilentlyContinue
+                    if ($null -ne $alive -and ($alive.ProcessName -eq "powershell" -or $alive.ProcessName -eq "pwsh")) {
+                        $found += (New-Object PSObject -Property @{ ProcessId = $lockPid })
+                    }
+                }
+            }
+        } catch {}
+    }
+    return $found
 }
 
 function Start-ComponentScript([string]$scriptRel, [string[]]$extraArgs = @(), [string]$windowMode = "Normal") {
@@ -106,7 +160,7 @@ function Stop-InstancesForce([string]$key, [string]$scriptRel) {
     $instances = @(Get-InstancesFor $key $scriptRel)
     foreach ($p in $instances) {
         if ($null -eq $p -or $null -eq $p.ProcessId -or [int]$p.ProcessId -le 0) {
-            Write-ReloadLog ("SKIP {0}: entri proses tanpa PID valid (lock file mungkin basi)" -f $key)
+            Write-ReloadLog ("SKIP {0}: entri proses tanpa PID valid (tipe entri: {1})" -f $key, $(if ($null -ne $p) { $p.GetType().Name } else { "null" }))
             continue
         }
         Write-ReloadLog ("STOP (paksa) {0} PID {1}" -f $key, $p.ProcessId)
@@ -167,7 +221,7 @@ function Wait-InstancesExit([int[]]$pids, [int]$timeoutSec) {
         }
         if ($remaining.Count -eq 0) { break }
     }
-    return ,$remaining
+    return $remaining
 }
 
 function Start-DashboardInstances {
@@ -247,7 +301,7 @@ foreach ($c in $script:Components) {
         $instances = @(Get-InstancesFor $c2.Key $c2.Script)
         foreach ($p in $instances) {
             if ($null -eq $p -or $null -eq $p.ProcessId -or [int]$p.ProcessId -le 0) {
-                Write-ReloadLog ("SKIP {0}: entri proses tanpa PID valid (lock file mungkin basi)" -f $c2.Key)
+                Write-ReloadLog ("SKIP {0}: entri proses tanpa PID valid (tipe entri: {1})" -f $c2.Key, $(if ($null -ne $p) { $p.GetType().Name } else { "null" }))
                 continue
             }
             Write-ReloadLog ("STOP (paksa) {0} PID {1}" -f $c2.Key, $p.ProcessId)
@@ -305,11 +359,13 @@ $btnKillAll.Add_Click({
     if ($confirm -ne [System.Windows.Forms.DialogResult]::Yes) { return }
     Write-ReloadLog "=== MATIKAN SEMUA (aman) dimulai ==="
     $targets = @()
+    $skipCount = 0
     foreach ($c in $script:Components) {
         $instances = @(Get-InstancesFor $c.Key $c.Script)
         foreach ($p in $instances) {
             if ($null -eq $p -or $null -eq $p.ProcessId -or [int]$p.ProcessId -le 0) {
-                Write-ReloadLog ("SKIP {0}: entri proses tanpa PID valid (lock file mungkin basi)" -f $c.Key)
+                Write-ReloadLog ("SKIP {0}: entri proses tanpa PID valid (tipe entri: {1})" -f $c.Key, $(if ($null -ne $p) { $p.GetType().Name } else { "null" }))
+                $skipCount++
                 continue
             }
             Send-GracefulStop $c.Key $p
@@ -317,7 +373,17 @@ $btnKillAll.Add_Click({
         }
     }
     if ($targets.Count -eq 0) {
-        Write-ReloadLog "Tidak ada instance yang berjalan."
+        if ($skipCount -gt 0) {
+            Write-ReloadLog ("Tidak ada instance valid yang bisa dihentikan ({0} entri tidak valid dilewati). Tutup manual jendela yang tersisa, lalu buka ulang Restart Center." -f $skipCount)
+        } else {
+            Write-ReloadLog "Tidak ada instance yang berjalan."
+            try {
+                $psProcs = @(Get-Process -Name powershell, pwsh -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $PID })
+                if ($psProcs.Count -gt 0) {
+                    Write-ReloadLog ("DIAG: proses powershell lain terlihat: " + (($psProcs | ForEach-Object { "$($_.Id)[$($_.MainWindowTitle)]" }) -join " | "))
+                }
+            } catch {}
+        }
         Update-Status
         return
     }

@@ -26,6 +26,9 @@ try {
     return
 }
 
+# PID lock untuk deteksi Restart Center (kanal alternatif selain WMI)
+try { [System.IO.File]::WriteAllText((Join-Path $root "Data\server.lock"), "$PID") } catch {}
+
 $Global:PairingCode = (Get-Random -Minimum 100000 -Maximum 999999).ToString()
 $devicesPath = Join-Path $root "Data\devices.json"
 $stocksPath  = Join-Path $root "Data\stocks.json"
