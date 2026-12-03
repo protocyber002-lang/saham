@@ -84,13 +84,18 @@ function Write-ReloadLog([string]$msg) {
     } catch {}
 }
 
-function Get-InstancesFor([string]$key, [string]$scriptRel) {
+function Get-InstancesFor([string]$key, [string]$scriptRel, [object[]]$procs = $null) {
     $pattern = "*" + $scriptRel
     $found = @()
     # Kanal A: WMI/CIM via CommandLine. Di beberapa kondisi WMI tidak sehat dan
     # mengembalikan entri dengan CommandLine tapi ProcessId null - entri itu dibuang.
+    # $procs boleh diisi penelepon (satu query WMI untuk semua komponen, hemat waktu).
+    if ($null -eq $procs) {
+        try {
+            $procs = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe' OR Name='pwsh.exe'" -ErrorAction Stop)
+        } catch { $procs = @() }
+    }
     try {
-        $procs = Get-CimInstance Win32_Process -Filter "Name='powershell.exe' OR Name='pwsh.exe'" -ErrorAction Stop
         foreach ($p in $procs) {
             if ($null -eq $p.ProcessId -or [int]$p.ProcessId -le 0) {
                 if (-not $script:WarnedBadWmi) {
@@ -255,8 +260,11 @@ function Start-DashboardInstances {
 }
 
 function Update-Status {
+    # Satu query WMI dipakai bersama untuk semua komponen (hemat waktu saat WMI lambat)
+    $sharedProcs = $null
+    try { $sharedProcs = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe' OR Name='pwsh.exe'" -ErrorAction Stop) } catch { $sharedProcs = @() }
     foreach ($c in $script:Components) {
-        $instances = @(Get-InstancesFor $c.Key $c.Script)
+        $instances = @(Get-InstancesFor $c.Key $c.Script $sharedProcs)
         $lbl = $script:StatusLabels[$c.Key]
         if ($instances.Count -gt 0) {
             $pids = ($instances | ForEach-Object { $_.ProcessId }) -join ", "
@@ -267,6 +275,23 @@ function Update-Status {
             $lbl.ForeColor = [System.Drawing.Color]::FromArgb(255, 60, 60)
         }
     }
+}
+
+# Refresh status tertunda: komponen yang baru di-start butuh beberapa detik sebelum
+# terdeteksi (WMI lambat / form GUI belum selesai load) - refresh ulang otomatis sekali.
+$script:StatusRefreshTimer = New-Object System.Windows.Forms.Timer
+$script:StatusRefreshTimer.Interval = 5000
+$script:StatusRefreshTimer.Add_Tick({
+    try {
+        $script:StatusRefreshTimer.Stop()
+        Update-Status
+    } catch {}
+})
+function Schedule-StatusRefresh {
+    try {
+        $script:StatusRefreshTimer.Stop()
+        $script:StatusRefreshTimer.Start()
+    } catch {}
 }
 
 $form = New-Object System.Windows.Forms.Form
@@ -331,6 +356,7 @@ foreach ($c in $script:Components) {
             Write-ReloadLog ("START {0} ({1})" -f $c2.Key, $c2.Window)
         }
         Update-Status
+        Schedule-StatusRefresh
     }.GetNewClosure())
     $form.Controls.Add($btn)
 
@@ -401,6 +427,7 @@ $btnKillAll.Add_Click({
             } catch {}
         }
         Update-Status
+        Schedule-StatusRefresh
         return
     }
     $uniqueTargets = @($targets | Sort-Object -Unique)
@@ -412,6 +439,7 @@ $btnKillAll.Add_Click({
     }
     Write-ReloadLog "=== MATIKAN SEMUA (aman) selesai ==="
     Update-Status
+    Schedule-StatusRefresh
 })
 $form.Controls.Add($btnKillAll)
 
@@ -447,6 +475,7 @@ $btnRestartAll.Add_Click({
     Write-ReloadLog ("START {0} (minimized - pilih profil di menu)" -f $cTui.Key)
     Write-ReloadLog "=== RESTART SEMUA (paksa) selesai ==="
     Update-Status
+    Schedule-StatusRefresh
 })
 $form.Controls.Add($btnRestartAll)
 $y += 137
