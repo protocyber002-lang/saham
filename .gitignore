@@ -1,6 +1,7 @@
 # Log & antrian runtime
 Data/market.log
 Data/market_engine.lock
+Data/server.lock
 Data/queue.json
 Data/receipts.json
 Data/web_queue_tui.log
