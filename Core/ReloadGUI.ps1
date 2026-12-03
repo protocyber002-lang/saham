@@ -192,7 +192,14 @@ function Send-GracefulStop([string]$key, [object]$inst) {
         return
     }
     if ($key -eq "TUI") {
-        Write-ReloadLog ("TUI PID {0}: interaktif, tidak dikirim sinyal. Tekan Q di jendelanya." -f $targetPid)
+        # TUI punya cleanup try/finally di Start-Engine (auto-save + lepas kunci profil);
+        # sinyal Ctrl+C menghentikan script dan finally tetap dijalankan PowerShell.
+        $ok = Invoke-GracefulConsoleStop $targetPid
+        if ($ok) {
+            Write-ReloadLog ("CTRL+C (aman) dikirim ke TUI PID {0} (auto-save jalan via finally)" -f $targetPid)
+        } else {
+            Write-ReloadLog ("TUI PID {0}: tidak bisa dikirim sinyal aman. Tekan Q di jendelanya." -f $targetPid)
+        }
         return
     }
     if ($gp.MainWindowHandle -ne [IntPtr]::Zero) {
@@ -352,7 +359,7 @@ $btnKillAll.ForeColor = [System.Drawing.Color]::White
 $btnKillAll.Font = New-Object System.Drawing.Font("Segoe UI", 10, [System.Drawing.FontStyle]::Bold)
 $btnKillAll.Add_Click({
     $confirm = [System.Windows.Forms.MessageBox]::Show(
-        "Sinyal aman akan dikirim ke semua instance:`n- GUI ditutup via jendela (kunci profil dilepas)`n- Konsol (ME/Server) dikirim Ctrl+C (cleanup jalan)`n- TUI interaktif: tekan Q manual di jendelanya`n`nTidak ada yang dipaksa mati. Lanjutkan?",
+        "Sinyal aman akan dikirim ke semua instance:`n- GUI ditutup via jendela (kunci profil dilepas)`n- Konsol (ME/Server) dan TUI dikirim Ctrl+C (cleanup/auto-save jalan)`n`nTidak ada yang dipaksa mati. Lanjutkan?",
         "Matikan Semua (aman)",
         [System.Windows.Forms.MessageBoxButtons]::YesNo,
         [System.Windows.Forms.MessageBoxIcon]::Question)
@@ -392,7 +399,7 @@ $btnKillAll.Add_Click({
     if ($survivors.Count -eq 0) {
         Write-ReloadLog "Semua instance berhenti dengan aman."
     } else {
-        Write-ReloadLog ("MASIH JALAN (tidak dipaksa): PID {0}. Kemungkinan console -NoExit tersisa (script sudah berhenti) atau TUI. Tutup manual, atau pakai Restart (paksa)." -f ($survivors -join ", "))
+        Write-ReloadLog ("MASIH JALAN (tidak dipaksa): PID {0}. Kemungkinan console -NoExit tersisa (script sudah berhenti) atau TUI yang belum memproses sinyal - di TUI cukup tekan Q. Tutup manual, atau pakai Restart (paksa)." -f ($survivors -join ", "))
     }
     Write-ReloadLog "=== MATIKAN SEMUA (aman) selesai ==="
     Update-Status
