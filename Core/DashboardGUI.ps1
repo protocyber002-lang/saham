@@ -459,17 +459,6 @@ $panelTable.Dock = [System.Windows.Forms.DockStyle]::Fill
 $panelTable.BackColor = $ColorPanel
 $mainLayout.Controls.Add($panelTable, 0, 1)
 
-$lblTableTitle = New-Object System.Windows.Forms.Label
-$lblTableTitle.Text = "Tabel Saham yang Dimiliki (gulir atas/bawah)"
-$lblTableTitle.Dock = [System.Windows.Forms.DockStyle]::Top
-$lblTableTitle.Height = 24
-$lblTableTitle.TextAlign = [System.Drawing.ContentAlignment]::MiddleLeft
-$lblTableTitle.Padding = New-Object System.Windows.Forms.Padding(8, 0, 0, 0)
-$lblTableTitle.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
-$lblTableTitle.ForeColor = $ColorAccent
-$lblTableTitle.BackColor = $ColorBg
-$panelTable.Controls.Add($lblTableTitle)
-
 $panelTable.Controls.Add($dgvStocks)
 
 $dgvStocks.Columns.Add("Ticker", "Ticker") | Out-Null
@@ -604,56 +593,6 @@ $btn1H = Create-TfButton "1 Jam" 250 60
 $btn12H = Create-TfButton "12 Jam" 330 720
 $btn1D = Create-TfButton "1 Hari" 410 1440
 
-$btnZoomIn = New-Object System.Windows.Forms.Button
-$btnZoomIn.Text = "[+]"
-$btnZoomIn.Location = New-Object System.Drawing.Point(500, 5)
-$btnZoomIn.Size = New-Object System.Drawing.Size(40, 30)
-$btnZoomIn.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$btnZoomIn.BackColor = [System.Drawing.Color]::FromArgb(50, 50, 50)
-$btnZoomIn.ForeColor = [System.Drawing.Color]::White
-$btnZoomIn.Font = New-Object System.Drawing.Font("Segoe UI", 10, [System.Drawing.FontStyle]::Bold)
-$btnZoomIn.Add_Click({
-    $Global:ZoomLevel *= 0.8
-    if ($Global:ZoomLevel -lt 0.1) { $Global:ZoomLevel = 0.1 }
-    $Global:IsZoomed = $true
-    Update-Chart
-})
-
-$btnZoomOut = New-Object System.Windows.Forms.Button
-$btnZoomOut.Text = "[-]"
-$btnZoomOut.Location = New-Object System.Drawing.Point(545, 5)
-$btnZoomOut.Size = New-Object System.Drawing.Size(40, 30)
-$btnZoomOut.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$btnZoomOut.BackColor = [System.Drawing.Color]::FromArgb(50, 50, 50)
-$btnZoomOut.ForeColor = [System.Drawing.Color]::White
-$btnZoomOut.Font = New-Object System.Drawing.Font("Segoe UI", 10, [System.Drawing.FontStyle]::Bold)
-$btnZoomOut.Add_Click({
-    $Global:ZoomLevel *= 1.25
-    if ($Global:ZoomLevel -gt 5.0) { $Global:ZoomLevel = 5.0 }
-    $Global:IsZoomed = $true
-    Update-Chart
-})
-
-$lblZoomRatio = New-Object System.Windows.Forms.Label
-$lblZoomRatio.Text = "100%"
-$lblZoomRatio.Location = New-Object System.Drawing.Point(595, 10)
-$lblZoomRatio.AutoSize = $true
-$lblZoomRatio.ForeColor = [System.Drawing.Color]::White
-$lblZoomRatio.Font = New-Object System.Drawing.Font("Segoe UI", 10, [System.Drawing.FontStyle]::Bold)
-
-$btnReset = New-Object System.Windows.Forms.Button
-$btnReset.Text = "Reset"
-$btnReset.Location = New-Object System.Drawing.Point(650, 5)
-$btnReset.Size = New-Object System.Drawing.Size(70, 30)
-$btnReset.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$btnReset.BackColor = [System.Drawing.Color]::FromArgb(200, 50, 50)
-$btnReset.ForeColor = [System.Drawing.Color]::White
-$btnReset.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
-$btnReset.Add_Click({
-    $Global:IsZoomed = $false
-    $Global:ZoomLevel = 1.0
-    Update-Chart
-})
 
 $btnLogout = New-Object System.Windows.Forms.Button
 $btnLogout.Text = "Logout"
@@ -675,10 +614,6 @@ $panelToolbar.Controls.Add($btn15M)
 $panelToolbar.Controls.Add($btn1H)
 $panelToolbar.Controls.Add($btn12H)
 $panelToolbar.Controls.Add($btn1D)
-$panelToolbar.Controls.Add($btnZoomIn)
-$panelToolbar.Controls.Add($btnZoomOut)
-$panelToolbar.Controls.Add($lblZoomRatio)
-$panelToolbar.Controls.Add($btnReset)
 $tabMain.Controls.Add($btnLogout)
 
 $btn1H.BackColor = [System.Drawing.Color]::Purple
@@ -710,17 +645,6 @@ $series.ChartType = [System.Windows.Forms.DataVisualization.Charting.SeriesChart
 $series.BorderWidth = 2
 $series.Color = $ColorAccent
 $chart.Series.Add($series)
-
-$lblChartTitle = New-Object System.Windows.Forms.Label
-$lblChartTitle.Text = "Grafik Saham"
-$lblChartTitle.Dock = [System.Windows.Forms.DockStyle]::Top
-$lblChartTitle.Height = 24
-$lblChartTitle.TextAlign = [System.Drawing.ContentAlignment]::MiddleLeft
-$lblChartTitle.Padding = New-Object System.Windows.Forms.Padding(8, 0, 0, 0)
-$lblChartTitle.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
-$lblChartTitle.ForeColor = $ColorAccent
-$lblChartTitle.BackColor = $ColorBg
-$panelBottom.Controls.Add($lblChartTitle)
 
 $panelBottom.Controls.Add($chart)
 
@@ -805,6 +729,12 @@ $btnSell1 = Create-FlowButton "Jual 1" $ColorDanger
 $btnSell50 = Create-FlowButton "Jual 50%" $ColorDanger
 $btnSellTicker = Create-FlowButton "Jual Saham" $ColorDanger
 $btnSellAll = Create-FlowButton "Jual Semua" $ColorDanger
+# dipersempit agar 4 tombol jual berjejer dalam 1 baris (flowSell lebar 300)
+foreach ($b in @($btnSell1, $btnSell50, $btnSellTicker, $btnSellAll)) {
+    $b.Size = New-Object System.Drawing.Size(70, 35)
+    $b.Margin = New-Object System.Windows.Forms.Padding(1)
+    $b.Font = New-Object System.Drawing.Font("Segoe UI", 8, [System.Drawing.FontStyle]::Bold)
+}
 
 $flowSell.Controls.Add($btnSell1)
 $flowSell.Controls.Add($btnSell50)
@@ -3237,7 +3167,6 @@ function Update-Chart {
                     $chartArea.AxisY.Minimum = [Math]::Floor($visibleMin - $vMargin)
                     $chartArea.AxisY.Maximum = [Math]::Ceiling($visibleMax + $vMargin)
                 }
-                $lblZoomRatio.Text = "{0:N0}%" -f (1.0 / $Global:ZoomLevel * 100)
             } else {
                 $firstPt = $chart.Series[0].Points[0].XValue
                 $lastPt = $chart.Series[0].Points[$chart.Series[0].Points.Count - 1].XValue
@@ -3250,7 +3179,6 @@ function Update-Chart {
                     $chartArea.AxisY.Minimum = [Math]::Floor($minPrice - $margin)
                     $chartArea.AxisY.Maximum = [Math]::Ceiling($maxPrice + $margin)
                 }
-                $lblZoomRatio.Text = "100%"
             }
         }
 
