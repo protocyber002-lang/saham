@@ -10,6 +10,7 @@
 
 $Global:TradesPath        = Join-Path $PSScriptRoot "..\Data\trades.json"
 $Global:IpoRequestsPath   = Join-Path $PSScriptRoot "..\Data\ipo_requests.json"
+$Global:StockRequestsPath = Join-Path $PSScriptRoot "..\Data\stock_requests.json"
 $Global:CompaniesPath     = Join-Path $PSScriptRoot "..\Data\companies.json"
 $Global:DivPoolPath       = Join-Path $PSScriptRoot "..\Data\dividend_pool.json"
 $Global:DivPayoutsPath    = Join-Path $PSScriptRoot "..\Data\dividend_payouts.json"
@@ -303,6 +304,77 @@ function Process-IpoRequests($stocks) {
         }
         if ($changed) { Write-JsonSafe $Global:CompaniesPath @($companies) 5 | Out-Null }
         if ($hadReqs) { Write-JsonSafe $Global:IpoRequestsPath @() 5 | Out-Null }
+        return $out
+    } catch { return $stocks }
+}
+
+# Permintaan AdminGUI (tambah saham / ganti nama) - ME satu-satunya penulis stocks.json.
+# Dulu AdminGUI menulis stocks.json langsung -> tertimpa tulisan ME tiap tick (saham hilang,
+# kartu tak muncul, pengumuman dobel karena user menambah ulang). Sekarang lewat antrian.
+function Process-AdminStockRequests($stocks) {
+    try {
+        $reqs = Read-JsonSafe $Global:StockRequestsPath $null
+        if ($null -eq $reqs -or @($reqs).Count -eq 0) { return $stocks }
+        $out = @($stocks)
+        $changed = $false
+        $companies = @()
+        foreach ($r in @($reqs)) {
+            if ($null -eq $r) { continue }
+            $actP = $r.PSObject.Properties['Action']
+            if ($null -eq $actP) { continue }
+            $act = [string]$actP.Value
+            $ticker = ""
+            $tp = $r.PSObject.Properties['Ticker']
+            if ($null -ne $tp) { $ticker = (([string]$tp.Value).ToUpper()) -replace '[^A-Z0-9]', '' }
+            if ($act -eq "AddStock") {
+                $name = ""
+                $np = $r.PSObject.Properties['Name']
+                if ($null -ne $np) { $name = ([string]$np.Value).Trim() }
+                if ($name.Length -gt 40) { $name = $name.Substring(0, 40) }
+                $price = 0.0
+                $pp = $r.PSObject.Properties['Price']
+                if ($null -ne $pp) { try { $price = [double]$pp.Value } catch { $price = 0.0 } }
+                if ($ticker -notmatch '^[A-Z0-9]{1,8}$' -or $name -eq "" -or $price -le 0) {
+                    Write-SeLog ("[SAHAM][WARN] Permintaan tambah saham tidak valid ({0}) - dibuang" -f $ticker)
+                    continue
+                }
+                $exists = $false
+                foreach ($s in $out) { if ([string]$s.Ticker -eq $ticker) { $exists = $true; break } }
+                if (-not $exists) {
+                    if ($companies.Count -eq 0) { $companies = @(Get-Companies) }
+                    foreach ($c in $companies) { if ([string]$c.Ticker -eq $ticker) { $exists = $true; break } }
+                }
+                if ($exists) { Write-SeLog ("[SAHAM][WARN] Tambah saham {0} ditolak: ticker sudah dipakai" -f $ticker); continue }
+                $hist = @()
+                $hp = $r.PSObject.Properties['History']
+                if ($null -ne $hp -and $null -ne $hp.Value) { $hist = @($hp.Value) }
+                $out += @{
+                    Ticker = $ticker; Name = $name; Price = [Math]::Round($price, 2)
+                    History = $hist; Trend = 0; TrendTimeLeft = 0
+                }
+                $changed = $true
+                Write-SeLog ("[SAHAM] Saham {0} ({1}) ditambahkan via Admin - harga awal Rp {2:N2}" -f $name, $ticker, $price)
+                Add-SeAnnouncement ("Saham baru: {0} ({1}) - harga awal Rp {2}" -f $name, $ticker, [Math]::Round($price, 2))
+            }
+            elseif ($act -eq "RenameStock") {
+                $newName = ""
+                $np = $r.PSObject.Properties['NewName']
+                if ($null -ne $np) { $newName = ([string]$np.Value).Trim() }
+                if ($newName.Length -gt 40) { $newName = $newName.Substring(0, 40) }
+                if ($ticker -eq "" -or $newName -eq "") { continue }
+                $oldName = ""
+                foreach ($s in $out) {
+                    if ([string]$s.Ticker -eq $ticker) { $oldName = [string]$s.Name; $s.Name = $newName }
+                }
+                if ($oldName -ne "") {
+                    $changed = $true
+                    Write-SeLog ("[SAHAM] Saham {0} berganti nama: {1} -> {2} (via Admin)" -f $ticker, $oldName, $newName)
+                    Add-SeAnnouncement ("Saham {0} berganti nama: {1} -> {2}" -f $ticker, $oldName, $newName)
+                }
+            }
+        }
+        if ($changed) { Write-JsonSafe $Global:CompaniesPath @($companies) 5 | Out-Null }
+        Write-JsonSafe $Global:StockRequestsPath @() 5 | Out-Null
         return $out
     } catch { return $stocks }
 }
