@@ -1131,10 +1131,10 @@ $lblBuildInfo.Location = New-Object System.Drawing.Point(20, 28)
 $lblBuildInfo.AutoSize = $true
 $panelBuild.Controls.Add($lblBuildInfo)
 
-$btnBuildT21 = Create-ActionButton "Bangun Type 21" 20 130 125 36 $ColorAccent
-$btnBuildT45 = Create-ActionButton "Bangun Type 45" 150 130 125 36 $ColorAccent
-$btnBuildT90 = Create-ActionButton "Bangun Type 90" 280 130 125 36 $ColorAccent
-$btnBuildT120 = Create-ActionButton "Bangun Type 120" 410 130 125 36 $ColorAccent
+$btnBuildT21 = Create-ActionButton "Bangun Type 21" 20 130 150 36 $ColorAccent
+$btnBuildT45 = Create-ActionButton "Bangun Type 45" 175 130 150 36 $ColorAccent
+$btnBuildT90 = Create-ActionButton "Bangun Type 90" 330 130 150 36 $ColorAccent
+$btnBuildT120 = Create-ActionButton "Bangun Type 120" 485 130 150 36 $ColorAccent
 $btnBuildT21.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
 $btnBuildT45.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
 $btnBuildT90.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
@@ -2662,12 +2662,27 @@ function Update-BuildUI {
         if (([double]$m.Hebel) -lt $t.Hebel) { $ok = $false }
         if (([double]$m.Semen) -lt $t.Semen) { $ok = $false }
         if (([double]$m.Pasir) -lt $t.Pasir) { $ok = $false }
+        # Perkiraan jumlah yg bisa dibangun dari stok bahan, mis. "Bangun Type 21 = 2"
+        $maxBuild = Get-MaxBuildable $t
+        $pair[0].Text = ("Bangun Type {0} = {1}" -f $pair[1], $maxBuild)
         $pair[0].Enabled = $ok
     }
 
     if ($houses.Count -eq 0) { $lblBuildStatus.Text = "Status: Belum ada bangunan." }
     else { $lblBuildStatus.Text = "Status: $nBuilding membangun, $nDone selesai" }
     if ($free -eq 0 -and $nBuilding -eq 0) { $lblBuildStatus.Text = $lblBuildStatus.Text + " | Rekrut pekerja dulu untuk bisa bangun." }
+}
+
+# Perkiraan jumlah rumah yg bisa dibangun dari stok bahan yg dimiliki (bahan pembatas yang menentukan)
+function Get-MaxBuildable($t) {
+    $m = Get-Materials
+    $min = [int]::MaxValue
+    if ($t.Hebel -gt 0) { $min = [Math]::Min($min, [int][Math]::Floor(([double]$m.Hebel) / [double]$t.Hebel)) }
+    if ($t.Semen -gt 0) { $min = [Math]::Min($min, [int][Math]::Floor(([double]$m.Semen) / [double]$t.Semen)) }
+    if ($t.Pasir -gt 0) { $min = [Math]::Min($min, [int][Math]::Floor(([double]$m.Pasir) / [double]$t.Pasir)) }
+    if ($min -eq [int]::MaxValue) { return 0 }
+    if ($min -lt 0) { return 0 }
+    return $min
 }
 
 # Popup pilih pekerja utk rumah yg dipilih di tabel bangunan (tombol hijau "Pekerja -> Rumah")
