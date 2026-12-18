@@ -225,12 +225,21 @@ $dataDir = Split-Path -Parent $lockPath
 if (-not (Test-Path $dataDir)) { try { New-Item -ItemType Directory -Path $dataDir | Out-Null } catch {} }
 try {
     $script:MeLock = [System.IO.File]::Open($lockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
-    try { [System.IO.File]::WriteAllText($lockPath, "$PID") } catch {}
+    # Tulis PID lewat handle yang SAMA. Dulu pakai WriteAllText yang SELALU kena
+    # sharing violation dengan handle FileShare.None milik sendiri (exception
+    # ditelan) - akibatnya lock selamanya kosong dan kanal deteksi Restart
+    # Center berbasis lock PID jadi buta padahal ME hidup.
+    try {
+        $script:MeLock.SetLength(0)
+        $meBuf = [System.Text.Encoding]::UTF8.GetBytes("$PID")
+        $script:MeLock.Write($meBuf, 0, $meBuf.Length)
+        $script:MeLock.Flush()
+    } catch {}
     Write-Log "[ME] Singleton lock didapat (PID $PID)."
 } catch {
     $holder = ""
-    try { $holder = [System.IO.File]::ReadAllText($lockPath).Trim() } catch {}
-    if ($holder -eq "") { $holder = "tidak diketahui" }
+    try { $holder = [System.IO.File]::ReadAllText($lockPath).Trim() } catch { $holder = "" }
+    if ($holder -eq "") { $holder = "tidak terbaca (file terkunci proses lain / PID tak tertulis)" }
     Write-Log "[ME] Instance MarketEngine lain sedang berjalan (lock dipegang PID $holder). Instance ini keluar."
     Write-Host ""
     Write-Host "[ME] GAGAL MULAI: sudah ada MarketEngine lain (PID $holder)." -ForegroundColor Red
