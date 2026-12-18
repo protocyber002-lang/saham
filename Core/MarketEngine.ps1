@@ -171,10 +171,10 @@ function Load-MarketData {
             for ($i = 720; $i -ge 1; $i--) {
                 $time = $now.AddMinutes(-$i)
                 $oV = $currentPrice
-                $cV = $oV * (1.0 + ((Get-Random -Minimum -200 -Maximum 201) / 1000000.0))
+                $cV = $oV * (1.0 + ((Get-Random -Minimum -1400 -Maximum 1401) / 1000000.0))
                 if ($cV -lt 1.0) { $cV = 1.0 }
-                $hV = [Math]::Max($oV, $cV) * (1.0 + ((Get-Random -Minimum 0 -Maximum 151) / 1000000.0))
-                $lV = [Math]::Min($oV, $cV) * (1.0 - ((Get-Random -Minimum 0 -Maximum 151) / 1000000.0))
+                $hV = [Math]::Max($oV, $cV) * (1.0 + ((Get-Random -Minimum 0 -Maximum 1051) / 1000000.0))
+                $lV = [Math]::Min($oV, $cV) * (1.0 - ((Get-Random -Minimum 0 -Maximum 1051) / 1000000.0))
                 if ($lV -lt 1.0) { $lV = 1.0 }
                 $s.History += @{ Time = $time; O = [Math]::Round($oV, 2); H = [Math]::Round($hV, 2); L = [Math]::Round($lV, 2); C = [Math]::Round($cV, 2); Price = [Math]::Round($cV, 2) }
                 $currentPrice = $cV
@@ -197,10 +197,10 @@ function Load-MarketData {
                     # Backfill candle 1 menit (720 candle = 12 jam) dgn badan OHLC sintetis
                     $time = $now.AddMinutes(-$i)
                     $oV = $currentPrice
-                    $cV = $oV * (1.0 + ((Get-Random -Minimum -200 -Maximum 201) / 1000000.0))
+                    $cV = $oV * (1.0 + ((Get-Random -Minimum -1400 -Maximum 1401) / 1000000.0))
                     if ($cV -lt 1.0) { $cV = 1.0 }
-                    $hV = [Math]::Max($oV, $cV) * (1.0 + ((Get-Random -Minimum 0 -Maximum 151) / 1000000.0))
-                    $lV = [Math]::Min($oV, $cV) * (1.0 - ((Get-Random -Minimum 0 -Maximum 151) / 1000000.0))
+                    $hV = [Math]::Max($oV, $cV) * (1.0 + ((Get-Random -Minimum 0 -Maximum 1051) / 1000000.0))
+                    $lV = [Math]::Min($oV, $cV) * (1.0 - ((Get-Random -Minimum 0 -Maximum 1051) / 1000000.0))
                     if ($lV -lt 1.0) { $lV = 1.0 }
                     $s.History += @{ Time = $time; O = [Math]::Round($oV, 2); H = [Math]::Round($hV, 2); L = [Math]::Round($lV, 2); C = [Math]::Round($cV, 2); Price = [Math]::Round($cV, 2) }
                     $currentPrice = $cV
@@ -324,12 +324,12 @@ while ($true) {
                 $s.TrendTimeLeft = Get-Random -Minimum 60 -Maximum 301
             }
 
-            # Volatilitas berbasis persen harga: natural di semua skala (BTC vs saham murah).
-            # Netral: +-0.007%/tick; tren naik +0.002..0.009%/tick; tren turun sebaliknya.
+            # Volatilitas 7x ala MetaTrader: badan candle bervariasi pendek~panjang.
+            # Netral: +-0.005%/tick; tren naik +0.0014..0.007%/tick; tren turun sebaliknya.
             $change = 0.0
-            if ($s.Trend -eq 1) { $change = $s.Price * ((Get-Random -Minimum 2 -Maximum 10) / 1000000.0) }
-            elseif ($s.Trend -eq 2) { $change = $s.Price * ((Get-Random -Minimum -9 -Maximum -1) / 1000000.0) }
-            else { $change = $s.Price * ((Get-Random -Minimum -7 -Maximum 8) / 1000000.0) }
+            if ($s.Trend -eq 1) { $change = $s.Price * ((Get-Random -Minimum 14 -Maximum 70) / 1000000.0) }
+            elseif ($s.Trend -eq 2) { $change = $s.Price * ((Get-Random -Minimum -63 -Maximum -7) / 1000000.0) }
+            else { $change = $s.Price * ((Get-Random -Minimum -49 -Maximum 56) / 1000000.0) }
             $seBias = 0.0
             if ($script:SeBiasMap.ContainsKey($s.Ticker)) { $seBias = [double]$script:SeBiasMap[$s.Ticker] }
             $change = $change + ($s.Price * $seBias / 100.0)
