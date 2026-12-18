@@ -6,6 +6,7 @@ $AdminRoot = Split-Path -Parent $PSScriptRoot
 $AdminWorkCfgPath = Join-Path $AdminRoot "Data\work_config.json"
 $AdminConfigPath = Join-Path $AdminRoot "Core\Config.ps1"
 $AdminStocksPath = Join-Path $AdminRoot "Data\stocks.json"
+$AdminStockReqPath = Join-Path $AdminRoot "Data\stock_requests.json"
 $AdminVotesPath = Join-Path $AdminRoot "Data\stock_votes.json"
 $AdminAnnouncePath = Join-Path $AdminRoot "Data\announcements.json"
 $AdminProfilesDir = Join-Path $AdminRoot "Data\profiles"
@@ -150,6 +151,27 @@ function Read-AdminStocksRaw {
 
 function Save-AdminStocksRaw($arr) {
     return (Write-JsonSafe $AdminStocksPath $arr 6)
+}
+
+# Tulis permintaan saham ke antrian (diproses MarketEngine sebagai pemilik tunggal stocks.json)
+function Save-AdminStockRequest($req) {
+    for ($tryI = 0; $tryI -lt 5; $tryI++) {
+        $arr = @(Read-JsonSafe $AdminStockReqPath @())
+        if ($null -eq $arr) { $arr = @() }
+        $arr += $req
+        if (Write-JsonSafe $AdminStockReqPath $arr 4) { return $true }
+        Start-Sleep -Milliseconds 200
+    }
+    return $false
+}
+
+# Tunggu MarketEngine memproses antrian: polling kondisi di stocks.json
+function Wait-AdminStockApplied([scriptblock]$check, [int]$maxTries = 20) {
+    for ($tryI = 0; $tryI -lt $maxTries; $tryI++) {
+        Start-Sleep -Milliseconds 500
+        foreach ($s in (Read-AdminStocksRaw)) { if (& $check $s) { return $true } }
+    }
+    return $false
 }
 
 function Get-AdminStocks {
@@ -624,21 +646,20 @@ $btnAddStock.Add_Click({
         if ($p -lt 1.0) { $p = 1.0 }
         $hist += @{ Time = $t.ToString("o"); Price = [Math]::Round($p, 2) }
     }
-    $newS = @{ Ticker = $ticker; Name = $name; Price = [Math]::Round($p, 2); History = $hist; Trend = 0; TrendTimeLeft = 0 }
-    $saved = $false
-    for ($tryI = 0; $tryI -lt 5 -and -not $saved; $tryI++) {
-        if (Save-AdminStocksRaw (@($stocks) + @($newS))) {
-            Start-Sleep -Milliseconds 300
-            foreach ($s in (Read-AdminStocksRaw)) { if ($s.Ticker -eq $ticker) { $saved = $true } }
-        }
+    # Tulis PERMINTAAN ke antrian - MarketEngine yang memproses (pemilik tunggal stocks.json)
+    $req = @{ Action = "AddStock"; Ticker = $ticker; Name = $name; Price = [Math]::Round($p, 2); History = $hist; RequestedAt = [DateTime]::UtcNow.ToString("o") }
+    if (-not (Save-AdminStockRequest $req)) {
+        [void][System.Windows.Forms.MessageBox]::Show("Gagal menulis stock_requests.json (file mungkin terkunci; coba lagi).")
+        return
     }
-    if ($saved) {
-        Add-AdminAnnounce ("Saham baru: {0} ({1}) - harga awal Rp {2}" -f $name, $ticker, [Math]::Round($p, 2))
+    $applied = Wait-AdminStockApplied { param($s) $s.Ticker -eq $ticker }
+    if ($applied) {
         $txtNewTicker.Text = ""; $txtNewName.Text = ""; $txtNewPrice.Text = ""
         Update-StockTabUI
-        [void][System.Windows.Forms.MessageBox]::Show("Saham $ticker ditambahkan. Pengumuman tampil di Dashboard Utama tiap profil.")
+        [void][System.Windows.Forms.MessageBox]::Show("Saham $ticker ditambahkan & aktif. Pengumuman tampil di Dashboard Utama tiap profil.")
     } else {
-        [void][System.Windows.Forms.MessageBox]::Show("Gagal menulis stocks.json (bisa karena MarketEngine sedang menulis; coba lagi).")
+        Update-StockTabUI
+        [void][System.Windows.Forms.MessageBox]::Show("Permintaan tercatat, menunggu MarketEngine memproses (pastikan MarketEngine berjalan). Buka lagi tab ini untuk cek.")
     }
 })
 
@@ -654,21 +675,19 @@ $btnRenameStock.Add_Click({
     foreach ($s in (Read-AdminStocksRaw)) { if ($s.Ticker -eq $ticker) { $oldName = [string]$s.Name; $found = $true } }
     if (-not $found) { [void][System.Windows.Forms.MessageBox]::Show("Saham $ticker tidak ditemukan."); return }
     if ($newName -eq $oldName) { [void][System.Windows.Forms.MessageBox]::Show("Nama tidak berubah."); return }
-    $saved = $false
-    for ($tryI = 0; $tryI -lt 5 -and -not $saved; $tryI++) {
-        $cur = Read-AdminStocksRaw
-        foreach ($s in $cur) { if ($s.Ticker -eq $ticker) { $s.Name = $newName } }
-        if (Save-AdminStocksRaw $cur) {
-            Start-Sleep -Milliseconds 300
-            foreach ($s in (Read-AdminStocksRaw)) { if ($s.Ticker -eq $ticker -and $s.Name -eq $newName) { $saved = $true } }
-        }
+    # Tulis PERMINTAAN rename ke antrian - MarketEngine yang memproses
+    $req = @{ Action = "RenameStock"; Ticker = $ticker; NewName = $newName; RequestedAt = [DateTime]::UtcNow.ToString("o") }
+    if (-not (Save-AdminStockRequest $req)) {
+        [void][System.Windows.Forms.MessageBox]::Show("Gagal menulis stock_requests.json (file mungkin terkunci; coba lagi).")
+        return
     }
-    if ($saved) {
-        Add-AdminAnnounce ("Saham {0} berganti nama: {1} -> {2}" -f $ticker, $oldName, $newName)
+    $applied = Wait-AdminStockApplied { param($s) ($s.Ticker -eq $ticker -and $s.Name -eq $newName) }
+    if ($applied) {
         Update-StockTabUI
         [void][System.Windows.Forms.MessageBox]::Show("Nama saham $ticker diperbarui. Pengumuman tampil di Dashboard Utama tiap profil.")
     } else {
-        [void][System.Windows.Forms.MessageBox]::Show("Gagal menulis stocks.json (bisa karena MarketEngine sedang menulis; coba lagi).")
+        Update-StockTabUI
+        [void][System.Windows.Forms.MessageBox]::Show("Permintaan tercatat, menunggu MarketEngine memproses (pastikan MarketEngine berjalan). Buka lagi tab ini untuk cek.")
     }
 })
 

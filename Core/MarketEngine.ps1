@@ -310,8 +310,9 @@ while ($true) {
         # Pasar rumah (Fase C-2): MarketEngine = pemilik tunggal house_market.json
         try { Tick-PasarRumah } catch { Write-Log ("PASAR ERROR: " + $_.Exception.Message) }
 
-        # Ekonomi saham (Fase C-1): IPO pemain + dividen (pemilik tunggal companies.json)
+        # Ekonomi saham (Fase C-1): antrian Admin GUI + IPO pemain + dividen (pemilik tunggal stocks.json/companies.json)
         try {
+            $stocks = Process-AdminStockRequests $stocks
             $stocks = Process-IpoRequests $stocks
             $stocks = Tick-Dividend $stocks
         } catch { Write-Log ("SE ERROR: " + $_.Exception.Message) }
