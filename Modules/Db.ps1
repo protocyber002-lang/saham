@@ -43,15 +43,15 @@ function Open-Db {
     $conn.ConnectionString = "Data Source=$Path;Version=3;Foreign Keys=True;"
     $conn.Open()
     # WAL: pembaca paralel + tulis tidak memblokir pembaca; busy_timeout (PRAGMA) utk antre tulis.
-    $null = Invoke-DbExec -Db $conn -Sql "PRAGMA journal_mode=WAL;"
-    $null = Invoke-DbExec -Db $conn -Sql ("PRAGMA busy_timeout=" + $BusyTimeoutMs + ";")
+    $null = Invoke-DbExec -Connection $conn -Sql "PRAGMA journal_mode=WAL;"
+    $null = Invoke-DbExec -Connection $conn -Sql ("PRAGMA busy_timeout=" + $BusyTimeoutMs + ";")
     return $conn
 }
 
 function Close-Db {
-    param([Parameter(Mandatory = $true)]$Db)
-    try { if ($Db -and $Db.State -ne [System.Data.ConnectionState]::Closed) { $Db.Close() } } catch {}
-    try { if ($Db) { $Db.Dispose() } } catch {}
+    param([Parameter(Mandatory = $true)]$Connection)
+    try { if ($Connection -and $Connection.State -ne [System.Data.ConnectionState]::Closed) { $Connection.Close() } } catch {}
+    try { if ($Connection) { $Connection.Dispose() } } catch {}
 }
 
 # Bangun SQLiteParameter dari hashtable (aman dari injection, dukung $null).
@@ -70,11 +70,11 @@ function ConvertTo-DbParameters {
 # Jalankan non-query (CREATE/INSERT/UPDATE/DELETE/PRAGMA). Return: jumlah baris terdampak (-1 utk PRAGMA).
 function Invoke-DbExec {
     param(
-        [Parameter(Mandatory = $true)]$Db,
+        [Parameter(Mandatory = $true)]$Connection,
         [Parameter(Mandatory = $true)][string]$Sql,
         [hashtable]$Params = $null
     )
-    $cmd = $Db.CreateCommand()
+    $cmd = $Connection.CreateCommand()
     try {
         $cmd.CommandText = $Sql
         $cmd.CommandTimeout = 10
@@ -88,11 +88,11 @@ function Invoke-DbExec {
 # Query skalar (SELECT COUNT(*) dll). Return: nilai pertama baris pertama (atau $null).
 function Invoke-DbScalar {
     param(
-        [Parameter(Mandatory = $true)]$Db,
+        [Parameter(Mandatory = $true)]$Connection,
         [Parameter(Mandatory = $true)][string]$Sql,
         [hashtable]$Params = $null
     )
-    $cmd = $Db.CreateCommand()
+    $cmd = $Connection.CreateCommand()
     try {
         $cmd.CommandText = $Sql
         $cmd.CommandTimeout = 10
@@ -108,12 +108,12 @@ function Invoke-DbScalar {
 # Query baris. Return: @(PSCustomObject) - properti = nama kolom. Hasil kosong = @().
 function Invoke-DbQuery {
     param(
-        [Parameter(Mandatory = $true)]$Db,
+        [Parameter(Mandatory = $true)]$Connection,
         [Parameter(Mandatory = $true)][string]$Sql,
         [hashtable]$Params = $null
     )
     $rows = @()
-    $cmd = $Db.CreateCommand()
+    $cmd = $Connection.CreateCommand()
     try {
         $cmd.CommandText = $Sql
         $cmd.CommandTimeout = 10
@@ -141,18 +141,18 @@ function Invoke-DbQuery {
 
 # Transaksi ACID: $Body dijalankan dalam satu transaksi; error -> rollback + rethrow.
 # Pemakaian:
-#   Invoke-DbTransaction -Db $db -Body {
+#   Invoke-DbTransaction -Connection $db -Body {
 #       param($txDb)
-#       Invoke-DbExec -Db $txDb -Sql "INSERT ..." -Params @{ ... }
+#       Invoke-DbExec -Connection $txDb -Sql "INSERT ..." -Params @{ ... }
 #   }
 function Invoke-DbTransaction {
     param(
-        [Parameter(Mandatory = $true)]$Db,
+        [Parameter(Mandatory = $true)]$Connection,
         [Parameter(Mandatory = $true)][scriptblock]$Body
     )
-    $tx = $Db.BeginTransaction()
+    $tx = $Connection.BeginTransaction()
     try {
-        & $Body $Db
+        & $Body $Connection
         $tx.Commit()
         return $true
     } catch {
