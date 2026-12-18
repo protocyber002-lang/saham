@@ -310,8 +310,22 @@ function Update-Status {
             $lbl.Text = ("{0}: JALAN ({1})" -f $g.Title, ($alivePids -join ", "))
             $lbl.ForeColor = [System.Drawing.Color]::FromArgb(0, 200, 100)
         } else {
-            $lbl.Text = ("{0}: SEBAGIAN JALAN ({1})" -f $g.Title, ($alivePids -join ", "))
+            # Rinci per anggota: mana yang hidup (dengan PID) dan mana yang tidak terdeteksi
+            $detail = @()
+            foreach ($mKey in $g.Members) {
+                if ($instBy[$mKey].Count -gt 0) {
+                    $mPids = @($instBy[$mKey] | ForEach-Object { $_.ProcessId })
+                    $detail += ("{0} JALAN ({1})" -f $mKey, ($mPids -join ","))
+                } else {
+                    $detail += ("{0} MATI" -f $mKey)
+                }
+            }
+            $prevPartial = $lbl.Text -like "*SEBAGIAN JALAN*"
+            $lbl.Text = ("{0}: SEBAGIAN JALAN ({1}) [{2}]" -f $g.Title, ($alivePids -join ", "), ($detail -join " | "))
             $lbl.ForeColor = [System.Drawing.Color]::FromArgb(255, 180, 0)
+            if (-not $prevPartial) {
+                Write-ReloadLog ("DIAG: {0} SEBAGIAN - {1}" -f $g.Key, ($detail -join " | "))
+            }
         }
     }
 }
