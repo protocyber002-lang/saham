@@ -982,9 +982,11 @@ $lvWorkers.FullRowSelect = $true
 $lvWorkers.GridLines = $true
 $lvWorkers.Location = New-Object System.Drawing.Point(20, 235)
 # Tinggi dibatasi ±20 baris; pekerja lebih banyak -> scroll di dalam tabel (anchor bawah dilepas
-# agar tabel tidak ikut memanjang saat jendela di-maximize dan menampilkan semua baris)
-$lvWorkers.Size = New-Object System.Drawing.Size(540, 390)
-$lvWorkers.Anchor = ([System.Windows.Forms.AnchorStyles]::Top -bor [System.Windows.Forms.AnchorStyles]::Left -bor [System.Windows.Forms.AnchorStyles]::Right)
+# agar tabel tidak ikut memanjang saat jendela di-maximize dan menampilkan semua baris).
+# Lebar juga tetap (seperlunya, pas dgn jumlah kolom; anchor kanan dilepas) supaya scrollbar
+# vertikal menempel di samping kolom terakhir - tidak terdorong jauh ke kanan oleh area kosong.
+$lvWorkers.Size = New-Object System.Drawing.Size(700, 390)
+$lvWorkers.Anchor = ([System.Windows.Forms.AnchorStyles]::Top -bor [System.Windows.Forms.AnchorStyles]::Left)
 [void]$lvWorkers.Columns.Add("ID", 70)
 [void]$lvWorkers.Columns.Add("Nama", 140)
 [void]$lvWorkers.Columns.Add("Level", 55)
