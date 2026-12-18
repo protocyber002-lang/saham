@@ -990,6 +990,20 @@ $lvWorkers.Anchor = ([System.Windows.Forms.AnchorStyles]::Top -bor [System.Windo
 [void]$lvWorkers.Columns.Add("Total Item Dibangun", 130)
 $panelWorker.Controls.Add($lvWorkers)
 
+$btnWorkersRefresh = Create-ActionButton "Refresh" 20 425 110 34 $ColorSuccess
+$panelWorker.Controls.Add($btnWorkersRefresh)
+$lblWorkersRefresh = New-Object System.Windows.Forms.Label
+$lblWorkersRefresh.Text = "Diperbarui 0 detik lalu"
+$lblWorkersRefresh.ForeColor = [System.Drawing.Color]::Gray
+$lblWorkersRefresh.Location = New-Object System.Drawing.Point(140, 432)
+$lblWorkersRefresh.AutoSize = $true
+$panelWorker.Controls.Add($lblWorkersRefresh)
+
+# Status reload tabel pekerja: manual + pewaktu (lihat Update-WorkerUI)
+$script:WorkersTableDirty = $true
+$script:WorkersRosterCount = -1
+$script:WorkersRefreshTime = [DateTime]::Now
+
 # --- SUB-PANEL MATEMATIKA ---
 $panelMath = New-Object System.Windows.Forms.Panel
 $panelMath.Dock = [System.Windows.Forms.DockStyle]::Fill
@@ -1652,7 +1666,18 @@ function Update-WorkerUI {
     $cost = Get-WorkerHireCost
     $btnWorkerHire.Text = "Rekrut Pekerja (Rp {0:N0})" -f $cost
     $btnWorkerHire.Enabled = ([double]$Global:GameState.Player.Money -ge $cost)
+    # Tabel pekerja di-reload MANUAL (membangun ulang ListView tiap detik terasa berat).
+    # Rebuild hanya saat: pertama kali, tombol Refresh, atau jumlah pekerja berubah (rekrut).
+    # Sisanya hanya label pewaktu yang diperbarui (murah): "Diperbarui N detik lalu".
     $roster = @(Get-WorkerRoster)
+    $elapsed = [int]([DateTime]::Now - $script:WorkersRefreshTime).TotalSeconds
+    if ($elapsed -lt 0) { $elapsed = 0 }
+    $lblWorkersRefresh.Text = "Diperbarui {0} detik lalu" -f $elapsed
+    if ((-not $script:WorkersTableDirty) -and $roster.Count -eq $script:WorkersRosterCount) { return }
+    $script:WorkersTableDirty = $false
+    $script:WorkersRosterCount = $roster.Count
+    $script:WorkersRefreshTime = [DateTime]::Now
+    $lblWorkersRefresh.Text = "Diperbarui 0 detik lalu"
     $lvWorkers.BeginUpdate()
     $lvWorkers.Items.Clear()
     foreach ($wk in $roster) {
@@ -1684,6 +1709,7 @@ function Hire-Worker {
 }
 
 $btnWorkerHire.Add_Click({ Hire-Worker })
+$btnWorkersRefresh.Add_Click({ $script:WorkersTableDirty = $true; Update-WorkerUI })
 
 $btnClaim1.Add_Click({ Claim-Contract 1 })
 $btnClaim2.Add_Click({ Claim-Contract 2 })
