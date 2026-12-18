@@ -454,7 +454,23 @@ $dgvStocks.DefaultCellStyle.ForeColor = $ColorText
 $dgvStocks.DefaultCellStyle.SelectionBackColor = [System.Drawing.Color]::FromArgb(0, 100, 200)
 $dgvStocks.DefaultCellStyle.SelectionForeColor = [System.Drawing.Color]::White
 $dgvStocks.AlternatingRowsDefaultCellStyle.BackColor = [System.Drawing.Color]::FromArgb(42, 42, 50)
-$mainLayout.Controls.Add($dgvStocks, 0, 1)
+$panelTable = New-Object System.Windows.Forms.Panel
+$panelTable.Dock = [System.Windows.Forms.DockStyle]::Fill
+$panelTable.BackColor = $ColorPanel
+$mainLayout.Controls.Add($panelTable, 0, 1)
+
+$lblTableTitle = New-Object System.Windows.Forms.Label
+$lblTableTitle.Text = "Tabel Saham yang Dimiliki (gulir atas/bawah)"
+$lblTableTitle.Dock = [System.Windows.Forms.DockStyle]::Top
+$lblTableTitle.Height = 24
+$lblTableTitle.TextAlign = [System.Drawing.ContentAlignment]::MiddleLeft
+$lblTableTitle.Padding = New-Object System.Windows.Forms.Padding(8, 0, 0, 0)
+$lblTableTitle.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
+$lblTableTitle.ForeColor = $ColorAccent
+$lblTableTitle.BackColor = $ColorBg
+$panelTable.Controls.Add($lblTableTitle)
+
+$panelTable.Controls.Add($dgvStocks)
 
 $dgvStocks.Columns.Add("Ticker", "Ticker") | Out-Null
 $dgvStocks.Columns.Add("HargaBeli", "Harga Beli") | Out-Null
@@ -483,61 +499,73 @@ $flowCards.AutoScroll = $true
 $flowCards.BackColor = $ColorPanel
 $panelCards.Controls.Add($flowCards)
 
-# Strip beli untuk kartu yang diklik (6 tombol biru, sama seperti panel kanan)
-$panelCardBuy = New-Object System.Windows.Forms.Panel
-$panelCardBuy.Dock = [System.Windows.Forms.DockStyle]::Bottom
-$panelCardBuy.Height = 48
-$panelCardBuy.BackColor = [System.Drawing.Color]::FromArgb(30, 34, 44)
-$panelCardBuy.Visible = $false
-$panelCards.Controls.Add($panelCardBuy)
+# Header panel kartu: judul + tombol layar penuh / pulihkan
+$cardsHeader = New-Object System.Windows.Forms.Panel
+$cardsHeader.Dock = [System.Windows.Forms.DockStyle]::Top
+$cardsHeader.Height = 28
+$cardsHeader.BackColor = $ColorBg
+$panelCards.Controls.Add($cardsHeader)
 
-$lblCardBuy = New-Object System.Windows.Forms.Label
-$lblCardBuy.Text = "Klik kartu saham untuk membeli"
-$lblCardBuy.Font = New-Object System.Drawing.Font("Segoe UI", 10, [System.Drawing.FontStyle]::Bold)
-$lblCardBuy.ForeColor = $ColorAccent
-$lblCardBuy.Location = New-Object System.Drawing.Point(10, 15)
-$lblCardBuy.AutoSize = $true
-$panelCardBuy.Controls.Add($lblCardBuy)
+$lblCardsTitle = New-Object System.Windows.Forms.Label
+$lblCardsTitle.Text = "Kartu Saham (belum dibeli) - klik = pilih, klik kanan = menu beli"
+$lblCardsTitle.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
+$lblCardsTitle.ForeColor = $ColorAccent
+$lblCardsTitle.Location = New-Object System.Drawing.Point(8, 6)
+$lblCardsTitle.AutoSize = $true
+$cardsHeader.Controls.Add($lblCardsTitle)
 
-function Create-CardBuyButton($text, $qty) {
-    $btn = New-Object System.Windows.Forms.Button
-    $btn.Text = $text
-    $btn.Tag = $qty
-    $btn.Size = New-Object System.Drawing.Size(70, 34)
-    $btn.Margin = New-Object System.Windows.Forms.Padding(2)
-    $btn.BackColor = $ColorAccent
-    $btn.ForeColor = [System.Drawing.Color]::White
-    $btn.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-    $btn.FlatAppearance.BorderSize = 0
-    $btn.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
-    $btn.Cursor = [System.Windows.Forms.Cursors]::Hand
-    $btn.Add_Click({
+$btnCardsMax = New-Object System.Windows.Forms.Button
+$btnCardsMax.Text = "[ ] Layar Penuh"
+$btnCardsMax.Dock = [System.Windows.Forms.DockStyle]::Right
+$btnCardsMax.Width = 120
+$btnCardsMax.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnCardsMax.FlatAppearance.BorderSize = 0
+$btnCardsMax.BackColor = [System.Drawing.Color]::FromArgb(50, 50, 60)
+$btnCardsMax.ForeColor = [System.Drawing.Color]::White
+$btnCardsMax.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
+$btnCardsMax.Cursor = [System.Windows.Forms.Cursors]::Hand
+$btnCardsMax.Add_Click({ Set-CardsMaximized (-not $Global:CardsMaximized) })
+$cardsHeader.Controls.Add($btnCardsMax)
+
+$Global:CardsMaximized = $false
+function Set-CardsMaximized([bool]$on) {
+    try {
+        if ($on) {
+            # panel kartu memenuhi layar (tabel, toolbar, grafik disembunyikan)
+            $mainLayout.RowStyles[0] = (New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::Percent, 100))
+            $mainLayout.RowStyles[1] = (New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::Absolute, 0))
+            $mainLayout.RowStyles[2] = (New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::Absolute, 0))
+            $mainLayout.RowStyles[3] = (New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::Absolute, 0))
+        } else {
+            $mainLayout.RowStyles[0] = (New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::Absolute, 210))
+            $mainLayout.RowStyles[1] = (New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::Percent, 40))
+            $mainLayout.RowStyles[2] = (New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::Absolute, 50))
+            $mainLayout.RowStyles[3] = (New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::Percent, 100))
+        }
+        $Global:CardsMaximized = $on
+        if ($on) { $btnCardsMax.Text = "[x] Pulihkan" } else { $btnCardsMax.Text = "[ ] Layar Penuh" }
+    } catch {
+        Write-Host "[STOCK][ERROR] Set-CardsMaximized: $($_.Exception.Message)" -ForegroundColor Yellow
+    }
+}
+
+# Menu klik kanan pada kartu: opsi beli muncul dekat kartu (menggantikan strip bawah)
+$Global:menuCardBuy = New-Object System.Windows.Forms.ContextMenuStrip
+$Global:menuCardBuy.BackColor = [System.Drawing.Color]::FromArgb(30, 34, 44)
+$Global:menuCardBuy.ForeColor = [System.Drawing.Color]::White
+foreach ($q in @(1, 10, 50, 100, 200, 400)) {
+    $mi = $Global:menuCardBuy.Items.Add("Beli $q")
+    $mi.Tag = $q
+    $mi.ForeColor = [System.Drawing.Color]::White
+    $mi.Font = New-Object System.Drawing.Font("Segoe UI", 10, [System.Drawing.FontStyle]::Bold)
+    $mi.Add_Click({
         $tk = $Global:CardSelTicker
         if ($tk -eq "") { return }
         if (-not (Do-Buy ([int]$this.Tag) $tk)) {
             [System.Windows.Forms.MessageBox]::Show(("Uang tidak cukup untuk Beli {0} lembar {1}." -f $this.Tag, $tk))
         }
     })
-    return $btn
 }
-
-$flowCardBuy = New-Object System.Windows.Forms.FlowLayoutPanel
-$flowCardBuy.Location = New-Object System.Drawing.Point(280, 6)
-$flowCardBuy.Size = New-Object System.Drawing.Size(470, 38)
-$flowCardBuy.BackColor = [System.Drawing.Color]::FromArgb(30, 34, 44)
-$panelCardBuy.Controls.Add($flowCardBuy)
-foreach ($q in @(1, 10, 50, 100, 200, 400)) { $flowCardBuy.Controls.Add((Create-CardBuyButton "Beli $q" $q)) }
-
-$btnCardBuyClose = New-Object System.Windows.Forms.Button
-$btnCardBuyClose.Text = "Tutup"
-$btnCardBuyClose.Location = New-Object System.Drawing.Point(760, 8)
-$btnCardBuyClose.Size = New-Object System.Drawing.Size(70, 32)
-$btnCardBuyClose.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$btnCardBuyClose.BackColor = [System.Drawing.Color]::FromArgb(60, 60, 70)
-$btnCardBuyClose.ForeColor = [System.Drawing.Color]::White
-$btnCardBuyClose.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
-$btnCardBuyClose.Add_Click({ Hide-CardBuyStrip })
-$panelCardBuy.Controls.Add($btnCardBuyClose)
 
 # Toolbar
 $panelToolbar = New-Object System.Windows.Forms.Panel
@@ -682,6 +710,17 @@ $series.ChartType = [System.Windows.Forms.DataVisualization.Charting.SeriesChart
 $series.BorderWidth = 2
 $series.Color = $ColorAccent
 $chart.Series.Add($series)
+
+$lblChartTitle = New-Object System.Windows.Forms.Label
+$lblChartTitle.Text = "Grafik Saham"
+$lblChartTitle.Dock = [System.Windows.Forms.DockStyle]::Top
+$lblChartTitle.Height = 24
+$lblChartTitle.TextAlign = [System.Drawing.ContentAlignment]::MiddleLeft
+$lblChartTitle.Padding = New-Object System.Windows.Forms.Padding(8, 0, 0, 0)
+$lblChartTitle.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
+$lblChartTitle.ForeColor = $ColorAccent
+$lblChartTitle.BackColor = $ColorBg
+$panelBottom.Controls.Add($lblChartTitle)
 
 $panelBottom.Controls.Add($chart)
 
@@ -2849,8 +2888,11 @@ function Sync-StockRows {
 
 # ===== FUNGSI KARTU SAHAM =====
 function Hide-CardBuyStrip {
+    # strip beli diganti menu klik kanan; fungsi ini kini membatalkan pilihan kartu
     $Global:CardSelTicker = ""
-    try { $panelCardBuy.Visible = $false } catch {}
+    foreach ($tk2 in @($Global:StockCards.Keys)) {
+        try { $Global:StockCards[$tk2].Panel.BackColor = [System.Drawing.Color]::FromArgb(42, 42, 50) } catch {}
+    }
 }
 
 function New-StockCard([string]$tk) {
@@ -2911,8 +2953,16 @@ function New-StockCard([string]$tk) {
     } catch {}
 
     $clickHandler = { Select-StockCard ([string]$this.Tag) }
+    $rightHandler = {
+        param($sender, $e)
+        if ($e.Button -eq [System.Windows.Forms.MouseButtons]::Right) {
+            Select-StockCard ([string]$sender.Tag)
+            try { $Global:menuCardBuy.Show($sender, $e.Location) } catch {}
+        }
+    }
     foreach ($c in @($card, $lblT, $lblP, $lblD, $mini)) {
         $c.Add_Click($clickHandler)
+        $c.Add_MouseUp($rightHandler)
     }
     $card.Controls.Add($lblT)
     $card.Controls.Add($lblP)
@@ -2944,11 +2994,6 @@ function Select-StockCard([string]$tk) {
             else { $Global:StockCards[$tk2].Panel.BackColor = [System.Drawing.Color]::FromArgb(42, 42, 50) }
         } catch {}
     }
-    try {
-        $s = @(Load-StocksData) | Where-Object { [string]$_.Ticker -eq $tk } | Select-Object -First 1
-        if ($s) { $lblCardBuy.Text = ("Beli {0} - harga Rp {1:N2} (pilih jumlah)" -f $tk, [double]$s.Price) }
-    } catch {}
-    $panelCardBuy.Visible = $true
     # grafik besar mengikuti kartu (kosongkan pilihan tabel supaya tidak menimpa)
     try { $dgvStocks.ClearSelection() } catch {}
     $Global:SelectedTicker = $tk
