@@ -60,7 +60,10 @@ $GroupDefs = @(
         @{ K = 'WorkerSpeedBonusPerLvl'; D = 'Bonus kecepatan per level (0.02 = +2%)' }
     ) }
     @{ Nama = "Kontrak & Lelang"; Baris = @(
-        @{ K = 'ContractRewardBase'; D = 'Hadiah dasar kontrak (Rp)' }
+        @{ K = 'ContractRewardMath'; D = 'Nilai klaim kontrak Matematika (Rp)' }
+        @{ K = 'ContractRewardType'; D = 'Nilai klaim kontrak Ketik Ulang (Rp)' }
+        @{ K = 'ContractRewardHouse'; D = 'Nilai klaim kontrak Bangun Rumah (Rp)' }
+        @{ K = 'ContractRewardBase'; D = '(Lama) fallback jika nilai per jenis 0 (Rp)' }
         @{ K = 'ContractEarlyFinishBonus'; D = 'Bonus semua kontrak diklaim sebelum jam batas (Rp)' }
         @{ K = 'ContractEarlyFinishHour'; D = 'Jam batas WIB (9 = pukul 09.00)' }
         @{ K = 'AuctionDurationSec'; D = 'Durasi lelang (detik)' }

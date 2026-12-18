@@ -135,7 +135,10 @@ $Global:Config = @{
     PasirPrice = 15000.0         # per m3
 
     # --- KONTRAK HARIAN ---
-    ContractRewardBase  = 5000.0    # hadiah dasar per kontrak (x RewardMult)
+    ContractRewardBase  = 5000.0    # (lama) fallback jika nilai per jenis tidak ada; nilai klaim = nilai jenis x pengali kesulitan
+    ContractRewardMath  = 5000.0    # nilai klaim kontrak MATEMATIKA (x pengali kesulitan)
+    ContractRewardType  = 10000.0   # nilai klaim kontrak KETIK ULANG (x pengali kesulitan)
+    ContractRewardHouse = 25000.0   # nilai klaim kontrak BANGUN RUMAH (x pengali kesulitan)
     ContractEarlyFinishBonus = 1000000.0 # bonus jika semua kontrak diklaim sebelum jam batas (Rp 1jt)
     ContractEarlyFinishHour  = 9.0       # jam batas WIB (9 = pukul 09.00)
 

@@ -1376,7 +1376,15 @@ function Add-ContractProgress([string]$key, [double]$delta) {
 }
 
 function Get-ContractReward($m) {
-    return (Get-Cfg 'ContractRewardBase' 5000.0) * [double]$m.RewardMult
+    # Nilai klaim per jenis kontrak (dari konfigurasi) x pengali kesulitan kontrak.
+    # Fallback ke ContractRewardBase (lama) jika nilai per jenis tidak tersedia/0.
+    $base = switch ([string]$m.Type) {
+        'MathCorrect' { Get-Cfg 'ContractRewardMath' 0.0 }
+        'TypeDone'    { Get-Cfg 'ContractRewardType' 0.0 }
+        default       { Get-Cfg 'ContractRewardHouse' 0.0 }
+    }
+    if ($base -le 0) { $base = Get-Cfg 'ContractRewardBase' 5000.0 }
+    return $base * [double]$m.RewardMult
 }
 
 function Claim-Contract([int]$idx) {
