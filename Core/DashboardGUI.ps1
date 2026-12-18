@@ -1234,9 +1234,18 @@ $lvBuilds = New-Object System.Windows.Forms.ListView
 $lvBuilds.View = [System.Windows.Forms.View]::Details
 $lvBuilds.FullRowSelect = $true
 $lvBuilds.GridLines = $true
-$lvBuilds.Location = New-Object System.Drawing.Point(20, 384)
+$lblBuildPros = New-Object System.Windows.Forms.Label
+$lblBuildPros.Text = "Bangunan Proses (Membangun):"
+$lblBuildPros.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
+$lblBuildPros.ForeColor = [System.Drawing.Color]::Gray
+$lblBuildPros.Location = New-Object System.Drawing.Point(20, 378)
+$lblBuildPros.AutoSize = $true
+$panelBuild.Controls.Add($lblBuildPros)
+
+# Tabel dipisah: proses (diperbarui tiap detik utk hitung mundur) vs selesai (hanya rebuild saat berubah)
+$lvBuilds.Location = New-Object System.Drawing.Point(20, 400)
 # Lebar tetap pas jumlah kolom (anchor kanan dilepas) supaya scrollbar vertikal selalu terlihat di kanan tabel
-$lvBuilds.Size = New-Object System.Drawing.Size(765, 152)
+$lvBuilds.Size = New-Object System.Drawing.Size(765, 130)
 $lvBuilds.Anchor = ([System.Windows.Forms.AnchorStyles]::Top -bor [System.Windows.Forms.AnchorStyles]::Left)
 [void]$lvBuilds.Columns.Add("No", 40)
 [void]$lvBuilds.Columns.Add("Tipe", 80)
@@ -1249,15 +1258,46 @@ $lvBuilds.Anchor = ([System.Windows.Forms.AnchorStyles]::Top -bor [System.Window
 [void]$lvBuilds.Columns.Add("Harga Jual", 120)
 $panelBuild.Controls.Add($lvBuilds)
 
-$btnBuildSell = Create-ActionButton "Jual Terpilih" 20 545 200 40 $ColorSuccess
+$lblBuildDone = New-Object System.Windows.Forms.Label
+$lblBuildDone.Text = "Bangunan Selesai:"
+$lblBuildDone.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
+$lblBuildDone.ForeColor = [System.Drawing.Color]::Gray
+$lblBuildDone.Location = New-Object System.Drawing.Point(20, 540)
+$lblBuildDone.AutoSize = $true
+$panelBuild.Controls.Add($lblBuildDone)
+
+$lvBuildsDone = New-Object System.Windows.Forms.ListView
+$lvBuildsDone.View = [System.Windows.Forms.View]::Details
+$lvBuildsDone.FullRowSelect = $true
+$lvBuildsDone.GridLines = $true
+$lvBuildsDone.Location = New-Object System.Drawing.Point(20, 562)
+$lvBuildsDone.Size = New-Object System.Drawing.Size(765, 130)
+$lvBuildsDone.Anchor = ([System.Windows.Forms.AnchorStyles]::Top -bor [System.Windows.Forms.AnchorStyles]::Left)
+[void]$lvBuildsDone.Columns.Add("No", 40)
+[void]$lvBuildsDone.Columns.Add("Tipe", 80)
+[void]$lvBuildsDone.Columns.Add("ID", 70)
+[void]$lvBuildsDone.Columns.Add("Status", 85)
+[void]$lvBuildsDone.Columns.Add("Pekerja", 60)
+[void]$lvBuildsDone.Columns.Add("Sisa Waktu", 95)
+[void]$lvBuildsDone.Columns.Add("Biaya", 100)
+[void]$lvBuildsDone.Columns.Add("Keuntungan", 110)
+[void]$lvBuildsDone.Columns.Add("Harga Jual", 120)
+$panelBuild.Controls.Add($lvBuildsDone)
+
+# Signature isi tabel (in-place update: tidak Clear() tiap detik -> fokus & scroll aman)
+$script:BuildProsSig = ""
+$script:BuildDoneSig = ""
+$script:LastBuildSelTable = "proses"
+
+$btnBuildSell = Create-ActionButton "Jual Terpilih" 20 708 200 40 $ColorSuccess
 $btnBuildSell.Enabled = $false
 $panelBuild.Controls.Add($btnBuildSell)
 
-$btnBuildAuction = Create-ActionButton "Lelang Terpilih" 240 545 200 40 $ColorAccent
+$btnBuildAuction = Create-ActionButton "Lelang Terpilih" 240 708 200 40 $ColorAccent
 $btnBuildAuction.Enabled = $false
 $panelBuild.Controls.Add($btnBuildAuction)
 
-$btnBuildSewa = Create-ActionButton "Sewakan" 460 545 200 40 $ColorAccent
+$btnBuildSewa = Create-ActionButton "Sewakan" 460 708 200 40 $ColorAccent
 $btnBuildSewa.Enabled = $false
 $panelBuild.Controls.Add($btnBuildSewa)
 
@@ -1265,7 +1305,7 @@ $lblAuction = New-Object System.Windows.Forms.Label
 $lblAuction.Text = "Lelang: tidak aktif"
 $lblAuction.Font = New-Object System.Drawing.Font("Segoe UI", 11, [System.Drawing.FontStyle]::Bold)
 $lblAuction.ForeColor = [System.Drawing.Color]::Gray
-$lblAuction.Location = New-Object System.Drawing.Point(460, 555)
+$lblAuction.Location = New-Object System.Drawing.Point(460, 718)
 $lblAuction.AutoSize = $true
 $panelBuild.Controls.Add($lblAuction)
 
@@ -1281,6 +1321,10 @@ $lblMarketTitle.ForeColor = $ColorText
 $lblMarketTitle.Location = New-Object System.Drawing.Point(20, 10)
 $lblMarketTitle.AutoSize = $true
 $panelMarket.Controls.Add($lblMarketTitle)
+
+# Signature isi tabel pasar/sewa (in-place update -> tidak Clear() tiap detik)
+$script:MarketSig = ""
+$script:RentSig = ""
 
 $lblMarketNote = New-Object System.Windows.Forms.Label
 $lblMarketNote.Text = "Rumah yang dijual/lelang masuk ke sini - bisa dilihat & dibeli semua profil."
@@ -2437,8 +2481,7 @@ function Update-MarketUI {
     $selId = $null
     if ($lvMarketList.SelectedItems.Count -gt 0) { $selId = $lvMarketList.SelectedItems[0].Tag }
     $selEntry = $null
-    $lvMarketList.BeginUpdate()
-    $lvMarketList.Items.Clear()
+    $mRows = @()
     $mno = 0
     foreach ($m in $list) {
         $mno++
@@ -2472,23 +2515,44 @@ function Update-MarketUI {
         $p4 = $m.PSObject.Properties['Facilities']
         if ($null -ne $p4 -and $null -ne $p4.Value -and @($p4.Value).Count -gt 0) { $fac = (@($p4.Value) -join ", ") }
         $idShort = Get-ShortId $m
-        $item = New-Object System.Windows.Forms.ListViewItem([string]$mno)
-        [void]$item.SubItems.Add($mType)
-        [void]$item.SubItems.Add($idShort)
-        [void]$item.SubItems.Add(("Rp {0:N0}" -f $price))
-        [void]$item.SubItems.Add($fac)
-        [void]$item.SubItems.Add($seller)
-        [void]$item.SubItems.Add($pembeli)
-        [void]$item.SubItems.Add($mStatus)
+        $mId = ""
         $idP = $m.PSObject.Properties['Id']
         if ($null -ne $idP) {
-            $item.Tag = $idP.Value
+            $mId = [string]$idP.Value
             if ($selId -and $idP.Value -eq $selId) { $selEntry = $m }
         }
-        [void]$lvMarketList.Items.Add($item)
+        $mRows = @($mRows) + @{ No = [string]$mno; Type = $mType; Id = $mId; IdShort = $idShort; Harga = ("Rp {0:N0}" -f $price); Fac = $fac; Seller = $seller; Pembeli = $pembeli; Status = $mStatus }
     }
-    $lvMarketList.EndUpdate()
-    if ($selId) { foreach ($it in $lvMarketList.Items) { if ($it.Tag -eq $selId) { $it.Selected = $true; break } } }
+    # In-place update: rebuild hanya bila himpunan listing berubah; tiap detik cukup update
+    # Harga/Pembeli/Status di tempat -> fokus & scroll tidak terganggu
+    $mSig = (@($mRows | ForEach-Object { [string]$_.Id }) -join ",")
+    if ($mSig -eq $script:MarketSig) {
+        foreach ($it in @($lvMarketList.Items)) {
+            $row = $mRows | Where-Object { $_.Id -ne "" -and [string]$_.Id -eq [string]$it.Tag } | Select-Object -First 1
+            if ($null -eq $row) { continue }
+            $it.SubItems[3].Text = $row.Harga
+            $it.SubItems[6].Text = $row.Pembeli
+            $it.SubItems[7].Text = $row.Status
+        }
+    } else {
+        $lvMarketList.BeginUpdate()
+        $lvMarketList.Items.Clear()
+        foreach ($row in $mRows) {
+            $item = New-Object System.Windows.Forms.ListViewItem($row.No)
+            [void]$item.SubItems.Add($row.Type)
+            [void]$item.SubItems.Add($row.IdShort)
+            [void]$item.SubItems.Add($row.Harga)
+            [void]$item.SubItems.Add($row.Fac)
+            [void]$item.SubItems.Add($row.Seller)
+            [void]$item.SubItems.Add($row.Pembeli)
+            [void]$item.SubItems.Add($row.Status)
+            if ($row.Id -ne "") { $item.Tag = $row.Id }
+            [void]$lvMarketList.Items.Add($item)
+        }
+        $lvMarketList.EndUpdate()
+        $script:MarketSig = $mSig
+        if ($selId) { foreach ($it in $lvMarketList.Items) { if ([string]$it.Tag -eq [string]$selId) { $it.Selected = $true; break } } }
+    }
     $canBuy = $false
     $canTarik = $false
     if ($null -ne $selEntry) {
@@ -2514,8 +2578,7 @@ function Update-MarketUI {
     if ($lvRentals.SelectedItems.Count -gt 0) { $selRid = $lvRentals.SelectedItems[0].Tag }
     $totalRent = 0.0
     $totalEarned = 0.0
-    $lvRentals.BeginUpdate()
-    $lvRentals.Items.Clear()
+    $rRows = @()
     $rno = 0
     foreach ($r in (Get-Rentals)) {
         $rno++
@@ -2534,20 +2597,41 @@ function Update-MarketUI {
         $ep = $r.PSObject.Properties['Earned']
         if ($null -ne $ep) { try { $earned = [double]$ep.Value } catch { $earned = 0.0 } }
         $totalEarned += $earned
-        $item = New-Object System.Windows.Forms.ListViewItem([string]$rno)
-        [void]$item.SubItems.Add($rType)
-        [void]$item.SubItems.Add((Get-ShortId $r))
-        [void]$item.SubItems.Add($fac)
-        [void]$item.SubItems.Add(("Rp {0:N0}" -f $rent))
-        [void]$item.SubItems.Add($(if ($on) { "Disewa" } else { "Kosong" }))
-        [void]$item.SubItems.Add(("Rp {0:N0}" -f (Get-HouseBaseValue $r)))
-        [void]$item.SubItems.Add(("Rp {0:N0}" -f $earned))
-        $item.Tag = $r.Id
-        if ($on) { $item.ForeColor = [System.Drawing.Color]::Green }
-        [void]$lvRentals.Items.Add($item)
+        $rRows = @($rRows) + @{ Id = [string]$r.Id; Type = $rType; IdShort = (Get-ShortId $r); Fac = $fac; Rent = ("Rp {0:N0}" -f $rent); On = $on; Status = $(if ($on) { "Disewa" } else { "Kosong" }); Nilai = ("Rp {0:N0}" -f (Get-HouseBaseValue $r)); Total = ("Rp {0:N0}" -f $earned) }
     }
-    $lvRentals.EndUpdate()
-    if ($selRid) { foreach ($it in $lvRentals.Items) { if ($it.Tag -eq $selRid) { $it.Selected = $true; break } } }
+    # In-place update: rebuild hanya bila himpunan sewa berubah; tiap detik cukup update
+    # Status/Total Sewa di tempat -> fokus & scroll tidak terganggu
+    $rSig = (@($rRows | ForEach-Object { $_.Id }) -join ",")
+    if ($rSig -eq $script:RentSig) {
+        foreach ($it in @($lvRentals.Items)) {
+            $row = $rRows | Where-Object { $_.Id -eq [string]$it.Tag } | Select-Object -First 1
+            if ($null -eq $row) { continue }
+            $it.SubItems[5].Text = $row.Status
+            $it.SubItems[7].Text = $row.Total
+            $it.ForeColor = $(if ($row.On) { [System.Drawing.Color]::Green } else { $lvRentals.ForeColor })
+        }
+    } else {
+        $lvRentals.BeginUpdate()
+        $lvRentals.Items.Clear()
+        $rno = 1
+        foreach ($row in $rRows) {
+            $item = New-Object System.Windows.Forms.ListViewItem([string]$rno)
+            [void]$item.SubItems.Add($row.Type)
+            [void]$item.SubItems.Add($row.IdShort)
+            [void]$item.SubItems.Add($row.Fac)
+            [void]$item.SubItems.Add($row.Rent)
+            [void]$item.SubItems.Add($row.Status)
+            [void]$item.SubItems.Add($row.Nilai)
+            [void]$item.SubItems.Add($row.Total)
+            $item.Tag = $row.Id
+            if ($row.On) { $item.ForeColor = [System.Drawing.Color]::Green }
+            [void]$lvRentals.Items.Add($item)
+            $rno++
+        }
+        $lvRentals.EndUpdate()
+        $script:RentSig = $rSig
+        if ($selRid) { foreach ($it in $lvRentals.Items) { if ([string]$it.Tag -eq [string]$selRid) { $it.Selected = $true; break } } }
+    }
     $lblRentInfo.Text = "Sewa masuk: Rp {0:N0}/jam | Total sewa: Rp {1:N0}" -f $totalRent, $totalEarned
     $btnRentToggle.Enabled = ($lvRentals.SelectedItems.Count -gt 0)
     $btnFacilityAdd.Enabled = ($lvRentals.SelectedItems.Count -gt 0)
@@ -2562,21 +2646,13 @@ function Update-BuildUI {
     $houses = @(Get-Houses)
     $selId = $null
     if ($lvBuilds.SelectedItems.Count -gt 0) { $selId = $lvBuilds.SelectedItems[0].Tag }
-    $lvBuilds.BeginUpdate()
-    $lvBuilds.Items.Clear()
-    $i = 1
+    elseif ($lvBuildsDone.SelectedItems.Count -gt 0) { $selId = $lvBuildsDone.SelectedItems[0].Tag }
     $nBuilding = 0; $nDone = 0
     $usedIds = @{}
+    $buildRows = @()
+    $doneRows = @()
     foreach ($h in $houses) {
         $done = Test-HouseDone $h
-        $sisa = "-"
-        if (-not $done) {
-            $nBuilding++
-            $remSec = Get-HouseRemainingSec $h
-            if ($remSec -lt 0) { $sisa = "-" }
-            elseif ($remSec -lt 3600) { $sisa = "{0}m {1:00}s" -f [int]($remSec / 60), ([int]$remSec % 60) }
-            else { $sisa = "{0}j {1:00}m" -f [int]($remSec / 3600), ([int]($remSec % 3600) / 60) }
-        } else { $nDone++ }
         $hType = "Rumah"
         $tProp = $h.PSObject.Properties['Type']
         if ($null -ne $tProp) { $hType = [string]$tProp.Value }
@@ -2593,26 +2669,76 @@ function Update-BuildUI {
             $idShort = $fullId.Substring(0, $idLen).ToUpper()
         }
         $usedIds[$idShort] = $true
-        $item = New-Object System.Windows.Forms.ListViewItem($i.ToString())
-        [void]$item.SubItems.Add($hType)
-        [void]$item.SubItems.Add($idShort)
-        [void]$item.SubItems.Add($(if ($done) { "Selesai" } else { "Membangun" }))
-        [void]$item.SubItems.Add([string][int]$h.Workers)
-        [void]$item.SubItems.Add($sisa)
-        [void]$item.SubItems.Add(("Rp {0:N0}" -f $h.Cost))
-        [void]$item.SubItems.Add(("+Rp {0:N0}" -f $profit))
-        [void]$item.SubItems.Add(("Rp {0:N0}" -f $price))
-        $item.Tag = $h.Id
-        if ($done) { $item.ForeColor = [System.Drawing.Color]::Green; $item.SubItems[7].ForeColor = [System.Drawing.Color]::Green }
-        [void]$lvBuilds.Items.Add($item)
-        $i++
+        $sisa = "-"
+        if (-not $done) {
+            $nBuilding++
+            $remSec = Get-HouseRemainingSec $h
+            if ($remSec -lt 0) { $sisa = "-" }
+            elseif ($remSec -lt 3600) { $sisa = "{0}m {1:00}s" -f [int]($remSec / 60), ([int]$remSec % 60) }
+            else { $sisa = "{0}j {1:00}m" -f [int]($remSec / 3600), ([int]($remSec % 3600) / 60) }
+        } else { $nDone++ }
+        $row = @{ Id = $fullId; IdShort = $idShort; Type = $hType; Workers = [string][int]$h.Workers; Sisa = $sisa; Cost = ("Rp {0:N0}" -f $h.Cost); Profit = ("+Rp {0:N0}" -f $profit); Price = ("Rp {0:N0}" -f $price) }
+        if ($done) { $doneRows = @($doneRows) + $row } else { $buildRows = @($buildRows) + $row }
     }
-    $lvBuilds.EndUpdate()
-    if ($selId) { foreach ($it in $lvBuilds.Items) { if ($it.Tag -eq $selId) { $it.Selected = $true; break } } }
+
+    $makeItem = {
+        param($row, $no, $done)
+        $item = New-Object System.Windows.Forms.ListViewItem([string]$no)
+        [void]$item.SubItems.Add($row.Type)
+        [void]$item.SubItems.Add($row.IdShort)
+        [void]$item.SubItems.Add($(if ($done) { "Selesai" } else { "Membangun" }))
+        [void]$item.SubItems.Add($row.Workers)
+        [void]$item.SubItems.Add($row.Sisa)
+        [void]$item.SubItems.Add($row.Cost)
+        [void]$item.SubItems.Add($row.Profit)
+        [void]$item.SubItems.Add($row.Price)
+        $item.Tag = $row.Id
+        if ($done) { $item.ForeColor = [System.Drawing.Color]::Green; $item.SubItems[7].ForeColor = [System.Drawing.Color]::Green }
+        return $item
+    }
+
+    # Tabel PROSES: rebuild hanya bila himpunan rumah berubah (bangun baru/rumah selesai/load save);
+    # tiap detik cukup update subitem Status/Pekerja/Sisa Waktu DI TEMPAT -> fokus & scroll tidak terganggu
+    $prosSig = (@($buildRows | ForEach-Object { [string]$_.Id }) -join ",")
+    if ($prosSig -eq $script:BuildProsSig) {
+        foreach ($it in @($lvBuilds.Items)) {
+            $row = $buildRows | Where-Object { [string]$_.Id -eq [string]$it.Tag } | Select-Object -First 1
+            if ($null -eq $row) { continue }
+            $it.SubItems[3].Text = "Membangun"
+            $it.SubItems[4].Text = $row.Workers
+            $it.SubItems[5].Text = $row.Sisa
+        }
+    } else {
+        $lvBuilds.BeginUpdate()
+        $lvBuilds.Items.Clear()
+        $i = 1
+        foreach ($row in $buildRows) { [void]$lvBuilds.Items.Add((& $makeItem $row $i $false)); $i++ }
+        $lvBuilds.EndUpdate()
+        $script:BuildProsSig = $prosSig
+        if ($selId) { foreach ($it in $lvBuilds.Items) { if ([string]$it.Tag -eq [string]$selId) { $it.Selected = $true; break } } }
+    }
+
+    # Tabel SELESAI: rebuild hanya bila himpunan rumah selesai berubah (isi statis)
+    $doneSig = (@($doneRows | ForEach-Object { [string]$_.Id }) -join ",")
+    if ($doneSig -ne $script:BuildDoneSig) {
+        $lvBuildsDone.BeginUpdate()
+        $lvBuildsDone.Items.Clear()
+        $i = 1
+        foreach ($row in $doneRows) { [void]$lvBuildsDone.Items.Add((& $makeItem $row $i $true)); $i++ }
+        $lvBuildsDone.EndUpdate()
+        $script:BuildDoneSig = $doneSig
+        if ($selId) { foreach ($it in $lvBuildsDone.Items) { if ([string]$it.Tag -eq [string]$selId) { $it.Selected = $true; break } } }
+    }
+
+    # Hanya satu tabel boleh punya seleksi aktif
+    if ($lvBuilds.SelectedItems.Count -gt 0 -and $lvBuildsDone.SelectedItems.Count -gt 0) {
+        if ($script:LastBuildSelTable -eq "done") { foreach ($it in @($lvBuilds.SelectedItems)) { $it.Selected = $false } }
+        else { foreach ($it in @($lvBuildsDone.SelectedItems)) { $it.Selected = $false } }
+    }
     $selDone = $false
     $selBuilding = $false
-    if ($lvBuilds.SelectedItems.Count -gt 0) {
-        $h = Get-HouseById $lvBuilds.SelectedItems[0].Tag
+    if ($selId) {
+        $h = Get-HouseById $selId
         if ($null -ne $h) {
             if (Test-HouseDone $h) { $selDone = $true } else { $selBuilding = $true }
         }
@@ -2671,6 +2797,19 @@ function Update-BuildUI {
     if ($houses.Count -eq 0) { $lblBuildStatus.Text = "Status: Belum ada bangunan." }
     else { $lblBuildStatus.Text = "Status: $nBuilding membangun, $nDone selesai" }
     if ($free -eq 0 -and $nBuilding -eq 0) { $lblBuildStatus.Text = $lblBuildStatus.Text + " | Rekrut pekerja dulu untuk bisa bangun." }
+}
+
+# Rumah yg dipilih di salah satu tabel bangunan (proses/selesai); utamakan tabel terakhir diklik
+function Get-SelBuildHouse {
+    $order = @($lvBuilds, $lvBuildsDone)
+    if ($script:LastBuildSelTable -eq "done") { $order = @($lvBuildsDone, $lvBuilds) }
+    foreach ($lv in $order) {
+        if ($lv.SelectedItems.Count -gt 0) {
+            $h = Get-HouseById $lv.SelectedItems[0].Tag
+            if ($null -ne $h) { return $h }
+        }
+    }
+    return $null
 }
 
 # Perkiraan jumlah rumah yg bisa dibangun dari stok bahan yg dimiliki (bahan pembatas yang menentukan)
@@ -2812,8 +2951,7 @@ $btnBuildT90.Add_Click({ Build-House "Type 90" })
 $btnBuildT120.Add_Click({ Build-House "Type 120" })
 $btnBuildHire.Add_Click({ Hire-Worker })
 $btnBuildAddWorker.Add_Click({
-    if ($lvBuilds.SelectedItems.Count -eq 0) { return }
-    $h = Get-HouseById $lvBuilds.SelectedItems[0].Tag
+    $h = Get-SelBuildHouse
     if ($null -eq $h -or (Test-HouseDone $h)) { return }
     # Popup: pilih pekerja (tabel) untuk mengerjakan rumah yang dipilih
     Show-WorkerPicker $h
@@ -2868,9 +3006,9 @@ $btnBuyPasir.Add_Click({
 })
 
 $btnBuildSell.Add_Click({
-    if ($lvBuilds.SelectedItems.Count -eq 0) { return }
-    $id = $lvBuilds.SelectedItems[0].Tag
-    $h = Get-HouseById $id
+    $h = Get-SelBuildHouse
+    if ($null -eq $h) { return }
+    $id = $h.Id
     if ($null -eq $h -or -not (Test-HouseDone $h)) {
         [System.Windows.Forms.MessageBox]::Show("Rumah itu belum selesai dibangun.")
         return
@@ -2900,9 +3038,9 @@ $btnBuildSell.Add_Click({
 })
 
 $btnBuildAuction.Add_Click({
-    if ($lvBuilds.SelectedItems.Count -eq 0) { return }
-    $id = $lvBuilds.SelectedItems[0].Tag
-    $h = Get-HouseById $id
+    $h = Get-SelBuildHouse
+    if ($null -eq $h) { return }
+    $id = $h.Id
     if ($null -eq $h -or -not (Test-HouseDone $h)) {
         [System.Windows.Forms.MessageBox]::Show("Rumah itu belum selesai dibangun.")
         return
@@ -2920,18 +3058,22 @@ $btnBuildAuction.Add_Click({
     Update-BuildUI
 })
 
-$lvBuilds.Add_SelectedIndexChanged({
-    if ($lvBuilds.SelectedItems.Count -eq 0) { $btnBuildSell.Enabled = $false; $btnBuildSewa.Enabled = $false; return }
-    $h = Get-HouseById $lvBuilds.SelectedItems[0].Tag
+$lvBuilds.Add_Click({ $script:LastBuildSelTable = "proses" })
+$lvBuildsDone.Add_Click({ $script:LastBuildSelTable = "done" })
+
+function Update-BuildSelButtons {
+    $h = Get-SelBuildHouse
     $okSel = ($null -ne $h -and (Test-HouseDone $h))
     $btnBuildSell.Enabled = $okSel
     $btnBuildSewa.Enabled = $okSel
-})
+}
+$lvBuilds.Add_SelectedIndexChanged({ Update-BuildSelButtons })
+$lvBuildsDone.Add_SelectedIndexChanged({ Update-BuildSelButtons })
 
 $btnBuildSewa.Add_Click({
-    if ($lvBuilds.SelectedItems.Count -eq 0) { return }
-    $id = $lvBuilds.SelectedItems[0].Tag
-    $h = Get-HouseById $id
+    $h = Get-SelBuildHouse
+    if ($null -eq $h) { return }
+    $id = $h.Id
     if ($null -eq $h -or -not (Test-HouseDone $h)) {
         [System.Windows.Forms.MessageBox]::Show("Rumah itu belum selesai dibangun.")
         return
@@ -2951,8 +3093,7 @@ $btnBuildSewa.Add_Click({
 })
 
 $lvBuilds.Add_DoubleClick({
-    if ($lvBuilds.SelectedItems.Count -eq 0) { return }
-    $h = Get-HouseById $lvBuilds.SelectedItems[0].Tag
+    $h = Get-SelBuildHouse
     if ($null -eq $h) { return }
     $type = "Rumah"
     $tProp = $h.PSObject.Properties['Type']
