@@ -8,6 +8,8 @@ $votesPath = Join-Path $PSScriptRoot '..\Data\stock_votes.json'
 $annPath = Join-Path $PSScriptRoot '..\Data\announcements.json'
 $profilesDir = Join-Path $PSScriptRoot '..\Data\profiles'
 $logPath = Join-Path $PSScriptRoot '..\Data\market.log'
+# Candle 1 menit berjalan per ticker (Opsi A candlestick); tidak ikut diserialisasi
+$script:CandleMap = @{}
 
 function Write-Log($msg) {
     $timestamp = [DateTime]::Now.ToString("HH:mm:ss")
@@ -27,8 +29,14 @@ function Save-MarketData($stocks) {
         foreach ($s in $stocks) {
             $newHist = @()
             foreach ($h in $s.History) {
-                if ($h.Time -is [DateTime]) {
-                    $newHist += @{ Time = $h.Time.ToString("o"); Price = $h.Price }
+                if ($h.Time -is [DateTime] -and $h -is [System.Collections.IDictionary]) {
+                    # Opsi A: simpan OHLC; Price tetap diisi (= C) utk pembaca lama
+                    $oV = $h.Price; $hV = $h.Price; $lV = $h.Price; $cV = $h.Price
+                    if ($h.ContainsKey('O')) { $oV = $h.O }
+                    if ($h.ContainsKey('H')) { $hV = $h.H }
+                    if ($h.ContainsKey('L')) { $lV = $h.L }
+                    if ($h.ContainsKey('C')) { $cV = $h.C }
+                    $newHist += @{ Time = $h.Time.ToString("o"); O = $oV; H = $hV; L = $lV; C = $cV; Price = $cV }
                 } else {
                     $newHist += $h
                 }
@@ -109,11 +117,19 @@ function Load-MarketData {
             if ($null -ne $s.History) {
                 foreach ($h in $s.History) {
                     if ($h -is [string] -or $h -is [double] -or $h -is [int]) {
-                        $hist += @{ Time = [DateTime]::Now; Price = [double]$h }
+                        $v = [double]$h
+                        $hist += @{ Time = [DateTime]::Now; O = $v; H = $v; L = $v; C = $v; Price = $v }
                     } else {
                         $t = [DateTime]::Now
                         if ($null -ne $h.Time) { [DateTime]::TryParse([string]$h.Time, [ref]$t) | Out-Null }
-                        $hist += @{ Time = $t; Price = [double]$h.Price }
+                        $p = [double]$h.Price
+                        # Fallback data lama tanpa OHLC => O=H=L=C=Price
+                        $oV = $p; $hV = $p; $lV = $p; $cV = $p
+                        $oP = $h.PSObject.Properties['O']; if ($null -ne $oP -and $null -ne $oP.Value) { $oV = [double]$oP.Value }
+                        $hP = $h.PSObject.Properties['H']; if ($null -ne $hP -and $null -ne $hP.Value) { $hV = [double]$hP.Value }
+                        $lP = $h.PSObject.Properties['L']; if ($null -ne $lP -and $null -ne $lP.Value) { $lV = [double]$lP.Value }
+                        $cP = $h.PSObject.Properties['C']; if ($null -ne $cP -and $null -ne $cP.Value) { $cV = [double]$cP.Value }
+                        $hist += @{ Time = $t; O = $oV; H = $hV; L = $lV; C = $cV; Price = $cV }
                     }
                 }
             }
@@ -151,12 +167,17 @@ function Load-MarketData {
         foreach ($s in $parsed) {
             $s.History = @()
             $currentPrice = $s.Price
-            # Buat 720 data ke belakang (1 jam ke belakang), skala % konsisten dgn tick asli
+            # Backfill candle 1 menit (720 candle = 12 jam) dgn badan OHLC sintetis
             for ($i = 720; $i -ge 1; $i--) {
-                $time = $now.AddSeconds(-$i * 5)
-                $currentPrice = $currentPrice * (1.0 + ((Get-Random -Minimum -200 -Maximum 201) / 1000000.0))
-                if ($currentPrice -lt 1.0) { $currentPrice = 1.0 }
-                $s.History += @{ Time = $time; Price = [Math]::Round($currentPrice, 2) }
+                $time = $now.AddMinutes(-$i)
+                $oV = $currentPrice
+                $cV = $oV * (1.0 + ((Get-Random -Minimum -200 -Maximum 201) / 1000000.0))
+                if ($cV -lt 1.0) { $cV = 1.0 }
+                $hV = [Math]::Max($oV, $cV) * (1.0 + ((Get-Random -Minimum 0 -Maximum 151) / 1000000.0))
+                $lV = [Math]::Min($oV, $cV) * (1.0 - ((Get-Random -Minimum 0 -Maximum 151) / 1000000.0))
+                if ($lV -lt 1.0) { $lV = 1.0 }
+                $s.History += @{ Time = $time; O = [Math]::Round($oV, 2); H = [Math]::Round($hV, 2); L = [Math]::Round($lV, 2); C = [Math]::Round($cV, 2); Price = [Math]::Round($cV, 2) }
+                $currentPrice = $cV
             }
             $s.Price = [Math]::Round($currentPrice, 2)
         }
@@ -173,10 +194,16 @@ function Load-MarketData {
                 $s.History = @()
                 $currentPrice = $s.Price
                 for ($i = 720; $i -ge 1; $i--) {
-                    $time = $now.AddSeconds(-$i * 5)
-                    $currentPrice = $currentPrice * (1.0 + ((Get-Random -Minimum -200 -Maximum 201) / 1000000.0))
-                    if ($currentPrice -lt 1.0) { $currentPrice = 1.0 }
-                    $s.History += @{ Time = $time; Price = [Math]::Round($currentPrice, 2) }
+                    # Backfill candle 1 menit (720 candle = 12 jam) dgn badan OHLC sintetis
+                    $time = $now.AddMinutes(-$i)
+                    $oV = $currentPrice
+                    $cV = $oV * (1.0 + ((Get-Random -Minimum -200 -Maximum 201) / 1000000.0))
+                    if ($cV -lt 1.0) { $cV = 1.0 }
+                    $hV = [Math]::Max($oV, $cV) * (1.0 + ((Get-Random -Minimum 0 -Maximum 151) / 1000000.0))
+                    $lV = [Math]::Min($oV, $cV) * (1.0 - ((Get-Random -Minimum 0 -Maximum 151) / 1000000.0))
+                    if ($lV -lt 1.0) { $lV = 1.0 }
+                    $s.History += @{ Time = $time; O = [Math]::Round($oV, 2); H = [Math]::Round($hV, 2); L = [Math]::Round($lV, 2); C = [Math]::Round($cV, 2); Price = [Math]::Round($cV, 2) }
+                    $currentPrice = $cV
                 }
                 $s.Price = [Math]::Round($currentPrice, 2)
             }
@@ -311,8 +338,22 @@ while ($true) {
             if ($s.Price -lt 1.0) { $s.Price = 1.0 }
             $s.TrendTimeLeft--
 
-            # Tambahkan data baru
-            $s.History += @{ Time = $now; Price = $s.Price }
+            # Tambahkan data baru: agregasi tick 1 dtk -> candle 1 menit (O/H/L/C)
+            $ck = $now.ToString("yyyyMMddHHmm")
+            if (-not $script:CandleMap.ContainsKey($s.Ticker)) {
+                $script:CandleMap[$s.Ticker] = @{ Key = $ck; O = $s.Price; H = $s.Price; L = $s.Price; C = $s.Price }
+                $s.History += @{ Time = $now; O = $s.Price; H = $s.Price; L = $s.Price; C = $s.Price; Price = $s.Price }
+            }
+            $cur = $script:CandleMap[$s.Ticker]
+            if ($cur.Key -ne $ck) {
+                # menit berganti: simpan candle sebelumnya, mulai candle baru
+                $s.History += @{ Time = $now; O = $cur.O; H = $cur.H; L = $cur.L; C = $cur.C; Price = $cur.C }
+                $script:CandleMap[$s.Ticker] = @{ Key = $ck; O = $s.Price; H = $s.Price; L = $s.Price; C = $s.Price }
+            } else {
+                if ($s.Price -gt $cur.H) { $cur.H = $s.Price }
+                if ($s.Price -lt $cur.L) { $cur.L = $s.Price }
+                $cur.C = $s.Price
+            }
             
             # Batasi maksimal 1000 candle
             if ($s.History.Count -gt 1000) { 

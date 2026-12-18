@@ -576,7 +576,7 @@ function Create-TfButton($text, $x, $tfMinutes) {
     $btn.Add_Click({
         $Global:CurrentTimeframe = [int]$this.Tag
         foreach ($ctrl in $panelToolbar.Controls) {
-            if ($ctrl -is [System.Windows.Forms.Button] -and $ctrl.Text -ne "Logout" -and $ctrl.Text -ne "Reset") { $ctrl.BackColor = [System.Drawing.Color]::FromArgb(50, 50, 50) }
+            if ($ctrl -is [System.Windows.Forms.Button] -and $ctrl.Text -ne "Logout" -and $ctrl.Text -ne "Reset" -and $ctrl.Text -ne "Candle") { $ctrl.BackColor = [System.Drawing.Color]::FromArgb(50, 50, 50) }
         }
         $this.BackColor = [System.Drawing.Color]::Purple
         $Global:IsZoomed = $false
@@ -592,6 +592,22 @@ $btn15M = Create-TfButton "15 Mnt" 170 15
 $btn1H = Create-TfButton "1 Jam" 250 60
 $btn12H = Create-TfButton "12 Jam" 330 720
 $btn1D = Create-TfButton "1 Hari" 410 1440
+
+$btnCandle = New-Object System.Windows.Forms.Button
+$btnCandle.Text = "Candle"
+$btnCandle.Location = New-Object System.Drawing.Point(490, 5)
+$btnCandle.Size = New-Object System.Drawing.Size(70, 30)
+$btnCandle.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnCandle.FlatAppearance.BorderSize = 0
+$btnCandle.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
+$btnCandle.ForeColor = [System.Drawing.Color]::White
+$btnCandle.BackColor = [System.Drawing.Color]::FromArgb(50, 50, 50)
+$btnCandle.Cursor = [System.Windows.Forms.Cursors]::Hand
+$btnCandle.Add_Click({
+    $Global:ChartCandles = -not $Global:ChartCandles
+    if ($Global:ChartCandles) { $this.BackColor = [System.Drawing.Color]::Purple } else { $this.BackColor = [System.Drawing.Color]::FromArgb(50, 50, 50) }
+    Update-Chart
+})
 
 
 $btnLogout = New-Object System.Windows.Forms.Button
@@ -614,6 +630,7 @@ $panelToolbar.Controls.Add($btn15M)
 $panelToolbar.Controls.Add($btn1H)
 $panelToolbar.Controls.Add($btn12H)
 $panelToolbar.Controls.Add($btn1D)
+$panelToolbar.Controls.Add($btnCandle)
 $tabMain.Controls.Add($btnLogout)
 
 $btn1H.BackColor = [System.Drawing.Color]::Purple
@@ -645,6 +662,10 @@ $series.ChartType = [System.Windows.Forms.DataVisualization.Charting.SeriesChart
 $series.BorderWidth = 2
 $series.Color = $ColorAccent
 $chart.Series.Add($series)
+# Candlestick (Opsi A): badan naik hijau, turun merah
+$series["PriceUpColor"] = "Green"
+$series["PriceDownColor"] = "Red"
+$Global:ChartCandles = $false
 
 $panelBottom.Controls.Add($chart)
 
@@ -3098,6 +3119,15 @@ function Update-Chart {
     
     if ($selData -and $selData.History) {
         $chart.Series[0].Points.Clear()
+
+        # Mode candlestick vs garis
+        if ($Global:ChartCandles) {
+            $chart.Series[0].ChartType = [System.Windows.Forms.DataVisualization.Charting.SeriesChartType]::Candlestick
+            $chartArea.AxisX.LabelStyle.Format = "HH:mm"
+        } else {
+            $chart.Series[0].ChartType = [System.Windows.Forms.DataVisualization.Charting.SeriesChartType]::Line
+            $chartArea.AxisX.LabelStyle.Format = "HH:mm:ss"
+        }
         
         $minPrice = [double]::MaxValue
         $maxPrice = [double]::MinValue
@@ -3108,8 +3138,14 @@ function Update-Chart {
         foreach ($pt in $selData.History) {
             try {
                 $price = 0.0
-                if ($null -ne $pt.Price) { $price = [double]$pt.Price }
+                $oV = 0.0; $hV = 0.0; $lV = 0.0
+                $cPr = $pt.PSObject.Properties['C']
+                if ($null -ne $cPr -and $null -ne $cPr.Value) { $price = [double]$cPr.Value }
+                elseif ($null -ne $pt.Price) { $price = [double]$pt.Price }
                 elseif ($pt -is [double] -or $pt -is [int]) { $price = [double]$pt }
+                $oPr = $pt.PSObject.Properties['O']; if ($null -ne $oPr -and $null -ne $oPr.Value) { $oV = [double]$oPr.Value } else { $oV = $price }
+                $hPr = $pt.PSObject.Properties['H']; if ($null -ne $hPr -and $null -ne $hPr.Value) { $hV = [double]$hPr.Value } else { $hV = $price }
+                $lPr = $pt.PSObject.Properties['L']; if ($null -ne $lPr -and $null -ne $lPr.Value) { $lV = [double]$lPr.Value } else { $lV = $price }
                 
                 $dt = [DateTime]::Now.AddSeconds($idx - $selData.History.Count)
                 if ($null -ne $pt.Time) {
@@ -3125,16 +3161,24 @@ function Update-Chart {
                 }
 
                 if ($dt -ge $cutoff) {
-                    if ($price -lt $minPrice) { $minPrice = $price }
-                    if ($price -gt $maxPrice) { $maxPrice = $price }
-                    [void]$chart.Series[0].Points.AddXY($dt, $price)
+                    if ($Global:ChartCandles) {
+                        if ($lV -lt $minPrice) { $minPrice = $lV }
+                        if ($hV -gt $maxPrice) { $maxPrice = $hV }
+                        # candlestick: urutan Y = High, Low, Open, Close
+                        [void]$chart.Series[0].Points.AddXY($dt, $hV, $lV, $oV, $price)
+                    } else {
+                        if ($price -lt $minPrice) { $minPrice = $price }
+                        if ($price -gt $maxPrice) { $maxPrice = $price }
+                        [void]$chart.Series[0].Points.AddXY($dt, $price)
+                    }
                 }
                 $idx++
             } catch {}
         }
 
         if ($chart.Series[0].Points.Count -gt 0) {
-            $chartArea.AxisX.LabelStyle.Format = "HH:mm:ss"
+            # mode candle tetap "HH:mm" (candle 1 menit); mode garis pakai detik
+            if (-not $Global:ChartCandles) { $chartArea.AxisX.LabelStyle.Format = "HH:mm:ss" }
             
             if ($Global:IsZoomed) {
                 $firstPt = $chart.Series[0].Points[0].XValue
@@ -3156,8 +3200,11 @@ function Update-Chart {
                 $visibleMax = [double]::MinValue
                 foreach ($pt in $chart.Series[0].Points) {
                     if ($pt.XValue -ge $newMin -and $pt.XValue -le $newMax) {
-                        if ($pt.YValues[0] -lt $visibleMin) { $visibleMin = $pt.YValues[0] }
-                        if ($pt.YValues[0] -gt $visibleMax) { $visibleMax = $pt.YValues[0] }
+                        $yHi = $pt.YValues[0]
+                        $yLo = $pt.YValues[0]
+                        if ($pt.YValues.Count -gt 1 -and $pt.YValues[1] -lt $yLo) { $yLo = $pt.YValues[1] }
+                        if ($yLo -lt $visibleMin) { $visibleMin = $yLo }
+                        if ($yHi -gt $visibleMax) { $visibleMax = $yHi }
                     }
                 }
                 if ($visibleMin -ne [double]::MaxValue -and $visibleMax -ne [double]::MinValue) {
