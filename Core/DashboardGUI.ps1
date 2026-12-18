@@ -3123,6 +3123,8 @@ function Update-Chart {
         # Mode candlestick vs garis
         if ($Global:ChartCandles) {
             $chart.Series[0].ChartType = [System.Windows.Forms.DataVisualization.Charting.SeriesChartType]::Candlestick
+            # badan candle lebih lebar agar terbaca (relatif thd jarak antar candle)
+            $chart.Series[0]["PointWidth"] = "0.8"
             $chartArea.AxisX.LabelStyle.Format = "HH:mm"
         } else {
             $chart.Series[0].ChartType = [System.Windows.Forms.DataVisualization.Charting.SeriesChartType]::Line
@@ -3134,6 +3136,8 @@ function Update-Chart {
         $idx = 0
         $now = [DateTime]::Now
         $cutoff = $now.AddMinutes(-$Global:CurrentTimeframe)
+        # buffer candle utk agregasi (digambar setelah loop)
+        $cBuf = @()
 
         foreach ($pt in $selData.History) {
             try {
@@ -3164,8 +3168,8 @@ function Update-Chart {
                     if ($Global:ChartCandles) {
                         if ($lV -lt $minPrice) { $minPrice = $lV }
                         if ($hV -gt $maxPrice) { $maxPrice = $hV }
-                        # candlestick: urutan Y = High, Low, Open, Close
-                        [void]$chart.Series[0].Points.AddXY($dt, $hV, $lV, $oV, $price)
+                        # candlestick: urutan Y = High, Low, Open, Close (digambar setelah agregasi)
+                        $cBuf += [PSCustomObject]@{ Dt = $dt; O = $oV; H = $hV; L = $lV; C = $price }
                     } else {
                         if ($price -lt $minPrice) { $minPrice = $price }
                         if ($price -gt $maxPrice) { $maxPrice = $price }
@@ -3174,6 +3178,26 @@ function Update-Chart {
                 }
                 $idx++
             } catch {}
+        }
+
+        # Agregasi candle: bila candle dalam rentang tampil terlalu banyak (>120),
+        # gabungkan beberapa candle 1 menit jadi candle lebih besar agar bentuknya terbaca
+        if ($Global:ChartCandles -and $cBuf.Count -gt 0) {
+            $bucket = [Math]::Ceiling($cBuf.Count / 120.0)
+            if ($bucket -lt 1) { $bucket = 1 }
+            for ($bi = 0; $bi -lt $cBuf.Count; $bi += $bucket) {
+                $be = $bi + $bucket - 1
+                if ($be -gt $cBuf.Count - 1) { $be = $cBuf.Count - 1 }
+                $bO = $cBuf[$bi].O
+                $bC = $cBuf[$be].C
+                $bH = [double]::MinValue
+                $bL = [double]::MaxValue
+                for ($bj = $bi; $bj -le $be; $bj++) {
+                    if ($cBuf[$bj].H -gt $bH) { $bH = $cBuf[$bj].H }
+                    if ($cBuf[$bj].L -lt $bL) { $bL = $cBuf[$bj].L }
+                }
+                [void]$chart.Series[0].Points.AddXY($cBuf[$bi].Dt, $bH, $bL, $bO, $bC)
+            }
         }
 
         if ($chart.Series[0].Points.Count -gt 0) {
