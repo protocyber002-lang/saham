@@ -1181,6 +1181,7 @@ $lvBuilds.Size = New-Object System.Drawing.Size(540, 152)
 $lvBuilds.Anchor = ([System.Windows.Forms.AnchorStyles]::Top -bor [System.Windows.Forms.AnchorStyles]::Left -bor [System.Windows.Forms.AnchorStyles]::Right)
 [void]$lvBuilds.Columns.Add("No", 40)
 [void]$lvBuilds.Columns.Add("Tipe", 80)
+[void]$lvBuilds.Columns.Add("ID", 70)
 [void]$lvBuilds.Columns.Add("Status", 85)
 [void]$lvBuilds.Columns.Add("Pekerja", 60)
 [void]$lvBuilds.Columns.Add("Sisa Waktu", 95)
@@ -2344,6 +2345,7 @@ function Update-BuildUI {
     $lvBuilds.Items.Clear()
     $i = 1
     $nBuilding = 0; $nDone = 0
+    $usedIds = @{}
     foreach ($h in $houses) {
         $done = Test-HouseDone $h
         $sisa = "-"
@@ -2360,8 +2362,19 @@ function Update-BuildUI {
         $price = Get-HouseSellPrice $h
         $net = Get-HouseNet $price
         $profit = $net - [double]$h.Cost
+        # ID pendek unik utk identifikasi (rumah dgn tipe & harga sama); diperpanjang bila tabrakan
+        $fullId = [string]$h.Id
+        if ($fullId -eq "") { $fullId = [Guid]::NewGuid().ToString("N") }
+        $idLen = 6
+        $idShort = $fullId.Substring(0, $idLen).ToUpper()
+        while ($usedIds.ContainsKey($idShort)) {
+            $idLen++
+            $idShort = $fullId.Substring(0, $idLen).ToUpper()
+        }
+        $usedIds[$idShort] = $true
         $item = New-Object System.Windows.Forms.ListViewItem($i.ToString())
         [void]$item.SubItems.Add($hType)
+        [void]$item.SubItems.Add($idShort)
         [void]$item.SubItems.Add($(if ($done) { "Selesai" } else { "Membangun" }))
         [void]$item.SubItems.Add([string][int]$h.Workers)
         [void]$item.SubItems.Add($sisa)
@@ -2369,7 +2382,7 @@ function Update-BuildUI {
         [void]$item.SubItems.Add(("+Rp {0:N0}" -f $profit))
         [void]$item.SubItems.Add(("Rp {0:N0}" -f $price))
         $item.Tag = $h.Id
-        if ($done) { $item.ForeColor = [System.Drawing.Color]::Green; $item.SubItems[6].ForeColor = [System.Drawing.Color]::Green }
+        if ($done) { $item.ForeColor = [System.Drawing.Color]::Green; $item.SubItems[7].ForeColor = [System.Drawing.Color]::Green }
         [void]$lvBuilds.Items.Add($item)
         $i++
     }
