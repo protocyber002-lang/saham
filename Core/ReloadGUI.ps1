@@ -161,8 +161,17 @@ function Get-InstancesFor([string]$key, [string]$scriptRel, [object[]]$procs = $
     if ($key -eq "MarketEngine") { $lockPath = $Global:MeLockPath }
     elseif ($key -eq "Server") { $lockPath = $Global:ServerLockPath }
     if ($null -ne $lockPath -and (Test-Path $lockPath)) {
-        try {
-            $raw = [System.IO.File]::ReadAllText($lockPath, [System.Text.Encoding]::UTF8).Trim()
+        $raw = ""
+        $lockHeld = $false
+        try { $raw = [System.IO.File]::ReadAllText($lockPath, [System.Text.Encoding]::UTF8).Trim() } catch { $lockHeld = $true }
+        if ($lockHeld) {
+            # File lock TIDAK bisa dibaca = sedang dipegang eksklusif (FileShare.None)
+            # oleh proses HIDUP - komponen pasti jalan walau PID tidak terbaca
+            # (kasus: ME lama dengan bug lock kosong). Tandai dengan PID -1.
+            $dupHeld = $false
+            foreach ($p in $found) { if ([int]$p.ProcessId -eq -1) { $dupHeld = $true; break } }
+            if (-not $dupHeld) { $found += (New-Object PSObject -Property @{ ProcessId = -1 }) }
+        } else {
             $lockPid = 0
             if ([int]::TryParse(($raw -split '\|')[0], [ref]$lockPid) -and $lockPid -gt 0 -and $lockPid -ne $PID) {
                 $dup = $false
@@ -174,7 +183,7 @@ function Get-InstancesFor([string]$key, [string]$scriptRel, [object[]]$procs = $
                     }
                 }
             }
-        } catch {}
+        }
     }
     return $found
 }
@@ -191,7 +200,11 @@ function Stop-InstancesForce([string]$key, [string]$scriptRel) {
     $instances = @(Get-InstancesFor $key $scriptRel)
     foreach ($p in $instances) {
         if ($null -eq $p -or $null -eq $p.ProcessId -or [int]$p.ProcessId -le 0) {
-            Write-ReloadLog ("SKIP {0}: entri proses tanpa PID valid (tipe entri: {1})" -f $key, $(if ($null -ne $p) { $p.GetType().Name } else { "null" }))
+            if ($null -ne $p -and [int]$p.ProcessId -eq -1) {
+                Write-ReloadLog ("SKIP {0}: komponen HIDUP (lock terkunci) tapi PID tidak terbaca - matikan manual via Task Manager bila perlu" -f $key)
+            } else {
+                Write-ReloadLog ("SKIP {0}: entri proses tanpa PID valid (tipe entri: {1})" -f $key, $(if ($null -ne $p) { $p.GetType().Name } else { "null" }))
+            }
             continue
         }
         Write-ReloadLog ("STOP (paksa) {0} PID {1}" -f $key, $p.ProcessId)
@@ -300,7 +313,7 @@ function Update-Status {
             $inst = $instBy[$mKey]
             if ($inst.Count -gt 0) {
                 $aliveCount++
-                $alivePids += @($inst | ForEach-Object { $_.ProcessId })
+                $alivePids += @($inst | ForEach-Object { if ([int]$_.ProcessId -gt 0) { $_.ProcessId } else { "PID?" } })
             }
         }
         if ($aliveCount -eq 0) {
@@ -314,7 +327,7 @@ function Update-Status {
             $detail = @()
             foreach ($mKey in $g.Members) {
                 if ($instBy[$mKey].Count -gt 0) {
-                    $mPids = @($instBy[$mKey] | ForEach-Object { $_.ProcessId })
+                    $mPids = @($instBy[$mKey] | ForEach-Object { if ([int]$_.ProcessId -gt 0) { $_.ProcessId } else { "PID?" } })
                     $detail += ("{0} JALAN ({1})" -f $mKey, ($mPids -join ","))
                 } else {
                     $detail += ("{0} MATI" -f $mKey)
