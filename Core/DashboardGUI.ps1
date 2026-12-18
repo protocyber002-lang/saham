@@ -984,11 +984,27 @@ $lvWorkers.Location = New-Object System.Drawing.Point(20, 235)
 $lvWorkers.Size = New-Object System.Drawing.Size(540, 180)
 $lvWorkers.Anchor = ([System.Windows.Forms.AnchorStyles]::Top -bor [System.Windows.Forms.AnchorStyles]::Left -bor [System.Windows.Forms.AnchorStyles]::Right -bor [System.Windows.Forms.AnchorStyles]::Bottom)
 [void]$lvWorkers.Columns.Add("ID", 70)
-[void]$lvWorkers.Columns.Add("Nama", 170)
-[void]$lvWorkers.Columns.Add("Level", 60)
-[void]$lvWorkers.Columns.Add("Total Jam Kerja", 110)
-[void]$lvWorkers.Columns.Add("Total Item Dibangun", 130)
+[void]$lvWorkers.Columns.Add("Nama", 140)
+[void]$lvWorkers.Columns.Add("Level", 55)
+[void]$lvWorkers.Columns.Add("Total Jam Kerja", 95)
+[void]$lvWorkers.Columns.Add("Total Item Dibangun", 115)
+[void]$lvWorkers.Columns.Add("Status", 215)
 $panelWorker.Controls.Add($lvWorkers)
+
+$btnWorkersRefresh = Create-ActionButton "Refresh" 20 425 110 34 $ColorSuccess
+$panelWorker.Controls.Add($btnWorkersRefresh)
+$lblWorkersRefresh = New-Object System.Windows.Forms.Label
+$lblWorkersRefresh.Text = "Diperbarui 0 detik lalu"
+$lblWorkersRefresh.ForeColor = [System.Drawing.Color]::Gray
+$lblWorkersRefresh.Location = New-Object System.Drawing.Point(140, 432)
+$lblWorkersRefresh.AutoSize = $true
+$panelWorker.Controls.Add($lblWorkersRefresh)
+
+# Status reload tabel pekerja: manual + pewaktu (lihat Update-WorkerUI)
+$script:WorkersTableDirty = $true
+$script:WorkersRosterCount = -1
+$script:WorkersRefreshTime = [DateTime]::Now
+$script:WorkersBusySig = ""
 
 # --- SUB-PANEL MATEMATIKA ---
 $panelMath = New-Object System.Windows.Forms.Panel
@@ -1631,12 +1647,21 @@ function Get-HouseWorkerIds($h) {
     return @($p.Value)
 }
 
+# Map id pekerja -> ID pendek rumah yang sedang dikerjakannya (hanya rumah yang belum selesai)
+function Get-BusyWorkerMap {
+    $map = @{}
+    foreach ($h in @(Get-Houses)) {
+        if (Test-HouseDone $h) { continue }
+        $hid = Get-ShortId $h
+        foreach ($wid in (Get-HouseWorkerIds $h)) { $map[[string]$wid] = $hid }
+    }
+    return $map
+}
+
 # Id pekerja yang sedang ditugaskan di rumah yang belum selesai
 function Get-BusyWorkerIds {
     $busy = @{}
-    foreach ($h in @(Get-Houses)) {
-        if (-not (Test-HouseDone $h)) { foreach ($wid in (Get-HouseWorkerIds $h)) { $busy[[string]$wid] = $true } }
-    }
+    foreach ($k in @((Get-BusyWorkerMap).Keys)) { $busy[[string]$k] = $true }
     return $busy
 }
 
@@ -1652,7 +1677,24 @@ function Update-WorkerUI {
     $cost = Get-WorkerHireCost
     $btnWorkerHire.Text = "Rekrut Pekerja (Rp {0:N0})" -f $cost
     $btnWorkerHire.Enabled = ([double]$Global:GameState.Player.Money -ge $cost)
+    # Tabel pekerja di-reload MANUAL (membangun ulang ListView tiap detik terasa berat).
+    # Rebuild hanya saat: pertama kali, tombol Refresh, atau jumlah pekerja berubah (rekrut).
+    # Sisanya hanya label pewaktu yang diperbarui (murah): "Diperbarui N detik lalu".
     $roster = @(Get-WorkerRoster)
+    $busyMap = Get-BusyWorkerMap
+    $busySig = @($busyMap.Keys | Sort-Object) -join ","
+    $elapsed = [int]([DateTime]::Now - $script:WorkersRefreshTime).TotalSeconds
+    if ($elapsed -lt 0) { $elapsed = 0 }
+    $lblWorkersRefresh.Text = "Diperbarui {0} detik lalu" -f $elapsed
+    # Rebuild juga bila himpunan pekerja yang sibuk berubah (kolom Status tetap segar).
+    # Ini event-driven (hanya saat pekerja mulai/selesai menugaskan), bukan reload tiap detik,
+    # jadi tabel tetap ringan sesuai desain reload manual.
+    if ((-not $script:WorkersTableDirty) -and $roster.Count -eq $script:WorkersRosterCount -and $busySig -eq $script:WorkersBusySig) { return }
+    $script:WorkersTableDirty = $false
+    $script:WorkersRosterCount = $roster.Count
+    $script:WorkersBusySig = $busySig
+    $script:WorkersRefreshTime = [DateTime]::Now
+    $lblWorkersRefresh.Text = "Diperbarui 0 detik lalu"
     $lvWorkers.BeginUpdate()
     $lvWorkers.Items.Clear()
     foreach ($wk in $roster) {
@@ -1661,6 +1703,12 @@ function Update-WorkerUI {
         [void]$item.SubItems.Add([string][int]$wk.Level)
         [void]$item.SubItems.Add(("{0:N1} jam" -f [double]$wk.Hours))
         [void]$item.SubItems.Add([string][int]$wk.Built)
+        if ($busyMap.ContainsKey([string]$wk.Id)) {
+            [void]$item.SubItems.Add(("Sedang mengerjakan rumah ID={0}" -f $busyMap[[string]$wk.Id]))
+            $item.ForeColor = [System.Drawing.Color]::Gray
+        } else {
+            [void]$item.SubItems.Add("Bebas")
+        }
         [void]$lvWorkers.Items.Add($item)
     }
     $lvWorkers.EndUpdate()
@@ -1684,6 +1732,7 @@ function Hire-Worker {
 }
 
 $btnWorkerHire.Add_Click({ Hire-Worker })
+$btnWorkersRefresh.Add_Click({ $script:WorkersTableDirty = $true; Update-WorkerUI })
 
 $btnClaim1.Add_Click({ Claim-Contract 1 })
 $btnClaim2.Add_Click({ Claim-Contract 2 })
@@ -2602,6 +2651,123 @@ function Update-BuildUI {
     if ($free -eq 0 -and $nBuilding -eq 0) { $lblBuildStatus.Text = $lblBuildStatus.Text + " | Rekrut pekerja dulu untuk bisa bangun." }
 }
 
+# Popup pilih pekerja utk rumah yg dipilih di tabel bangunan (tombol hijau "Pekerja -> Rumah")
+function Show-WorkerPicker($h) {
+    if ($null -eq $h) { return }
+    $hid = Get-ShortId $h
+    $typeName = "Rumah"
+    $tProp = $h.PSObject.Properties['Type']
+    if ($null -ne $tProp) { $typeName = [string]$tProp.Value }
+
+    $form = New-Object System.Windows.Forms.Form
+    $form.Text = ("Pilih Pekerja - Rumah {0} ({1})" -f $hid, $typeName)
+    $form.Size = New-Object System.Drawing.Size(600, 440)
+    $form.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterParent
+    $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+    $form.MaximizeBox = $false
+
+    $lblHead = New-Object System.Windows.Forms.Label
+    $lblHead.Location = New-Object System.Drawing.Point(15, 12)
+    $lblHead.Size = New-Object System.Drawing.Size(555, 22)
+    $form.Controls.Add($lblHead)
+
+    $lv = New-Object System.Windows.Forms.ListView
+    $lv.View = [System.Windows.Forms.View]::Details
+    $lv.FullRowSelect = $true
+    $lv.GridLines = $true
+    $lv.MultiSelect = $false
+    $lv.HideSelection = $false
+    $lv.Location = New-Object System.Drawing.Point(15, 40)
+    $lv.Size = New-Object System.Drawing.Size(555, 290)
+    $lv.Anchor = ([System.Windows.Forms.AnchorStyles]::Top -bor [System.Windows.Forms.AnchorStyles]::Left -bor [System.Windows.Forms.AnchorStyles]::Right -bor [System.Windows.Forms.AnchorStyles]::Bottom)
+    [void]$lv.Columns.Add("ID", 70)
+    [void]$lv.Columns.Add("Nama", 140)
+    [void]$lv.Columns.Add("Level", 55)
+    [void]$lv.Columns.Add("Total Jam Kerja", 100)
+    [void]$lv.Columns.Add("Status", 175)
+    $form.Controls.Add($lv)
+
+    $btnAssign = Create-ActionButton "Tugaskan" 15 340 140 36 $ColorSuccess
+    $form.Controls.Add($btnAssign)
+    $btnPickHire = Create-ActionButton "Rekrut Pekerja" 165 340 170 36 $ColorAccent
+    $form.Controls.Add($btnPickHire)
+    $btnPickBatal = New-Object System.Windows.Forms.Button
+    $btnPickBatal.Text = "Batal"
+    $btnPickBatal.Size = New-Object System.Drawing.Size(90, 36)
+    $btnPickBatal.Location = New-Object System.Drawing.Point(345, 340)
+    $form.Controls.Add($btnPickBatal)
+
+    $fillPicker = {
+        $roster = @(Get-WorkerRoster)
+        $busy = Get-BusyWorkerMap
+        $free = @($roster | Where-Object { -not $busy.ContainsKey([string]$_.Id) }).Count
+        $lblHead.Text = ("Rumah {0} ({1}) | slot pekerja: {2} | bebas: {3} - pilih pekerja berstatus Bebas" -f $hid, $typeName, [int]$h.Workers, $free)
+        $lv.BeginUpdate()
+        $lv.Items.Clear()
+        foreach ($wk in $roster) {
+            $item = New-Object System.Windows.Forms.ListViewItem([string]$wk.Id)
+            [void]$item.SubItems.Add([string]$wk.Name)
+            [void]$item.SubItems.Add([string][int]$wk.Level)
+            [void]$item.SubItems.Add(("{0:N1} jam" -f [double]$wk.Hours))
+            if ($busy.ContainsKey([string]$wk.Id)) {
+                [void]$item.SubItems.Add(("Sedang mengerjakan rumah ID={0}" -f $busy[[string]$wk.Id]))
+                $item.ForeColor = [System.Drawing.Color]::Gray
+            } else {
+                [void]$item.SubItems.Add("Bebas")
+            }
+            [void]$lv.Items.Add($item)
+        }
+        $lv.EndUpdate()
+    }
+    & $fillPicker
+
+    $btnAssign.Add_Click({
+        if ($lv.SelectedItems.Count -eq 0) {
+            [System.Windows.Forms.MessageBox]::Show("Pilih dulu satu pekerja dari tabel.", "Pilih Pekerja")
+            return
+        }
+        $wid = [string]$lv.SelectedItems[0].Text
+        $busy = Get-BusyWorkerMap
+        if ($busy.ContainsKey($wid)) {
+            [System.Windows.Forms.MessageBox]::Show(("Pekerja itu sedang mengerjakan rumah ID={0}. Pilih pekerja berstatus Bebas." -f $busy[$wid]), "Pilih Pekerja")
+            return
+        }
+        $h | Add-Member -MemberType NoteProperty -Name Workers -Value (([int]$h.Workers) + 1) -Force
+        $wids = @(Get-HouseWorkerIds $h)
+        $h | Add-Member -MemberType NoteProperty -Name WorkerIds -Value (@($wids) + $wid) -Force
+        $script:WorkersTableDirty = $true
+        Update-BuildUI
+        Update-WorkStatsUI
+        Update-AllUI
+        $form.DialogResult = [System.Windows.Forms.DialogResult]::OK
+        $form.Close()
+    })
+
+    $btnPickHire.Add_Click({
+        $cost = Get-WorkerHireCost
+        if ([double]$Global:GameState.Player.Money -lt $cost) {
+            [System.Windows.Forms.MessageBox]::Show(("Uang tidak cukup! Pengadaan 1 pekerja butuh Rp {0:N0}" -f $cost), "Rekrut Pekerja")
+            return
+        }
+        $Global:GameState.Player.Money -= $cost
+        $w = Get-Workers
+        $roster = @(Get-WorkerRoster)
+        $w | Add-Member -MemberType NoteProperty -Name Count -Value (([int]$w.Count) + 1) -Force
+        $roster = @($roster) + (New-WorkerEntry $false)   # pekerja baru: nama acak
+        $w | Add-Member -MemberType NoteProperty -Name Roster -Value $roster -Force
+        $h | Add-Member -MemberType NoteProperty -Name Cost -Value (([double]$h.Cost) + $cost) -Force
+        Add-WorkStat 'HouseSpend' $cost
+        $script:WorkersTableDirty = $true
+        Update-WorkerUI
+        Update-AllUI
+        & $fillPicker
+    })
+
+    $btnPickBatal.Add_Click({ $form.DialogResult = [System.Windows.Forms.DialogResult]::Cancel; $form.Close() })
+
+    [void]$form.ShowDialog()
+}
+
 $btnBuildT21.Add_Click({ Build-House "Type 21" })
 $btnBuildT45.Add_Click({ Build-House "Type 45" })
 $btnBuildT90.Add_Click({ Build-House "Type 90" })
@@ -2611,30 +2777,8 @@ $btnBuildAddWorker.Add_Click({
     if ($lvBuilds.SelectedItems.Count -eq 0) { return }
     $h = Get-HouseById $lvBuilds.SelectedItems[0].Tag
     if ($null -eq $h -or (Test-HouseDone $h)) { return }
-    if ((Get-FreeWorkers) -gt 0) {
-        $h | Add-Member -MemberType NoteProperty -Name Workers -Value (([int]$h.Workers) + 1) -Force
-        Update-BuildUI
-        Update-WorkStatsUI
-        Update-AllUI
-        return
-    }
-    $cost = Get-WorkerHireCost
-    if ([double]$Global:GameState.Player.Money -lt $cost) {
-        [System.Windows.Forms.MessageBox]::Show(("Uang tidak cukup! Pengadaan 1 pekerja butuh Rp {0:N0}" -f $cost))
-        return
-    }
-    $Global:GameState.Player.Money -= $cost
-    $w = Get-Workers
-    $roster = @(Get-WorkerRoster)
-    $w | Add-Member -MemberType NoteProperty -Name Count -Value (([int]$w.Count) + 1) -Force
-    $roster = @($roster) + (New-WorkerEntry $false)   # pekerja baru: nama acak
-    $w | Add-Member -MemberType NoteProperty -Name Roster -Value $roster -Force
-    $h | Add-Member -MemberType NoteProperty -Name Workers -Value (([int]$h.Workers) + 1) -Force
-    $h | Add-Member -MemberType NoteProperty -Name Cost -Value (([double]$h.Cost) + $cost) -Force
-    Add-WorkStat 'HouseSpend' $cost
-    Update-BuildUI
-    Update-WorkStatsUI
-    Update-AllUI
+    # Popup: pilih pekerja (tabel) untuk mengerjakan rumah yang dipilih
+    Show-WorkerPicker $h
 })
 
 $btnBuyHebel.Add_Click({
