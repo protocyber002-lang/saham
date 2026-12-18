@@ -28,6 +28,21 @@ $GroupDefs = @(
         @{ K = 'MathWorkAutoSec'; D = 'Durasi auto-click (detik)' }
         @{ K = 'MathWorkFastBonusClickMult'; D = 'Bonus klik jawaban cepat (x)' }
         @{ K = 'MathWorkFastBonusClickSec'; D = 'Durasi bonus klik cepat (detik)' }
+        @{ K = 'MathWorkStreakTarget'; D = 'Jumlah benar tanpa skip untuk bonus sesi' }
+        @{ K = 'MathWorkStreakBonus'; D = 'Bonus cash sesi matematika (Rp)' }
+        @{ K = 'MathWorkStreakFastSec'; D = 'Batas waktu sesi agar bonus x pengali (detik)' }
+        @{ K = 'MathWorkStreakFastMult'; D = 'Pengali bonus sesi cepat (2 = x2)' }
+    ) }
+    @{ Nama = "Ketik Ulang"; Baris = @(
+        @{ K = 'TypeWorkBonusTarget'; D = 'Jumlah task benar untuk bonus' }
+        @{ K = 'TypeWorkBonusCash'; D = 'Bonus cash ketik ulang (Rp)' }
+        @{ K = 'TypeWorkBonusFastSec'; D = 'Batas waktu agar bonus x pengali (detik)' }
+        @{ K = 'TypeWorkBonusFastMult'; D = 'Pengali bonus cepat (2 = x2)' }
+        @{ K = 'TypeWorkBonusMinSimPct'; D = 'Kemiripan minimal dihitung benar (%)' }
+    ) }
+    @{ Nama = "Clicker"; Baris = @(
+        @{ K = 'ClickerUpgradeBase'; D = 'Biaya dasar upgrade clicker (Rp)' }
+        @{ K = 'ClickerUpgradeMul'; D = 'Pengali biaya upgrade (1.15 = +15%)' }
     ) }
     @{ Nama = "Bangunan"; Baris = @(
         @{ K = 'BuildSellMarkupPct'; D = 'Markup harga jual rumah (%)' }
@@ -46,6 +61,8 @@ $GroupDefs = @(
     ) }
     @{ Nama = "Kontrak & Lelang"; Baris = @(
         @{ K = 'ContractRewardBase'; D = 'Hadiah dasar kontrak (Rp)' }
+        @{ K = 'ContractEarlyFinishBonus'; D = 'Bonus semua kontrak diklaim sebelum jam batas (Rp)' }
+        @{ K = 'ContractEarlyFinishHour'; D = 'Jam batas WIB (9 = pukul 09.00)' }
         @{ K = 'AuctionDurationSec'; D = 'Durasi lelang (detik)' }
         @{ K = 'AuctionMaxMarkupPct'; D = 'Markup maksimum lelang (%)' }
     ) }
