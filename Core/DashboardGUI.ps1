@@ -1739,13 +1739,12 @@ $btnMathSubmit.Add_Click({
                 $msg += " CEPAT! Click x$($Global:Config.MathWorkFastBonusClickMult) selama $($Global:Config.MathWorkFastBonusClickSec)s."
             }
             $msg += $bonusMsg
-            [System.Windows.Forms.MessageBox]::Show($msg)
+            Add-WorkLog $txtMathLog ($msg.Replace("`n", " "))
             Generate-MathQuestion
             Update-AllUI
         } else {
             Add-WorkStat 'MathWrong' 1
             Add-WorkLog $txtMathLog ("SALAH {0} jawabanmu: {1} (benar: {2})" -f $lblMathSoal.Text, $txtMathAnswer.Text, $Global:MathCurrentAnswer)
-            [System.Windows.Forms.MessageBox]::Show("Salah! Jawaban: $($Global:MathCurrentAnswer)")
             Generate-MathQuestion
         }
     } catch {}
@@ -1823,7 +1822,7 @@ $btnTypeSubmit.Add_Click({
             Update-TypeBonusUI
         }
     }
-    [System.Windows.Forms.MessageBox]::Show(("Selesai! Kemiripan: {0}%`nCash didapat: Rp {1:N0}{2}" -f [Math]::Round($simPct), $cash, $bonusMsgT))
+    Add-WorkLog $txtTypeLog (("Selesai! Kemiripan: {0}% - Cash didapat: Rp {1:N0}{2}" -f [Math]::Round($simPct), $cash, $bonusMsgT.Replace("`n", " ")))
     Generate-TypeQuestion
     Update-AllUI
 })
