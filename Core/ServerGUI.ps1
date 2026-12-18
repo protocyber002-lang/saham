@@ -4,6 +4,21 @@ Add-Type -AssemblyName System.Drawing
 
 $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $root "Modules\Storage.ps1")
+
+# --- SINGLETON: hanya SATU instance Server Monitor (hanya TUI Start-Game yang boleh multi-instance) ---
+$script:InstLockPath = Join-Path $root "Data\servergui.lock"
+$_dataDir = Split-Path -Parent $script:InstLockPath
+if (-not (Test-Path $_dataDir)) { try { New-Item -ItemType Directory -Path $_dataDir | Out-Null } catch {} }
+try {
+    $script:InstLock = [System.IO.File]::Open($script:InstLockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+    try { [System.IO.File]::WriteAllText($script:InstLockPath, "$PID") } catch {}
+} catch {
+    $holder = ""
+    try { $holder = [System.IO.File]::ReadAllText($script:InstLockPath).Trim() } catch {}
+    if ($holder -eq "") { $holder = "tidak diketahui" }
+    try { [System.Windows.Forms.MessageBox]::Show("Server Monitor sudah berjalan (PID $holder). Hanya satu instance yang diizinkan.", "Sudah Berjalan") | Out-Null } catch { Write-Host "[Server Monitor] Sudah berjalan (PID $holder)" }
+    exit 1
+}
 $form = New-Object System.Windows.Forms.Form
 $form.Text = "ClickTycoonIdle - Server Monitor"
 $form.Size = New-Object System.Drawing.Size(800, 600)

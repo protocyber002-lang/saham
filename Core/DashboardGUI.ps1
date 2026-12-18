@@ -4,6 +4,25 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName System.Windows.Forms.DataVisualization
 
+# --- SINGLETON mode pilih profil: hanya SATU dashboard tanpa -ProfileName ---
+# Instance dgn profil dikunci per-profil oleh Lock-GuiProfile (satu profil = satu GUI/TUI).
+$script:PickerLock = $null
+if ($ProfileName -eq "") {
+    $script:PickerLockPath = Join-Path $PSScriptRoot "..\Data\dashboard_picker.lock"
+    $_dataDir = Split-Path -Parent $script:PickerLockPath
+    if (-not (Test-Path $_dataDir)) { try { New-Item -ItemType Directory -Path $_dataDir | Out-Null } catch {} }
+    try {
+        $script:PickerLock = [System.IO.File]::Open($script:PickerLockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+        try { [System.IO.File]::WriteAllText($script:PickerLockPath, "$PID") } catch {}
+    } catch {
+        $holder = ""
+        try { $holder = [System.IO.File]::ReadAllText($script:PickerLockPath).Trim() } catch {}
+        if ($holder -eq "") { $holder = "tidak diketahui" }
+        try { [System.Windows.Forms.MessageBox]::Show("Dashboard (pilih profil) sudah berjalan (PID $holder). Tutup itu, atau jalankan dengan -ProfileName.", "Sudah Berjalan") | Out-Null } catch { Write-Host "[DashboardGUI] Picker sudah berjalan (PID $holder)" }
+        exit 1
+    }
+}
+
 # --- ANTI-SLEEP ---
 if (-not ([System.Management.Automation.PSTypeName]'SleepPreventer').Type) {
     Add-Type -TypeDefinition @"
@@ -258,6 +277,9 @@ $btnLogin.Add_Click({
 })
 $formLogin.Controls.Add($btnLogin)
 $formLogin.ShowDialog() | Out-Null
+
+# Lepas lock picker: lanjut sebagai profil (dikunci per-profil) atau batal (bebaskan slot picker)
+if ($null -ne $script:PickerLock) { try { $script:PickerLock.Close(); $script:PickerLock.Dispose() } catch {}; $script:PickerLock = $null }
 
 if ($Global:ActiveProfileName -eq "") { return }
 Load-GameData

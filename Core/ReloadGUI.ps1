@@ -54,6 +54,21 @@ try {
     }
 } catch {}
 
+# --- SINGLETON: hanya SATU instance Restart Center (hanya TUI Start-Game yang boleh multi-instance) ---
+$script:InstLockPath = Join-Path $PSScriptRoot "Data\reloadgui.lock"
+$_dataDir = Split-Path -Parent $script:InstLockPath
+if (-not (Test-Path $_dataDir)) { try { New-Item -ItemType Directory -Path $_dataDir | Out-Null } catch {} }
+try {
+    $script:InstLock = [System.IO.File]::Open($script:InstLockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+    try { [System.IO.File]::WriteAllText($script:InstLockPath, "$PID") } catch {}
+} catch {
+    $holder = ""
+    try { $holder = [System.IO.File]::ReadAllText($script:InstLockPath).Trim() } catch {}
+    if ($holder -eq "") { $holder = "tidak diketahui" }
+    try { [System.Windows.Forms.MessageBox]::Show("Restart Center sudah berjalan (PID $holder). Hanya satu instance yang diizinkan.", "Sudah Berjalan") | Out-Null } catch { Write-Host "[Restart Center] Sudah berjalan (PID $holder)" }
+    exit 1
+}
+
 $Global:RootPath = Split-Path -Parent $PSScriptRoot
 $Global:ReloadLogPath = Join-Path $Global:RootPath "Data\reload.log"
 $Global:MeLockPath = Join-Path $Global:RootPath "Data\market_engine.lock"

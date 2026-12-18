@@ -10,6 +10,21 @@ $AdminVotesPath = Join-Path $AdminRoot "Data\stock_votes.json"
 $AdminAnnouncePath = Join-Path $AdminRoot "Data\announcements.json"
 $AdminProfilesDir = Join-Path $AdminRoot "Data\profiles"
 
+# --- SINGLETON: hanya SATU instance Admin GUI (hanya TUI Start-Game yang boleh multi-instance) ---
+$script:InstLockPath = Join-Path $AdminRoot "Data\admingui.lock"
+$_dataDir = Split-Path -Parent $script:InstLockPath
+if (-not (Test-Path $_dataDir)) { try { New-Item -ItemType Directory -Path $_dataDir | Out-Null } catch {} }
+try {
+    $script:InstLock = [System.IO.File]::Open($script:InstLockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+    try { [System.IO.File]::WriteAllText($script:InstLockPath, "$PID") } catch {}
+} catch {
+    $holder = ""
+    try { $holder = [System.IO.File]::ReadAllText($script:InstLockPath).Trim() } catch {}
+    if ($holder -eq "") { $holder = "tidak diketahui" }
+    try { [System.Windows.Forms.MessageBox]::Show("Admin GUI sudah berjalan (PID $holder). Hanya satu instance yang diizinkan.", "Sudah Berjalan") | Out-Null } catch { Write-Host "[Admin GUI] Sudah berjalan (PID $holder)" }
+    exit 1
+}
+
 $Global:Config = @{}
 if (Test-Path $AdminConfigPath) { . $AdminConfigPath }
 . (Join-Path $AdminRoot "Modules\Storage.ps1")
