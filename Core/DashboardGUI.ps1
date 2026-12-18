@@ -954,6 +954,20 @@ $lblWorkerNote.Location = New-Object System.Drawing.Point(20, 200)
 $lblWorkerNote.AutoSize = $true
 $panelWorker.Controls.Add($lblWorkerNote)
 
+$lvWorkers = New-Object System.Windows.Forms.ListView
+$lvWorkers.View = [System.Windows.Forms.View]::Details
+$lvWorkers.FullRowSelect = $true
+$lvWorkers.GridLines = $true
+$lvWorkers.Location = New-Object System.Drawing.Point(20, 235)
+$lvWorkers.Size = New-Object System.Drawing.Size(540, 180)
+$lvWorkers.Anchor = ([System.Windows.Forms.AnchorStyles]::Top -bor [System.Windows.Forms.AnchorStyles]::Left -bor [System.Windows.Forms.AnchorStyles]::Right -bor [System.Windows.Forms.AnchorStyles]::Bottom)
+[void]$lvWorkers.Columns.Add("ID", 70)
+[void]$lvWorkers.Columns.Add("Nama", 170)
+[void]$lvWorkers.Columns.Add("Level", 60)
+[void]$lvWorkers.Columns.Add("Total Jam Kerja", 110)
+[void]$lvWorkers.Columns.Add("Total Item Dibangun", 130)
+$panelWorker.Controls.Add($lvWorkers)
+
 # --- SUB-PANEL MATEMATIKA ---
 $panelMath = New-Object System.Windows.Forms.Panel
 $panelMath.Dock = [System.Windows.Forms.DockStyle]::Fill
@@ -1239,6 +1253,7 @@ $lvMarketList.Location = New-Object System.Drawing.Point(20, 68)
 $lvMarketList.Size = New-Object System.Drawing.Size(540, 150)
 $lvMarketList.Anchor = ([System.Windows.Forms.AnchorStyles]::Top -bor [System.Windows.Forms.AnchorStyles]::Left -bor [System.Windows.Forms.AnchorStyles]::Right)
 [void]$lvMarketList.Columns.Add("Tipe", 90)
+[void]$lvMarketList.Columns.Add("ID", 70)
 [void]$lvMarketList.Columns.Add("Harga", 95)
 [void]$lvMarketList.Columns.Add("Fasilitas", 115)
 [void]$lvMarketList.Columns.Add("Dari Profil", 105)
@@ -1270,6 +1285,7 @@ $lvRentals.Location = New-Object System.Drawing.Point(20, 310)
 $lvRentals.Size = New-Object System.Drawing.Size(540, 145)
 $lvRentals.Anchor = ([System.Windows.Forms.AnchorStyles]::Top -bor [System.Windows.Forms.AnchorStyles]::Left -bor [System.Windows.Forms.AnchorStyles]::Right)
 [void]$lvRentals.Columns.Add("Tipe", 90)
+[void]$lvRentals.Columns.Add("ID", 70)
 [void]$lvRentals.Columns.Add("Fasilitas", 150)
 [void]$lvRentals.Columns.Add("Sewa/Jam", 100)
 [void]$lvRentals.Columns.Add("Status", 80)
@@ -1547,6 +1563,61 @@ function Get-WorkerHireCost {
     return (Get-Cfg 'WorkerBaseCost' 25000.0) * [Math]::Pow((Get-Cfg 'WorkerCostGrowth' 1.35), [int]$w.Count)
 }
 
+# Nama manusia 2~3 kata (depan [tengah] belakang)
+$script:WorkerFirstNames = @("Andi","Budi","Citra","Dewi","Eko","Fitri","Gilang","Hana","Irfan","Joko","Kartika","Lutfi","Maya","Nanda","Oscar","Putri","Rizky","Sari","Tono","Umar","Vina","Wahyu","Yanti","Zaki","Bagus","Cindy","Dedi","Endah","Fajar","Gita","Hendra","Indah")
+$script:WorkerMidNames = @("Putra","Putri","Pratama","Wibowo","")
+$script:WorkerLastNames = @("Santoso","Wijaya","Saputra","Hidayat","Nugroho","Maulana","Firmansyah","Kusuma","Halim","Setiawan","Ramadhan","Tanjung","Simanjuntak","Wibowo","Siregar")
+
+function Get-RandomWorkerName {
+    $n = $script:WorkerFirstNames[(Get-Random -Minimum 0 -Maximum $script:WorkerFirstNames.Count)]
+    $m = $script:WorkerMidNames[(Get-Random -Minimum 0 -Maximum $script:WorkerMidNames.Count)]
+    if ($m -ne "") { $n = "$n $m" }
+    $l = $script:WorkerLastNames[(Get-Random -Minimum 0 -Maximum $script:WorkerLastNames.Count)]
+    return "$n $l"
+}
+
+# Buat 1 entri pekerja. veteran=$true utk migrasi save lama (statistik acak agar berbeda tiap nama)
+function New-WorkerEntry([bool]$veteran) {
+    if ($veteran) {
+        $lvl = Get-Random -Minimum 1 -Maximum 4
+        $hours = [Math]::Round((Get-Random -Minimum 20 -Maximum 400) * ($lvl / 2.0), 1)
+        $built = Get-Random -Minimum 0 -Maximum ($lvl * 3 + 1)
+    } else {
+        $lvl = 1; $hours = 0.0; $built = 0
+    }
+    # Id 8 karakter hex acak (GUID) - tabrakan antar pekerja bisa diabaikan
+    $wid = [Guid]::NewGuid().ToString("N").Substring(0, 8)
+    return [PSCustomObject]@{ Id = $wid; Name = (Get-RandomWorkerName); Level = $lvl; Hours = $hours; Built = $built }
+}
+
+# Sinkron roster dgn Count: kekurangan diisi pekerja veteran acak (migrasi save lama)
+function Get-WorkerRoster {
+    $w = Get-Workers
+    $rp = $w.PSObject.Properties['Roster']
+    $roster = @()
+    if ($null -ne $rp -and $null -ne $rp.Value) { $roster = @($rp.Value) }
+    $changed = $false
+    while ($roster.Count -lt ([int]$w.Count)) { $roster = @($roster) + (New-WorkerEntry $true); $changed = $true }
+    if ($roster.Count -gt ([int]$w.Count)) { $roster = @($roster | Select-Object -First ([int]$w.Count)); $changed = $true }
+    if ($null -eq $rp -or $changed) { $w | Add-Member -MemberType NoteProperty -Name Roster -Value $roster -Force }
+    return $roster
+}
+
+function Get-HouseWorkerIds($h) {
+    $p = $h.PSObject.Properties['WorkerIds']
+    if ($null -eq $p -or $null -eq $p.Value) { return @() }
+    return @($p.Value)
+}
+
+# Id pekerja yang sedang ditugaskan di rumah yang belum selesai
+function Get-BusyWorkerIds {
+    $busy = @{}
+    foreach ($h in @(Get-Houses)) {
+        if (-not (Test-HouseDone $h)) { foreach ($wid in (Get-HouseWorkerIds $h)) { $busy[[string]$wid] = $true } }
+    }
+    return $busy
+}
+
 function Update-WorkerUI {
     if ($null -eq $Global:GameState) { return }
     $w = Get-Workers
@@ -1559,6 +1630,18 @@ function Update-WorkerUI {
     $cost = Get-WorkerHireCost
     $btnWorkerHire.Text = "Rekrut Pekerja (Rp {0:N0})" -f $cost
     $btnWorkerHire.Enabled = ([double]$Global:GameState.Player.Money -ge $cost)
+    $roster = @(Get-WorkerRoster)
+    $lvWorkers.BeginUpdate()
+    $lvWorkers.Items.Clear()
+    foreach ($wk in $roster) {
+        $item = New-Object System.Windows.Forms.ListViewItem([string]$wk.Id)
+        [void]$item.SubItems.Add([string]$wk.Name)
+        [void]$item.SubItems.Add([string][int]$wk.Level)
+        [void]$item.SubItems.Add(("{0:N1} jam" -f [double]$wk.Hours))
+        [void]$item.SubItems.Add([string][int]$wk.Built)
+        [void]$lvWorkers.Items.Add($item)
+    }
+    $lvWorkers.EndUpdate()
 }
 
 function Hire-Worker {
@@ -1569,7 +1652,10 @@ function Hire-Worker {
     }
     $Global:GameState.Player.Money -= $cost
     $w = Get-Workers
+    $roster = @(Get-WorkerRoster)
     $w | Add-Member -MemberType NoteProperty -Name Count -Value (([int]$w.Count) + 1) -Force
+    $roster = @($roster) + (New-WorkerEntry $false)   # pekerja baru: nama acak, level/jam/built mulai nol
+    $w | Add-Member -MemberType NoteProperty -Name Roster -Value $roster -Force
     Update-WorkerUI
     Update-BuildUI
     Update-AllUI
@@ -1878,10 +1964,43 @@ function Get-HouseRemainingSec($h) {
 }
 
 function Advance-Houses {
+    $roster = @(Get-WorkerRoster)
+    $speed = Get-WorkerSpeedFactor
     foreach ($h in @(Get-Houses)) {
         if (Test-HouseDone $h) { continue }
-        $whPerSec = ([int]$h.Workers) * (Get-WorkerSpeedFactor) / 3600.0
-        $h | Add-Member -MemberType NoteProperty -Name WorkDone -Value (([double]$h.WorkDone) + $whPerSec) -Force
+        # Isi slot pekerja rumah dgn pekerja acak yang bebas (kompat rumah lama & penambahan pekerja)
+        $wids = @(Get-HouseWorkerIds $h)
+        while ($wids.Count -lt ([int]$h.Workers) -and $roster.Count -gt 0) {
+            $busy = Get-BusyWorkerIds
+            $free = @($roster | Where-Object { -not $busy.ContainsKey([string]$_.Id) })
+            if ($free.Count -gt 0) { $pick = $free[(Get-Random -Minimum 0 -Maximum $free.Count)] }
+            else { $pick = $roster[(Get-Random -Minimum 0 -Maximum $roster.Count)] }
+            $wids = @($wids) + [string]$pick.Id
+        }
+        if ($wids.Count -gt 0) { $h | Add-Member -MemberType NoteProperty -Name WorkerIds -Value $wids -Force }
+        $prev = [double]$h.WorkDone
+        $whPerSec = ([int]$h.Workers) * $speed / 3600.0
+        $h | Add-Member -MemberType NoteProperty -Name WorkDone -Value ($prev + $whPerSec) -Force
+        # Kredit jam kerja utk tiap pekerja yang ditugaskan; level naik tiap 120 jam kerja
+        if ($wids.Count -gt 0) {
+            $perWorker = $speed / 3600.0
+            foreach ($wid in $wids) {
+                $wk = $roster | Where-Object { $_.Id -eq $wid } | Select-Object -First 1
+                if ($null -ne $wk) {
+                    $nh = ([double]$wk.Hours) + $perWorker
+                    $wk | Add-Member -MemberType NoteProperty -Name Hours -Value $nh -Force
+                    $nl = 1 + [int][Math]::Floor($nh / 120.0)
+                    if ($nl -gt ([int]$wk.Level)) { $wk | Add-Member -MemberType NoteProperty -Name Level -Value $nl -Force }
+                }
+            }
+        }
+        # Rumah selesai tepat tick ini -> +1 item dibangun utk tiap pekerja penugasannya
+        if ($prev -lt [double]$h.TotalWork -and ([double]$h.WorkDone) -ge [double]$h.TotalWork) {
+            foreach ($wid in $wids) {
+                $wk = $roster | Where-Object { $_.Id -eq $wid } | Select-Object -First 1
+                if ($null -ne $wk) { $wk | Add-Member -MemberType NoteProperty -Name Built -Value (([int]$wk.Built) + 1) -Force }
+            }
+        }
     }
 }
 
@@ -1895,6 +2014,15 @@ function Test-HouseDone($h) {
 function Get-HouseById($id) {
     foreach ($h in @(Get-Houses)) { if ($h.Id -eq $id) { return $h } }
     return $null
+}
+
+# ID pendek 6 karakter (dari Id GUID) untuk identifikasi visual di tabel
+function Get-ShortId($o) {
+    $p = $o.PSObject.Properties['Id']
+    if ($null -eq $p -or $null -eq $p.Value) { return "-" }
+    $s = [string]$p.Value
+    if ($s.Length -gt 6) { $s = $s.Substring(0, 6) }
+    return $s.ToUpper()
 }
 
 function Get-HouseSellPrice($h) {
@@ -2256,7 +2384,9 @@ function Update-MarketUI {
         $fac = "-"
         $p4 = $m.PSObject.Properties['Facilities']
         if ($null -ne $p4 -and $null -ne $p4.Value -and @($p4.Value).Count -gt 0) { $fac = (@($p4.Value) -join ", ") }
+        $idShort = Get-ShortId $m
         $item = New-Object System.Windows.Forms.ListViewItem($mType)
+        [void]$item.SubItems.Add($idShort)
         [void]$item.SubItems.Add(("Rp {0:N0}" -f $price))
         [void]$item.SubItems.Add($fac)
         [void]$item.SubItems.Add($seller)
@@ -2315,6 +2445,7 @@ function Update-MarketUI {
         if ($null -ne $ep) { try { $earned = [double]$ep.Value } catch { $earned = 0.0 } }
         $totalEarned += $earned
         $item = New-Object System.Windows.Forms.ListViewItem($rType)
+        [void]$item.SubItems.Add((Get-ShortId $r))
         [void]$item.SubItems.Add($fac)
         [void]$item.SubItems.Add(("Rp {0:N0}" -f $rent))
         [void]$item.SubItems.Add($(if ($on) { "Disewa" } else { "Kosong" }))
@@ -2472,7 +2603,10 @@ $btnBuildAddWorker.Add_Click({
     }
     $Global:GameState.Player.Money -= $cost
     $w = Get-Workers
+    $roster = @(Get-WorkerRoster)
     $w | Add-Member -MemberType NoteProperty -Name Count -Value (([int]$w.Count) + 1) -Force
+    $roster = @($roster) + (New-WorkerEntry $false)   # pekerja baru: nama acak
+    $w | Add-Member -MemberType NoteProperty -Name Roster -Value $roster -Force
     $h | Add-Member -MemberType NoteProperty -Name Workers -Value (([int]$h.Workers) + 1) -Force
     $h | Add-Member -MemberType NoteProperty -Name Cost -Value (([double]$h.Cost) + $cost) -Force
     Add-WorkStat 'HouseSpend' $cost
