@@ -483,6 +483,7 @@ $mainLayout.Controls.Add($panelTable, 0, 1)
 
 $panelTable.Controls.Add($dgvStocks)
 
+$dgvStocks.Columns.Add("No", "No") | Out-Null
 $dgvStocks.Columns.Add("Ticker", "Ticker") | Out-Null
 $dgvStocks.Columns.Add("HargaBeli", "Harga Beli") | Out-Null
 $dgvStocks.Columns.Add("HargaSkrg", "Harga Skrg") | Out-Null
@@ -985,8 +986,9 @@ $lvWorkers.Location = New-Object System.Drawing.Point(20, 235)
 # agar tabel tidak ikut memanjang saat jendela di-maximize dan menampilkan semua baris).
 # Lebar juga tetap (seperlunya, pas dgn jumlah kolom; anchor kanan dilepas) supaya scrollbar
 # vertikal menempel di samping kolom terakhir - tidak terdorong jauh ke kanan oleh area kosong.
-$lvWorkers.Size = New-Object System.Drawing.Size(700, 390)
+$lvWorkers.Size = New-Object System.Drawing.Size(745, 390)
 $lvWorkers.Anchor = ([System.Windows.Forms.AnchorStyles]::Top -bor [System.Windows.Forms.AnchorStyles]::Left)
+[void]$lvWorkers.Columns.Add("No", 40)
 [void]$lvWorkers.Columns.Add("ID", 70)
 [void]$lvWorkers.Columns.Add("Nama", 140)
 [void]$lvWorkers.Columns.Add("Level", 55)
@@ -1233,8 +1235,9 @@ $lvBuilds.View = [System.Windows.Forms.View]::Details
 $lvBuilds.FullRowSelect = $true
 $lvBuilds.GridLines = $true
 $lvBuilds.Location = New-Object System.Drawing.Point(20, 384)
-$lvBuilds.Size = New-Object System.Drawing.Size(540, 152)
-$lvBuilds.Anchor = ([System.Windows.Forms.AnchorStyles]::Top -bor [System.Windows.Forms.AnchorStyles]::Left -bor [System.Windows.Forms.AnchorStyles]::Right)
+# Lebar tetap pas jumlah kolom (anchor kanan dilepas) supaya scrollbar vertikal selalu terlihat di kanan tabel
+$lvBuilds.Size = New-Object System.Drawing.Size(765, 152)
+$lvBuilds.Anchor = ([System.Windows.Forms.AnchorStyles]::Top -bor [System.Windows.Forms.AnchorStyles]::Left)
 [void]$lvBuilds.Columns.Add("No", 40)
 [void]$lvBuilds.Columns.Add("Tipe", 80)
 [void]$lvBuilds.Columns.Add("ID", 70)
@@ -1292,8 +1295,10 @@ $lvMarketList.View = [System.Windows.Forms.View]::Details
 $lvMarketList.FullRowSelect = $true
 $lvMarketList.GridLines = $true
 $lvMarketList.Location = New-Object System.Drawing.Point(20, 68)
-$lvMarketList.Size = New-Object System.Drawing.Size(540, 150)
-$lvMarketList.Anchor = ([System.Windows.Forms.AnchorStyles]::Top -bor [System.Windows.Forms.AnchorStyles]::Left -bor [System.Windows.Forms.AnchorStyles]::Right)
+# Lebar tetap pas jumlah kolom (anchor kanan dilepas) supaya scrollbar vertikal selalu terlihat di kanan tabel
+$lvMarketList.Size = New-Object System.Drawing.Size(710, 150)
+$lvMarketList.Anchor = ([System.Windows.Forms.AnchorStyles]::Top -bor [System.Windows.Forms.AnchorStyles]::Left)
+[void]$lvMarketList.Columns.Add("No", 40)
 [void]$lvMarketList.Columns.Add("Tipe", 90)
 [void]$lvMarketList.Columns.Add("ID", 70)
 [void]$lvMarketList.Columns.Add("Harga", 95)
@@ -1324,8 +1329,10 @@ $lvRentals.View = [System.Windows.Forms.View]::Details
 $lvRentals.FullRowSelect = $true
 $lvRentals.GridLines = $true
 $lvRentals.Location = New-Object System.Drawing.Point(20, 310)
-$lvRentals.Size = New-Object System.Drawing.Size(540, 145)
-$lvRentals.Anchor = ([System.Windows.Forms.AnchorStyles]::Top -bor [System.Windows.Forms.AnchorStyles]::Left -bor [System.Windows.Forms.AnchorStyles]::Right)
+# Lebar tetap pas jumlah kolom (anchor kanan dilepas) supaya scrollbar vertikal selalu terlihat di kanan tabel
+$lvRentals.Size = New-Object System.Drawing.Size(770, 145)
+$lvRentals.Anchor = ([System.Windows.Forms.AnchorStyles]::Top -bor [System.Windows.Forms.AnchorStyles]::Left)
+[void]$lvRentals.Columns.Add("No", 40)
 [void]$lvRentals.Columns.Add("Tipe", 90)
 [void]$lvRentals.Columns.Add("ID", 70)
 [void]$lvRentals.Columns.Add("Fasilitas", 150)
@@ -1701,8 +1708,11 @@ function Update-WorkerUI {
     $lblWorkersRefresh.Text = "Diperbarui 0 detik lalu"
     $lvWorkers.BeginUpdate()
     $lvWorkers.Items.Clear()
+    $wno = 0
     foreach ($wk in $roster) {
-        $item = New-Object System.Windows.Forms.ListViewItem([string]$wk.Id)
+        $wno++
+        $item = New-Object System.Windows.Forms.ListViewItem([string]$wno)
+        [void]$item.SubItems.Add([string]$wk.Id)
         [void]$item.SubItems.Add([string]$wk.Name)
         [void]$item.SubItems.Add([string][int]$wk.Level)
         [void]$item.SubItems.Add(("{0:N1} jam" -f [double]$wk.Hours))
@@ -2429,7 +2439,9 @@ function Update-MarketUI {
     $selEntry = $null
     $lvMarketList.BeginUpdate()
     $lvMarketList.Items.Clear()
+    $mno = 0
     foreach ($m in $list) {
+        $mno++
         $mType = "Rumah"
         $p = $m.PSObject.Properties['Type']
         if ($null -ne $p -and $p.Value) { $mType = [string]$p.Value }
@@ -2460,7 +2472,8 @@ function Update-MarketUI {
         $p4 = $m.PSObject.Properties['Facilities']
         if ($null -ne $p4 -and $null -ne $p4.Value -and @($p4.Value).Count -gt 0) { $fac = (@($p4.Value) -join ", ") }
         $idShort = Get-ShortId $m
-        $item = New-Object System.Windows.Forms.ListViewItem($mType)
+        $item = New-Object System.Windows.Forms.ListViewItem([string]$mno)
+        [void]$item.SubItems.Add($mType)
         [void]$item.SubItems.Add($idShort)
         [void]$item.SubItems.Add(("Rp {0:N0}" -f $price))
         [void]$item.SubItems.Add($fac)
@@ -2503,7 +2516,9 @@ function Update-MarketUI {
     $totalEarned = 0.0
     $lvRentals.BeginUpdate()
     $lvRentals.Items.Clear()
+    $rno = 0
     foreach ($r in (Get-Rentals)) {
+        $rno++
         $rType = "Rumah"
         $rp = $r.PSObject.Properties['Type']
         if ($null -ne $rp) { $rType = [string]$rp.Value }
@@ -2519,7 +2534,8 @@ function Update-MarketUI {
         $ep = $r.PSObject.Properties['Earned']
         if ($null -ne $ep) { try { $earned = [double]$ep.Value } catch { $earned = 0.0 } }
         $totalEarned += $earned
-        $item = New-Object System.Windows.Forms.ListViewItem($rType)
+        $item = New-Object System.Windows.Forms.ListViewItem([string]$rno)
+        [void]$item.SubItems.Add($rType)
         [void]$item.SubItems.Add((Get-ShortId $r))
         [void]$item.SubItems.Add($fac)
         [void]$item.SubItems.Add(("Rp {0:N0}" -f $rent))
@@ -2538,7 +2554,6 @@ function Update-MarketUI {
 }
 
 function Update-BuildUI {
-    $lvBuilds.Width = [Math]::Max(400, [int]($panelBuild.ClientSize.Width * 0.9))
     if ($null -ne $Global:BuildEndTime) {
         $old = [PSCustomObject]@{ Id = [Guid]::NewGuid().ToString("N"); EndUtc = $Global:BuildEndTime.ToString('o'); Cost = ($Global:Config.BuildMaterialCost + $Global:Config.BuildLaborCost) }
         $Global:GameState.Houses = @(@(Get-Houses) + @($old))
@@ -2665,7 +2680,7 @@ function Show-WorkerPicker($h) {
 
     $form = New-Object System.Windows.Forms.Form
     $form.Text = ("Pilih Pekerja - Rumah {0} ({1})" -f $hid, $typeName)
-    $form.Size = New-Object System.Drawing.Size(600, 440)
+    $form.Size = New-Object System.Drawing.Size(640, 440)
     $form.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterParent
     $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
     $form.MaximizeBox = $false
@@ -2682,8 +2697,9 @@ function Show-WorkerPicker($h) {
     $lv.MultiSelect = $false
     $lv.HideSelection = $false
     $lv.Location = New-Object System.Drawing.Point(15, 40)
-    $lv.Size = New-Object System.Drawing.Size(555, 290)
+    $lv.Size = New-Object System.Drawing.Size(595, 290)
     $lv.Anchor = ([System.Windows.Forms.AnchorStyles]::Top -bor [System.Windows.Forms.AnchorStyles]::Left -bor [System.Windows.Forms.AnchorStyles]::Right -bor [System.Windows.Forms.AnchorStyles]::Bottom)
+    [void]$lv.Columns.Add("No", 40)
     [void]$lv.Columns.Add("ID", 70)
     [void]$lv.Columns.Add("Nama", 140)
     [void]$lv.Columns.Add("Level", 55)
@@ -2708,8 +2724,11 @@ function Show-WorkerPicker($h) {
         $lblHead.Text = ("Rumah {0} ({1}) | slot pekerja: {2} | bebas: {3} - pilih pekerja berstatus Bebas" -f $hid, $typeName, [int]$h.Workers, $free)
         $lv.BeginUpdate()
         $lv.Items.Clear()
+        $pno = 0
         foreach ($wk in $roster) {
-            $item = New-Object System.Windows.Forms.ListViewItem([string]$wk.Id)
+            $pno++
+            $item = New-Object System.Windows.Forms.ListViewItem([string]$pno)
+            [void]$item.SubItems.Add([string]$wk.Id)
             [void]$item.SubItems.Add([string]$wk.Name)
             [void]$item.SubItems.Add([string][int]$wk.Level)
             [void]$item.SubItems.Add(("{0:N1} jam" -f [double]$wk.Hours))
@@ -2730,7 +2749,7 @@ function Show-WorkerPicker($h) {
             [System.Windows.Forms.MessageBox]::Show("Pilih dulu satu pekerja dari tabel.", "Pilih Pekerja")
             return
         }
-        $wid = [string]$lv.SelectedItems[0].Text
+        $wid = [string]$lv.SelectedItems[0].SubItems[1].Text   # kolom ID (indeks 0 = No)
         $busy = Get-BusyWorkerMap
         if ($busy.ContainsKey($wid)) {
             [System.Windows.Forms.MessageBox]::Show(("Pekerja itu sedang mengerjakan rumah ID={0}. Pilih pekerja berstatus Bebas." -f $busy[$wid]), "Pilih Pekerja")
@@ -3112,9 +3131,11 @@ function Initialize-Table {
     $stocks = Load-StocksData
     $owned = Get-OwnedTickerSet
     $dgvStocks.Rows.Clear()
+    $sno = 0
     foreach ($s in $stocks) {
         if (-not $owned.ContainsKey([string]$s.Ticker)) { continue }
-        $rowIndex = $dgvStocks.Rows.Add($s.Ticker, "", "", "", "", "", "", "")
+        $sno++
+        $rowIndex = $dgvStocks.Rows.Add([string]$sno, $s.Ticker, "", "", "", "", "", "", "")
         $dgvStocks.Rows[$rowIndex].Tag = $s.Ticker
     }
     if ($dgvStocks.Rows.Count -gt 0) { $dgvStocks.Rows[0].Selected = $true }
@@ -3137,7 +3158,7 @@ function Sync-StockRows {
         foreach ($row in $dgvStocks.Rows) { if ($row.Tag) { $rowTickers[[string]$row.Tag] = $true } }
         foreach ($tk in $liveTickers.Keys) {
             if (-not $rowTickers.ContainsKey($tk)) {
-                $rowIndex = $dgvStocks.Rows.Add($tk, "", "", "", "", "", "", "")
+                $rowIndex = $dgvStocks.Rows.Add([string]($dgvStocks.Rows.Count + 1), $tk, "", "", "", "", "", "", "")
                 $dgvStocks.Rows[$rowIndex].Tag = $tk
                 Write-Host "[STOCK] Saham masuk tabel (dimiliki): $tk"
             }

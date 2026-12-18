@@ -449,7 +449,8 @@ $lvwProfiles.View = [System.Windows.Forms.View]::Details
 $lvwProfiles.FullRowSelect = $true
 $lvwProfiles.HideSelection = $true
 $lvwProfiles.Location = New-Object System.Drawing.Point(15, 48)
-$lvwProfiles.Size = New-Object System.Drawing.Size(660, 330)
+$lvwProfiles.Size = New-Object System.Drawing.Size(700, 330)
+[void]$lvwProfiles.Columns.Add("No", 40)
 [void]$lvwProfiles.Columns.Add("Nama", 150)
 [void]$lvwProfiles.Columns.Add("Level", 60)
 [void]$lvwProfiles.Columns.Add("Cash (Rp)", 130)
@@ -508,7 +509,8 @@ function Update-ProfilTabUI {
             $lock = Test-AdminProfileLock $f.BaseName
             $status = "Bebas"
             if ($lock) { $status = ("TERKUNCI (PID {0})" -f $lock.Pid) }
-            $item = New-Object System.Windows.Forms.ListViewItem($f.BaseName)
+            $item = New-Object System.Windows.Forms.ListViewItem([string]$profCount)
+            [void]$item.SubItems.Add($f.BaseName)
             [void]$item.SubItems.Add([string]$lvl)
             [void]$item.SubItems.Add(("{0:N2}" -f $money))
             [void]$item.SubItems.Add($lastStr)
@@ -527,7 +529,7 @@ $btnProfilRefresh.Add_Click({ Update-ProfilTabUI })
 $btnProfilDelete.Add_Click({
     $sel = $lvwProfiles.SelectedItems
     if (-not $sel -or @($sel).Count -eq 0) { [void][System.Windows.Forms.MessageBox]::Show("Pilih profil dulu di daftar."); return }
-    $name = $sel[0].Text
+    $name = [string]$sel[0].SubItems[1].Text   # kolom Nama (indeks 0 = No)
     $lock = Test-AdminProfileLock $name
     if ($lock) {
         [void][System.Windows.Forms.MessageBox]::Show(("Profil '{0}' sedang berjalan (PID {1}). Tutup dulu window TUI/GUI-nya sebelum menghapus." -f $name, $lock.Pid))

@@ -76,15 +76,18 @@ $timer.Add_Tick({
             $devs = Read-JsonSafe $devsPath $null
             if ($null -eq $devs) { return }
             $dt = New-Object System.Data.DataTable
+            $dt.Columns.Add("No") | Out-Null
             $dt.Columns.Add("Nama Device") | Out-Null
             $dt.Columns.Add("Status") | Out-Null
             $dt.Columns.Add("Profil") | Out-Null
             
+            $devNo = 0
             foreach ($prop in $devs.PSObject.Properties) {
+                $devNo++
                 $d = $prop.Value
                 $prof = "-"
                 if ($null -ne $d.PSObject.Properties["Profile"]) { $prof = $d.Profile }
-                $dt.Rows.Add($d.Name, $d.Status, $prof) | Out-Null
+                $dt.Rows.Add([string]$devNo, $d.Name, $d.Status, $prof) | Out-Null
             }
             $dgvClients.DataSource = $dt
         } catch {}
