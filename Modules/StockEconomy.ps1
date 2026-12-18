@@ -7,6 +7,9 @@
 #   dividend_payouts.json: payout dividen ke pemilik (GUI penjual memproses)
 # GUI/web hanya menulis permintaan + membaca. Tulis atomik via Storage.ps1.
 . (Join-Path $PSScriptRoot "Storage.ps1")
+# Fase 1 SQLite: cermin append-only (announcements + trades). Silent-fail - JSON tetap sumber kebenaran.
+. (Join-Path $PSScriptRoot "Db.ps1")
+. (Join-Path $PSScriptRoot "DataStore.ps1")
 
 $Global:TradesPath        = Join-Path $PSScriptRoot "..\Data\trades.json"
 $Global:IpoRequestsPath   = Join-Path $PSScriptRoot "..\Data\ipo_requests.json"
@@ -54,12 +57,14 @@ function Write-SeLog([string]$msg) {
 
 function Add-SeAnnouncement([string]$msg) {
     try {
+        $timeIso = [DateTime]::UtcNow.ToString("o")
         $items = Read-JsonSafe $Global:AnnouncementsPath @()
         if ($null -eq $items) { $items = @() }
         $items = @($items)
-        $items += @{ Time = [DateTime]::UtcNow.ToString("o"); Message = $msg }
+        $items += @{ Time = $timeIso; Message = $msg }
         while (@($items).Count -gt 50) { $items = @($items[1..(@($items).Count - 1)]) }
         Write-JsonSafe $Global:AnnouncementsPath $items 4 | Out-Null
+        Mirror-SeAnnouncement -TimeIso $timeIso -Message $msg
     } catch { }
 }
 
@@ -113,6 +118,7 @@ function Send-TradeLog($t) {
         return (Write-JsonSafe $Global:TradesPath @($list) 5)
     }
     if ($null -eq $res) { return $false }
+    if ([bool]$res) { Mirror-SeTrade $entry }
     return ([bool]$res)
 }
 

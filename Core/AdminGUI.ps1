@@ -29,6 +29,8 @@ try {
 $Global:Config = @{}
 if (Test-Path $AdminConfigPath) { . $AdminConfigPath }
 . (Join-Path $AdminRoot "Modules\Storage.ps1")
+. (Join-Path $AdminRoot "Modules\Db.ps1")
+. (Join-Path $AdminRoot "Modules\DataStore.ps1")
 
 $ColorBg      = [System.Drawing.Color]::FromArgb(24, 24, 28)
 $ColorPanel   = [System.Drawing.Color]::FromArgb(36, 36, 42)
@@ -184,12 +186,14 @@ function Get-AdminStocks {
 
 function Add-AdminAnnounce($msg) {
     try {
+        $timeIso = [DateTime]::UtcNow.ToString("o")
         $items = Read-JsonSafe $AdminAnnouncePath @()
         if ($null -eq $items) { $items = @() }
         $items = @($items)
-        $items += @{ Time = [DateTime]::UtcNow.ToString("o"); Message = $msg }
+        $items += @{ Time = $timeIso; Message = $msg }
         while (@($items).Count -gt 50) { $items = @($items[1..(@($items).Count - 1)]) }
         Write-JsonSafe $AdminAnnouncePath $items 4 | Out-Null
+        Mirror-SeAnnouncement -TimeIso $timeIso -Message $msg
     } catch { }
 }
 

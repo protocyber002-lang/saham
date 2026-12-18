@@ -38,3 +38,7 @@ Data/stocks.json
 Data/save.json
 # File sementara tulis-atomik
 *.tmp
+# SQLite cermin (Fase 1+)
+Data/game.db
+Data/game.db-wal
+Data/game.db-shm
