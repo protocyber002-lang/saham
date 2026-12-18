@@ -981,8 +981,10 @@ $lvWorkers.View = [System.Windows.Forms.View]::Details
 $lvWorkers.FullRowSelect = $true
 $lvWorkers.GridLines = $true
 $lvWorkers.Location = New-Object System.Drawing.Point(20, 235)
-$lvWorkers.Size = New-Object System.Drawing.Size(540, 180)
-$lvWorkers.Anchor = ([System.Windows.Forms.AnchorStyles]::Top -bor [System.Windows.Forms.AnchorStyles]::Left -bor [System.Windows.Forms.AnchorStyles]::Right -bor [System.Windows.Forms.AnchorStyles]::Bottom)
+# Tinggi dibatasi ±20 baris; pekerja lebih banyak -> scroll di dalam tabel (anchor bawah dilepas
+# agar tabel tidak ikut memanjang saat jendela di-maximize dan menampilkan semua baris)
+$lvWorkers.Size = New-Object System.Drawing.Size(540, 390)
+$lvWorkers.Anchor = ([System.Windows.Forms.AnchorStyles]::Top -bor [System.Windows.Forms.AnchorStyles]::Left -bor [System.Windows.Forms.AnchorStyles]::Right)
 [void]$lvWorkers.Columns.Add("ID", 70)
 [void]$lvWorkers.Columns.Add("Nama", 140)
 [void]$lvWorkers.Columns.Add("Level", 55)
@@ -991,12 +993,12 @@ $lvWorkers.Anchor = ([System.Windows.Forms.AnchorStyles]::Top -bor [System.Windo
 [void]$lvWorkers.Columns.Add("Status", 215)
 $panelWorker.Controls.Add($lvWorkers)
 
-$btnWorkersRefresh = Create-ActionButton "Refresh" 20 425 110 34 $ColorSuccess
+$btnWorkersRefresh = Create-ActionButton "Refresh" 20 640 110 34 $ColorSuccess
 $panelWorker.Controls.Add($btnWorkersRefresh)
 $lblWorkersRefresh = New-Object System.Windows.Forms.Label
 $lblWorkersRefresh.Text = "Diperbarui 0 detik lalu"
 $lblWorkersRefresh.ForeColor = [System.Drawing.Color]::Gray
-$lblWorkersRefresh.Location = New-Object System.Drawing.Point(140, 432)
+$lblWorkersRefresh.Location = New-Object System.Drawing.Point(140, 647)
 $lblWorkersRefresh.AutoSize = $true
 $panelWorker.Controls.Add($lblWorkersRefresh)
 
