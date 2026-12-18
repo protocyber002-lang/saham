@@ -72,6 +72,12 @@ function Get-Cfg([string]$key, [double]$def) {
     return $def
 }
 
+# Waktu Indonesia Barat (UTC+7) - dipakai untuk log kerja & batas waktu bonus.
+function Get-WibNow {
+    try { return [System.TimeZoneInfo]::ConvertTimeBySystemTimeZoneId([DateTime]::UtcNow, "SE Asia Standard Time") }
+    catch { return [DateTime]::UtcNow.AddHours(7.0) }
+}
+
 # --- KUNCI PROFIL (sama dengan TUI: satu profil satu proses) ---
 function Get-LockOwnerMessage($name, $lockPath) {
     $owner = "jendela lain"
@@ -389,7 +395,7 @@ $tabMain.Controls.Add($btnClick)
 $btnUpgrade = Create-ActionButton "Upgrade Clicker" 400 190 200 50 $ColorSuccess
 $btnUpgrade.Add_Click({
     $lvl = [int]$Global:GameState.Sectors.Clicker.Level
-    $cost = 10.0 * [Math]::Pow(1.15, $lvl - 1)
+    $cost = (Get-Cfg 'ClickerUpgradeBase' 10.0) * [Math]::Pow((Get-Cfg 'ClickerUpgradeMul' 1.15), [Math]::Max(0, $lvl - 1))
     if ($Global:GameState.Player.Money -ge $cost) {
         $Global:GameState.Player.Money -= $cost
         $Global:GameState.Sectors.Clicker.Level += 1
@@ -400,6 +406,15 @@ $btnUpgrade.Add_Click({
     }
 })
 $tabMain.Controls.Add($btnUpgrade)
+
+# Tampilkan harga upgrade clicker di tombol (dari konfigurasi).
+function Update-ClickerUI {
+    if ($null -eq $Global:GameState) { return }
+    $lvl = [int]$Global:GameState.Sectors.Clicker.Level
+    $cost = (Get-Cfg 'ClickerUpgradeBase' 10.0) * [Math]::Pow((Get-Cfg 'ClickerUpgradeMul' 1.15), [Math]::Max(0, $lvl - 1))
+    $btnUpgrade.Text = "Upgrade Clicker`n(Rp {0:N0})" -f $cost
+    $btnUpgrade.Enabled = ([double]$Global:GameState.Player.Money -ge $cost)
+}
 
 # =====================================================================
 # TAB 2: PASAR SAHAM
@@ -828,8 +843,16 @@ $panelContract.Controls.Add($lblContract3)
 $btnClaim3 = Create-ActionButton "Klaim" 560 176 150 35 $ColorSuccess
 $panelContract.Controls.Add($btnClaim3)
 
+$lblContractWib = New-Object System.Windows.Forms.Label
+$lblContractWib.Text = "Sekarang (WIB): --:--:--"
+$lblContractWib.Font = New-Object System.Drawing.Font("Consolas", 11, [System.Drawing.FontStyle]::Bold)
+$lblContractWib.ForeColor = $ColorAccent
+$lblContractWib.Location = New-Object System.Drawing.Point(20, 60)
+$lblContractWib.AutoSize = $true
+$panelContract.Controls.Add($lblContractWib)
+
 $lblContractNote = New-Object System.Windows.Forms.Label
-$lblContractNote.Text = "Kontrak baru tiap hari (UTC). Progres dihitung dari aktivitas kerja hari ini."
+$lblContractNote.Text = "Kontrak baru tiap hari (pukul 00:00 UTC = 07:00 WIB). Bonus selesai cepat jika semua kontrak diklaim sebelum pukul 09.00 WIB (lihat AdminGUI)."
 $lblContractNote.ForeColor = [System.Drawing.Color]::Gray
 $lblContractNote.Location = New-Object System.Drawing.Point(20, 230)
 $lblContractNote.AutoSize = $true
@@ -890,6 +913,31 @@ $btnMathSkip = Create-ActionButton "Skip" 130 140 100 40 ([System.Drawing.Color]
 $panelMath.Controls.Add($btnMathSubmit)
 $panelMath.Controls.Add($btnMathSkip)
 
+$lblMathTimer = New-Object System.Windows.Forms.Label
+$lblMathTimer.Text = "Waktu: 00:00"
+$lblMathTimer.Font = New-Object System.Drawing.Font("Consolas", 14, [System.Drawing.FontStyle]::Bold)
+$lblMathTimer.ForeColor = $ColorAccent
+$lblMathTimer.Location = New-Object System.Drawing.Point(300, 90)
+$lblMathTimer.AutoSize = $true
+$panelMath.Controls.Add($lblMathTimer)
+
+$lblMathBonus = New-Object System.Windows.Forms.Label
+$lblMathBonus.Text = "Bonus: 0/10 (benar tanpa skip)"
+$lblMathBonus.Font = New-Object System.Drawing.Font("Segoe UI", 10)
+$lblMathBonus.ForeColor = [System.Drawing.Color]::Orange
+$lblMathBonus.Location = New-Object System.Drawing.Point(300, 130)
+$lblMathBonus.AutoSize = $true
+$panelMath.Controls.Add($lblMathBonus)
+
+$txtMathLog = New-Object System.Windows.Forms.RichTextBox
+$txtMathLog.Location = New-Object System.Drawing.Point(20, 190)
+$txtMathLog.Size = New-Object System.Drawing.Size(660, 170)
+$txtMathLog.ReadOnly = $true
+$txtMathLog.BackColor = [System.Drawing.Color]::Black
+$txtMathLog.ForeColor = [System.Drawing.Color]::LimeGreen
+$txtMathLog.Font = New-Object System.Drawing.Font("Consolas", 8)
+$panelMath.Controls.Add($txtMathLog)
+
 # --- SUB-PANEL KETIK ULANG ---
 $panelType = New-Object System.Windows.Forms.Panel
 $panelType.Dock = [System.Windows.Forms.DockStyle]::Fill
@@ -911,6 +959,31 @@ $panelType.Controls.Add($txtTypeInput)
 
 $btnTypeSubmit = Create-ActionButton "Enter" 20 130 100 40 $ColorSuccess
 $panelType.Controls.Add($btnTypeSubmit)
+
+$lblTypeTimer = New-Object System.Windows.Forms.Label
+$lblTypeTimer.Text = "Waktu: 00:00"
+$lblTypeTimer.Font = New-Object System.Drawing.Font("Consolas", 14, [System.Drawing.FontStyle]::Bold)
+$lblTypeTimer.ForeColor = $ColorAccent
+$lblTypeTimer.Location = New-Object System.Drawing.Point(450, 80)
+$lblTypeTimer.AutoSize = $true
+$panelType.Controls.Add($lblTypeTimer)
+
+$lblTypeBonus = New-Object System.Windows.Forms.Label
+$lblTypeBonus.Text = "Bonus: 0/10 task benar"
+$lblTypeBonus.Font = New-Object System.Drawing.Font("Segoe UI", 10)
+$lblTypeBonus.ForeColor = [System.Drawing.Color]::Orange
+$lblTypeBonus.Location = New-Object System.Drawing.Point(450, 120)
+$lblTypeBonus.AutoSize = $true
+$panelType.Controls.Add($lblTypeBonus)
+
+$txtTypeLog = New-Object System.Windows.Forms.RichTextBox
+$txtTypeLog.Location = New-Object System.Drawing.Point(20, 180)
+$txtTypeLog.Size = New-Object System.Drawing.Size(660, 180)
+$txtTypeLog.ReadOnly = $true
+$txtTypeLog.BackColor = [System.Drawing.Color]::Black
+$txtTypeLog.ForeColor = [System.Drawing.Color]::LimeGreen
+$txtTypeLog.Font = New-Object System.Drawing.Font("Consolas", 8)
+$panelType.Controls.Add($txtTypeLog)
 
 # --- SUB-PANEL BANGUNAN ---
 $panelBuild = New-Object System.Windows.Forms.Panel
@@ -1164,6 +1237,67 @@ $panelMarket.Controls.Add($lblRentInfo)
 $Global:MathCurrentAnswer = 0
 $Global:MathStartTime = $null
 $Global:BuildEndTime = $null
+$Global:MathSession = @{ StartUtc = $null; Streak = 0 }
+$Global:TypeSession = @{ StartUtc = $null; Correct = 0; Active = $false }
+
+function Add-WorkLog($box, [string]$msg) {
+    if ($null -eq $box) { return }
+    try {
+        $line = "[{0}] {1}" -f (Get-WibNow).ToString("HH:mm:ss"), $msg
+        $box.AppendText($line + [Environment]::NewLine)
+        $box.SelectionStart = $box.TextLength
+        $box.ScrollToCaret()
+    } catch {}
+}
+
+function Format-WorkElapsed([double]$sec) {
+    if ($sec -lt 0) { $sec = 0.0 }
+    $ts = [TimeSpan]::FromSeconds([int]$sec)
+    if ($ts.TotalHours -ge 1.0) { return ("{0}:{1:00}:{2:00}" -f [int]$ts.TotalHours, $ts.Minutes, $ts.Seconds) }
+    return ("{0:00}:{1:00}" -f $ts.Minutes, $ts.Seconds)
+}
+
+function Update-MathBonusUI {
+    if ($null -eq $Global:GameState) { return }
+    $lblMathBonus.Text = "Bonus: {0}/{1} (benar tanpa skip)" -f $Global:MathSession.Streak, (Get-Cfg 'MathWorkStreakTarget' 10.0)
+}
+
+function Update-TypeBonusUI {
+    if ($null -eq $Global:GameState) { return }
+    $lblTypeBonus.Text = "Bonus: {0}/{1} task benar" -f $Global:TypeSession.Correct, (Get-Cfg 'TypeWorkBonusTarget' 10.0)
+}
+
+function Start-MathSession {
+    $Global:MathSession.StartUtc = [DateTime]::UtcNow
+    $Global:MathSession.Streak = 0
+    Update-MathBonusUI
+    Add-WorkLog $txtMathLog ("=== Sesi matematika dimulai (bonus Rp {0:N0} x{1} jika {2} benar tanpa skip dalam {3} dtk) ===" -f (Get-Cfg 'MathWorkStreakBonus' 100000.0), (Get-Cfg 'MathWorkStreakFastMult' 2.0), (Get-Cfg 'MathWorkStreakTarget' 10.0), (Get-Cfg 'MathWorkStreakFastSec' 30.0))
+}
+
+function Start-TypeSession {
+    $Global:TypeSession.StartUtc = $null
+    $Global:TypeSession.Correct = 0
+    $Global:TypeSession.Active = $false
+    Update-TypeBonusUI
+    Add-WorkLog $txtTypeLog ("=== Sesi ketik ulang dimulai (bonus Rp {0:N0} x{1} jika {2} task benar dalam {3} dtk sejak mulai mengetik) ===" -f (Get-Cfg 'TypeWorkBonusCash' 200000.0), (Get-Cfg 'TypeWorkBonusFastMult' 2.0), (Get-Cfg 'TypeWorkBonusTarget' 10.0), (Get-Cfg 'TypeWorkBonusFastSec' 30.0))
+}
+
+# Pewaktu naik sesi (matematika & ketik ulang): 00:00 -> berjalan tiap setengah detik.
+$script:WorkSessionTimer = New-Object System.Windows.Forms.Timer
+$script:WorkSessionTimer.Interval = 500
+$script:WorkSessionTimer.Add_Tick({
+    try {
+        if ($panelMath.Visible -and $null -ne $Global:MathSession.StartUtc) {
+            $el = ([DateTime]::UtcNow - $Global:MathSession.StartUtc).TotalSeconds
+            $lblMathTimer.Text = "Waktu: " + (Format-WorkElapsed $el)
+        }
+        if ($panelType.Visible -and $null -ne $Global:TypeSession.StartUtc) {
+            $el2 = ([DateTime]::UtcNow - $Global:TypeSession.StartUtc).TotalSeconds
+            $lblTypeTimer.Text = "Waktu: " + (Format-WorkElapsed $el2)
+        }
+    } catch {}
+})
+$script:WorkSessionTimer.Start()
 
 function Show-WorkPanel($panel) {
     $panelStat.Visible = $false
@@ -1253,15 +1387,41 @@ function Claim-Contract([int]$idx) {
     $Global:GameState.Player.Money += $reward
     $m | Add-Member -MemberType NoteProperty -Name Claimed -Value $true -Force
     Add-WorkStat 'ContractReward' $reward
+
+    # Bonus selesai cepat: semua kontrak diklaim sebelum jam batas (WIB, default 09.00)
+    $bonusMsgC = ""
+    $allDone = $true
+    for ($i = 1; $i -le 3; $i++) {
+        $mi = $c.PSObject.Properties[("M" + $i)].Value
+        if ($null -eq $mi -or -not $mi.Claimed) { $allDone = $false; break }
+    }
+    if ($allDone) {
+        $wib = Get-WibNow
+        $today = $wib.ToString("yyyy-MM-dd")
+        $givenProp = $c.PSObject.Properties['EarlyBonusDate']
+        $given = ($null -ne $givenProp -and [string]$givenProp.Value -eq $today)
+        $limitHour = (Get-Cfg 'ContractEarlyFinishHour' 9.0)
+        if (-not $given -and ($wib.TimeOfDay.TotalHours -lt $limitHour)) {
+            $eb = (Get-Cfg 'ContractEarlyFinishBonus' 1000000.0)
+            $Global:GameState.Player.Money += $eb
+            Add-WorkStat 'ContractReward' $eb
+            $c | Add-Member -MemberType NoteProperty -Name EarlyBonusDate -Value $today -Force
+            $limitTxt = "pukul {0:00}:{1:00} WIB" -f [int][Math]::Floor($limitHour), [int]([Math]::Round(($limitHour % 1) * 60))
+            $bonusMsgC = ("BONUS SELESAI CEPAT! Semua kontrak harian diklaim sebelum {0} => +Rp {1:N0}" -f $limitTxt, $eb)
+        }
+    }
+
     Update-ContractsUI
     Update-WorkStatsUI
     Update-AllUI
+    if ($bonusMsgC -ne "") { [System.Windows.Forms.MessageBox]::Show($bonusMsgC) }
 }
 
 function Update-ContractsUI {
     if ($null -eq $Global:GameState) { return }
     Ensure-Contracts
     $c = Get-Contracts
+    try { $lblContractWib.Text = "Sekarang (WIB): " + (Get-WibNow).ToString("HH:mm:ss") } catch {}
     for ($i = 1; $i -le 3; $i++) {
         $m = $c.PSObject.Properties[("M" + $i)].Value
         $lbl = Get-Variable -Name ("lblContract" + $i) -ValueOnly
@@ -1360,8 +1520,8 @@ function Update-WorkStatsUI {
 }
 
 $btnMenuStat.Add_Click({ Show-WorkPanel $panelStat; Update-WorkStatsUI })
-$btnMenuMath.Add_Click({ Show-WorkPanel $panelMath; Generate-MathQuestion })
-$btnMenuType.Add_Click({ Show-WorkPanel $panelType; Generate-TypeQuestion })
+$btnMenuMath.Add_Click({ Show-WorkPanel $panelMath; Start-MathSession; Generate-MathQuestion })
+$btnMenuType.Add_Click({ Show-WorkPanel $panelType; Start-TypeSession; Generate-TypeQuestion })
 $btnMenuBuild.Add_Click({ Show-WorkPanel $panelBuild; Update-BuildUI })
 $btnMenuContract.Add_Click({ Show-WorkPanel $panelContract; Update-ContractsUI })
 $btnMenuWorker.Add_Click({ Show-WorkPanel $panelWorker; Update-WorkerUI })
@@ -1407,7 +1567,13 @@ function Generate-MathQuestion {
     $Global:MathStartTime = [DateTime]::UtcNow
 }
 
-$btnMathSkip.Add_Click({ Add-WorkStat 'MathSkip' 1; Generate-MathQuestion })
+$btnMathSkip.Add_Click({
+    Add-WorkStat 'MathSkip' 1
+    Add-WorkLog $txtMathLog ("SKIP {0} (jawaban: {1}) - streak bonus direset" -f $lblMathSoal.Text, $Global:MathCurrentAnswer)
+    $Global:MathSession.Streak = 0
+    Update-MathBonusUI
+    Generate-MathQuestion
+})
 
 $btnMathSubmit.Add_Click({
     try {
@@ -1421,6 +1587,28 @@ $btnMathSubmit.Add_Click({
             $Global:GameState.Flags | Add-Member -MemberType NoteProperty -Name "StockBuffMult" -Value $Global:Config.MathWorkAutoMult -Force
             Add-WorkStat 'MathCorrect' 1
             Add-WorkStat 'MathReward' $reward
+
+            # Streak bonus: 10 benar tanpa skip => +Rp 100rb (x2 jika sesi < 30 dtk)
+            $Global:MathSession.Streak++
+            Update-MathBonusUI
+            Add-WorkLog $txtMathLog ("BENAR {0} jawaban: {1} (+Rp {2:N0}) - streak {3}/{4}" -f $lblMathSoal.Text, $txtMathAnswer.Text, $reward, $Global:MathSession.Streak, (Get-Cfg 'MathWorkStreakTarget' 10.0))
+            $bonusMsg = ""
+            $mTarget = [int](Get-Cfg 'MathWorkStreakTarget' 10.0)
+            if ($Global:MathSession.Streak -ge $mTarget) {
+                $sesElapsed = 99999.0
+                if ($null -ne $Global:MathSession.StartUtc) { $sesElapsed = ([DateTime]::UtcNow - $Global:MathSession.StartUtc).TotalSeconds }
+                $bonus = (Get-Cfg 'MathWorkStreakBonus' 100000.0)
+                $fast = ($sesElapsed -lt (Get-Cfg 'MathWorkStreakFastSec' 30.0))
+                if ($fast) { $bonus = $bonus * (Get-Cfg 'MathWorkStreakFastMult' 2.0) }
+                $Global:GameState.Player.Money += $bonus
+                Add-WorkStat 'MathReward' $bonus
+                $fastTxt = ""
+                if ($fast) { $fastTxt = " (cepat x{0})" -f (Get-Cfg 'MathWorkStreakFastMult' 2.0) }
+                Add-WorkLog $txtMathLog ("BONUS SESI! {0} benar tanpa skip dalam {1} (+Rp {2:N0}){3}" -f $mTarget, (Format-WorkElapsed $sesElapsed), $bonus, $fastTxt)
+                $bonusMsg = "`nBONUS SESI! {0} benar tanpa skip dalam {1} => +Rp {2:N0}{3}" -f $mTarget, (Format-WorkElapsed $sesElapsed), $bonus, $fastTxt
+                $Global:MathSession.Streak = 0
+                Update-MathBonusUI
+            }
             
             $msg = "BENAR! +Rp $reward, Auto x$($Global:Config.MathWorkAutoMult) selama $($Global:Config.MathWorkAutoSec)s."
             if ($elapsed -lt 5) {
@@ -1428,12 +1616,14 @@ $btnMathSubmit.Add_Click({
                 $Global:GameState.Flags | Add-Member -MemberType NoteProperty -Name "ClickBuffMult" -Value $Global:Config.MathWorkFastBonusClickMult -Force
                 $msg += " CEPAT! Click x$($Global:Config.MathWorkFastBonusClickMult) selama $($Global:Config.MathWorkFastBonusClickSec)s."
             }
+            $msg += $bonusMsg
             [System.Windows.Forms.MessageBox]::Show($msg)
             Generate-MathQuestion
             Update-AllUI
         } else {
-            [System.Windows.Forms.MessageBox]::Show("Salah! Jawaban: $($Global:MathCurrentAnswer)")
             Add-WorkStat 'MathWrong' 1
+            Add-WorkLog $txtMathLog ("SALAH {0} jawabanmu: {1} (benar: {2})" -f $lblMathSoal.Text, $txtMathAnswer.Text, $Global:MathCurrentAnswer)
+            [System.Windows.Forms.MessageBox]::Show("Salah! Jawaban: $($Global:MathCurrentAnswer)")
             Generate-MathQuestion
         }
     } catch {}
@@ -1458,6 +1648,17 @@ function Generate-TypeQuestion {
     $txtTypeInput.Text = ""
 }
 
+# Pewaktu ketik ulang mulai saat pengguna mulai mengetik (keystroke pertama).
+$txtTypeInput.Add_TextChanged({
+    try {
+        if ($null -ne $Global:TypeSession -and -not $Global:TypeSession.Active -and $txtTypeInput.Text.Length -gt 0 -and $Global:TypeTarget) {
+            $Global:TypeSession.Active = $true
+            $Global:TypeSession.StartUtc = [DateTime]::UtcNow
+            Add-WorkLog $txtTypeLog "Mulai mengetik - pewaktu berjalan."
+        }
+    } catch {}
+})
+
 $btnTypeSubmit.Add_Click({
     $inputText = $txtTypeInput.Text
     $target = $Global:TypeTarget
@@ -1474,7 +1675,33 @@ $btnTypeSubmit.Add_Click({
     Add-WorkStat 'TypeDone' 1
     Add-WorkStat 'TypeSimilaritySum' $similarity
     Add-WorkStat 'TypeCash' $cash
-    [System.Windows.Forms.MessageBox]::Show("Selesai! Kemiripan: $([Math]::Round($similarity*100))%`nCash didapat: Rp $cash")
+
+    # Log + hitung bonus ketik ulang: 10 task benar => +Rp 200rb (x2 jika < 30 dtk sejak mulai mengetik)
+    $simPct = $similarity * 100.0
+    $benar = ($simPct -ge (Get-Cfg 'TypeWorkBonusMinSimPct' 100.0))
+    $bonusMsgT = ""
+    Add-WorkLog $txtTypeLog ("Task selesai: kemiripan {0:N0}% - cash Rp {1:N0}{2}" -f $simPct, $cash, $(if ($benar) { " [BENAR]" } else { " [SALAH]" }))
+    if ($benar) {
+        $Global:TypeSession.Correct++
+        Update-TypeBonusUI
+        $tTarget = [int](Get-Cfg 'TypeWorkBonusTarget' 10.0)
+        if ($Global:TypeSession.Correct -ge $tTarget) {
+            $tElapsed = 99999.0
+            if ($null -ne $Global:TypeSession.StartUtc) { $tElapsed = ([DateTime]::UtcNow - $Global:TypeSession.StartUtc).TotalSeconds }
+            $tBonus = (Get-Cfg 'TypeWorkBonusCash' 200000.0)
+            $tFast = ($tElapsed -lt (Get-Cfg 'TypeWorkBonusFastSec' 30.0))
+            if ($tFast) { $tBonus = $tBonus * (Get-Cfg 'TypeWorkBonusFastMult' 2.0) }
+            $Global:GameState.Player.Money += $tBonus
+            Add-WorkStat 'TypeCash' $tBonus
+            $tFastTxt = ""
+            if ($tFast) { $tFastTxt = " (cepat x{0})" -f (Get-Cfg 'TypeWorkBonusFastMult' 2.0) }
+            Add-WorkLog $txtTypeLog ("BONUS KETIK ULANG! {0} task benar dalam {1} (+Rp {2:N0}){3}" -f $tTarget, (Format-WorkElapsed $tElapsed), $tBonus, $tFastTxt)
+            $bonusMsgT = "`nBONUS! {0} task benar dalam {1} => +Rp {2:N0}{3}" -f $tTarget, (Format-WorkElapsed $tElapsed), $tBonus, $tFastTxt
+            $Global:TypeSession.Correct = 0
+            Update-TypeBonusUI
+        }
+    }
+    [System.Windows.Forms.MessageBox]::Show(("Selesai! Kemiripan: {0}%`nCash didapat: Rp {1:N0}{2}" -f [Math]::Round($simPct), $cash, $bonusMsgT))
     Generate-TypeQuestion
     Update-AllUI
 })
@@ -2370,6 +2597,7 @@ function Update-AllUI {
         $lvl = [int]$Global:GameState.Sectors.Clicker.Level
         $lblClickLvl.Text = "Clicker Level: $lvl"
         $lblClickVal.Text = "Click Value: Rp " + ("{0:N2}" -f [Math]::Max(1.0, [double]$lvl))
+        Update-ClickerUI
         
         $baseRate = [double]$Global:GameState.Sectors.Clicker.AutoRate
         $buffMult = 1.0

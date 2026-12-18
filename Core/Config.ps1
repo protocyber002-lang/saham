@@ -74,6 +74,17 @@ $Global:Config = @{
     MathWorkFastBonusClickMult = 5.0 # Bonus Click Gain 5x jika benar < 5 detik
     MathWorkFastBonusClickSec  = 15.0 # Selama 15 detik
     MathWorkRewardBase = 1000.0   # Bonus langsung (1000 x level)
+    MathWorkStreakTarget   = 10.0     # jumlah benar tanpa skip untuk bonus sesi
+    MathWorkStreakBonus    = 100000.0 # bonus cash sesi matematika (Rp 100rb)
+    MathWorkStreakFastSec  = 30.0     # sesi selesai di bawah ini (detik) => bonus x pengali
+    MathWorkStreakFastMult = 2.0      # pengali bonus cepat (2 = bonus x2)
+
+    # --- TAB KERJA: KETIK ULANG ---
+    TypeWorkBonusTarget    = 10.0     # jumlah task benar untuk bonus
+    TypeWorkBonusCash      = 200000.0 # bonus cash ketik ulang (Rp 200rb)
+    TypeWorkBonusFastSec   = 30.0     # 10 task selesai di bawah ini (detik) => bonus x pengali
+    TypeWorkBonusFastMult  = 2.0      # pengali bonus cepat (2 = bonus x2)
+    TypeWorkBonusMinSimPct = 100.0    # kemiripan minimal agar task dihitung 'benar' (%)
 
     # --- TAB KERJA: DEVELOPER BANGUNAN ---
     BuildMaterialCost = 500000.0  # Harga bahan bangunan (lama, dipakai migrasi)
@@ -125,6 +136,8 @@ $Global:Config = @{
 
     # --- KONTRAK HARIAN ---
     ContractRewardBase  = 5000.0    # hadiah dasar per kontrak (x RewardMult)
+    ContractEarlyFinishBonus = 1000000.0 # bonus jika semua kontrak diklaim sebelum jam batas (Rp 1jt)
+    ContractEarlyFinishHour  = 9.0       # jam batas WIB (9 = pukul 09.00)
 
     # --- LELANG RUMAH ---
     AuctionDurationSec  = 30.0      # durasi lelang (detik)
