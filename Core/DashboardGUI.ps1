@@ -426,11 +426,12 @@ $tabControl.TabPages.Add($tabStock)
 
 $mainLayout = New-Object System.Windows.Forms.TableLayoutPanel
 $mainLayout.Dock = [System.Windows.Forms.DockStyle]::Fill
-$mainLayout.RowCount = 3
+$mainLayout.RowCount = 4
 $mainLayout.ColumnCount = 1
-$mainLayout.RowStyles.Add((New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::Absolute, 200)))
-$mainLayout.RowStyles.Add((New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::Absolute, 50)))
-$mainLayout.RowStyles.Add((New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::Percent, 100)))
+$mainLayout.RowStyles.Add((New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::Absolute, 210)))  # kartu saham (belum dibeli)
+$mainLayout.RowStyles.Add((New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::Percent, 40)))   # tabel saham (yang dimiliki)
+$mainLayout.RowStyles.Add((New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::Absolute, 50)))  # toolbar
+$mainLayout.RowStyles.Add((New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::Percent, 100)))  # grafik
 $tabStock.Controls.Add($mainLayout)
 
 $dgvStocks = New-Object System.Windows.Forms.DataGridView
@@ -453,7 +454,7 @@ $dgvStocks.DefaultCellStyle.ForeColor = $ColorText
 $dgvStocks.DefaultCellStyle.SelectionBackColor = [System.Drawing.Color]::FromArgb(0, 100, 200)
 $dgvStocks.DefaultCellStyle.SelectionForeColor = [System.Drawing.Color]::White
 $dgvStocks.AlternatingRowsDefaultCellStyle.BackColor = [System.Drawing.Color]::FromArgb(42, 42, 50)
-$mainLayout.Controls.Add($dgvStocks, 0, 0)
+$mainLayout.Controls.Add($dgvStocks, 0, 1)
 
 $dgvStocks.Columns.Add("Ticker", "Ticker") | Out-Null
 $dgvStocks.Columns.Add("HargaBeli", "Harga Beli") | Out-Null
@@ -464,12 +465,86 @@ $dgvStocks.Columns.Add("PL", "P/L (Rp)") | Out-Null
 $dgvStocks.Columns.Add("Tren", "Tren") | Out-Null
 $dgvStocks.Columns.Add("Sinyal", "Sinyal") | Out-Null
 
+# =====================================================================
+# KARTU SAHAM (yang BELUM dibeli) - saham yang sudah dimiliki tetap di tabel
+# =====================================================================
+$Global:StockCards = @{}
+$Global:CardSelTicker = ""
+$Global:CardChartTick = 0
+
+$panelCards = New-Object System.Windows.Forms.Panel
+$panelCards.Dock = [System.Windows.Forms.DockStyle]::Fill
+$panelCards.BackColor = $ColorPanel
+$mainLayout.Controls.Add($panelCards, 0, 0)
+
+$flowCards = New-Object System.Windows.Forms.FlowLayoutPanel
+$flowCards.Dock = [System.Windows.Forms.DockStyle]::Fill
+$flowCards.AutoScroll = $true
+$flowCards.BackColor = $ColorPanel
+$panelCards.Controls.Add($flowCards)
+
+# Strip beli untuk kartu yang diklik (6 tombol biru, sama seperti panel kanan)
+$panelCardBuy = New-Object System.Windows.Forms.Panel
+$panelCardBuy.Dock = [System.Windows.Forms.DockStyle]::Bottom
+$panelCardBuy.Height = 48
+$panelCardBuy.BackColor = [System.Drawing.Color]::FromArgb(30, 34, 44)
+$panelCardBuy.Visible = $false
+$panelCards.Controls.Add($panelCardBuy)
+
+$lblCardBuy = New-Object System.Windows.Forms.Label
+$lblCardBuy.Text = "Klik kartu saham untuk membeli"
+$lblCardBuy.Font = New-Object System.Drawing.Font("Segoe UI", 10, [System.Drawing.FontStyle]::Bold)
+$lblCardBuy.ForeColor = $ColorAccent
+$lblCardBuy.Location = New-Object System.Drawing.Point(10, 15)
+$lblCardBuy.AutoSize = $true
+$panelCardBuy.Controls.Add($lblCardBuy)
+
+function Create-CardBuyButton($text, $qty) {
+    $btn = New-Object System.Windows.Forms.Button
+    $btn.Text = $text
+    $btn.Tag = $qty
+    $btn.Size = New-Object System.Drawing.Size(70, 34)
+    $btn.Margin = New-Object System.Windows.Forms.Padding(2)
+    $btn.BackColor = $ColorAccent
+    $btn.ForeColor = [System.Drawing.Color]::White
+    $btn.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btn.FlatAppearance.BorderSize = 0
+    $btn.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
+    $btn.Cursor = [System.Windows.Forms.Cursors]::Hand
+    $btn.Add_Click({
+        $tk = $Global:CardSelTicker
+        if ($tk -eq "") { return }
+        if (-not (Do-Buy ([int]$this.Tag) $tk)) {
+            [System.Windows.Forms.MessageBox]::Show(("Uang tidak cukup untuk Beli {0} lembar {1}." -f $this.Tag, $tk))
+        }
+    })
+    return $btn
+}
+
+$flowCardBuy = New-Object System.Windows.Forms.FlowLayoutPanel
+$flowCardBuy.Location = New-Object System.Drawing.Point(280, 6)
+$flowCardBuy.Size = New-Object System.Drawing.Size(470, 38)
+$flowCardBuy.BackColor = [System.Drawing.Color]::FromArgb(30, 34, 44)
+$panelCardBuy.Controls.Add($flowCardBuy)
+foreach ($q in @(1, 10, 50, 100, 200, 400)) { $flowCardBuy.Controls.Add((Create-CardBuyButton "Beli $q" $q)) }
+
+$btnCardBuyClose = New-Object System.Windows.Forms.Button
+$btnCardBuyClose.Text = "Tutup"
+$btnCardBuyClose.Location = New-Object System.Drawing.Point(760, 8)
+$btnCardBuyClose.Size = New-Object System.Drawing.Size(70, 32)
+$btnCardBuyClose.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnCardBuyClose.BackColor = [System.Drawing.Color]::FromArgb(60, 60, 70)
+$btnCardBuyClose.ForeColor = [System.Drawing.Color]::White
+$btnCardBuyClose.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
+$btnCardBuyClose.Add_Click({ Hide-CardBuyStrip })
+$panelCardBuy.Controls.Add($btnCardBuyClose)
+
 # Toolbar
 $panelToolbar = New-Object System.Windows.Forms.Panel
 $panelToolbar.Dock = [System.Windows.Forms.DockStyle]::Fill
 $panelToolbar.BackColor = $ColorPanel
 $panelToolbar.Padding = New-Object System.Windows.Forms.Padding(10, 5, 10, 5)
-$mainLayout.Controls.Add($panelToolbar, 0, 1)
+$mainLayout.Controls.Add($panelToolbar, 0, 2)
 
 function Create-TfButton($text, $x, $tfMinutes) {
     $btn = New-Object System.Windows.Forms.Button
@@ -587,7 +662,7 @@ $panelBottom.Dock = [System.Windows.Forms.DockStyle]::Fill
 $panelBottom.BackColor = $ColorPanel
 $panelBottom.Width = 1180
 $panelBottom.Height = 600
-$mainLayout.Controls.Add($panelBottom, 0, 2)
+$mainLayout.Controls.Add($panelBottom, 0, 3)
 
 $chart = New-Object System.Windows.Forms.DataVisualization.Charting.Chart
 $chart.Dock = [System.Windows.Forms.DockStyle]::Fill
@@ -2712,6 +2787,7 @@ function Update-AllUI {
         $row.Cells["Sinyal"].Value = $sinyal
     }
 
+    Update-StockCards $stocks
     $lblCashInfo.Text = "Cash: Rp " + ("{0:N2}" -f [double]$Global:GameState.Player.Money)
     $lblStockVal.Text = "Nilai Saham: Rp " + ("{0:N2}" -f $totalVal)
     $pl = $totalVal - $totalCost
@@ -2728,37 +2804,278 @@ function Update-AllUI {
 
 function Initialize-Table {
     $stocks = Load-StocksData
+    $owned = Get-OwnedTickerSet
     $dgvStocks.Rows.Clear()
     foreach ($s in $stocks) {
+        if (-not $owned.ContainsKey([string]$s.Ticker)) { continue }
         $rowIndex = $dgvStocks.Rows.Add($s.Ticker, "", "", "", "", "", "", "")
         $dgvStocks.Rows[$rowIndex].Tag = $s.Ticker
     }
     if ($dgvStocks.Rows.Count -gt 0) { $dgvStocks.Rows[0].Selected = $true }
+    Sync-StockCards $stocks
 }
 
 function Sync-StockRows {
     try {
         $stocks = Load-StocksData
+        Sync-StockCards $stocks
         if ($null -eq $stocks -or @($stocks).Count -eq 0) { return }
+        $owned = Get-OwnedTickerSet
+        # tabel hanya memuat saham yang DIMILIKI (saham belum dibeli tampil sebagai kartu)
         $liveTickers = @{}
-        foreach ($s in @($stocks)) { $liveTickers[[string]$s.Ticker] = $true }
+        foreach ($s in @($stocks)) {
+            $tk = [string]$s.Ticker
+            if ($owned.ContainsKey($tk)) { $liveTickers[$tk] = $true }
+        }
         $rowTickers = @{}
         foreach ($row in $dgvStocks.Rows) { if ($row.Tag) { $rowTickers[[string]$row.Tag] = $true } }
         foreach ($tk in $liveTickers.Keys) {
             if (-not $rowTickers.ContainsKey($tk)) {
                 $rowIndex = $dgvStocks.Rows.Add($tk, "", "", "", "", "", "", "")
                 $dgvStocks.Rows[$rowIndex].Tag = $tk
-                Write-Host "[STOCK] Saham baru muncul di tabel: $tk"
+                Write-Host "[STOCK] Saham masuk tabel (dimiliki): $tk"
             }
         }
         $stale = @()
         foreach ($row in $dgvStocks.Rows) { if ($row.Tag -and -not $liveTickers.ContainsKey([string]$row.Tag)) { $stale += $row } }
         foreach ($row in $stale) {
-            Write-Host "[STOCK] Saham dihapus dari tabel: $($row.Tag)"
+            Write-Host "[STOCK] Saham keluar dari tabel (tidak dimiliki lagi): $($row.Tag)"
             $dgvStocks.Rows.Remove($row)
         }
     } catch {
         Write-Host "[STOCK][ERROR] Sync-StockRows: $($_.Exception.Message)" -ForegroundColor Yellow
+    }
+}
+
+# ===== FUNGSI KARTU SAHAM =====
+function Hide-CardBuyStrip {
+    $Global:CardSelTicker = ""
+    try { $panelCardBuy.Visible = $false } catch {}
+}
+
+function New-StockCard([string]$tk) {
+    $card = New-Object System.Windows.Forms.Panel
+    $card.Tag = $tk
+    $card.Size = New-Object System.Drawing.Size(205, 145)
+    $card.Margin = New-Object System.Windows.Forms.Padding(6)
+    $card.BackColor = [System.Drawing.Color]::FromArgb(42, 42, 50)
+    $card.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $card.Cursor = [System.Windows.Forms.Cursors]::Hand
+
+    $lblT = New-Object System.Windows.Forms.Label
+    $lblT.Text = $tk
+    $lblT.Font = New-Object System.Drawing.Font("Segoe UI", 11, [System.Drawing.FontStyle]::Bold)
+    $lblT.ForeColor = $ColorAccent
+    $lblT.Location = New-Object System.Drawing.Point(8, 6)
+    $lblT.Size = New-Object System.Drawing.Size(185, 20)
+    $lblT.Tag = $tk
+
+    $lblP = New-Object System.Windows.Forms.Label
+    $lblP.Text = "Rp -"
+    $lblP.Font = New-Object System.Drawing.Font("Consolas", 13, [System.Drawing.FontStyle]::Bold)
+    $lblP.ForeColor = $ColorText
+    $lblP.Location = New-Object System.Drawing.Point(8, 28)
+    $lblP.Size = New-Object System.Drawing.Size(185, 26)
+    $lblP.Tag = $tk
+
+    $lblD = New-Object System.Windows.Forms.Label
+    $lblD.Text = "Data 1 jam belum tersedia"
+    $lblD.Font = New-Object System.Drawing.Font("Segoe UI", 8.5)
+    $lblD.ForeColor = [System.Drawing.Color]::Gray
+    $lblD.Location = New-Object System.Drawing.Point(8, 56)
+    $lblD.Size = New-Object System.Drawing.Size(185, 18)
+    $lblD.Tag = $tk
+
+    $mini = New-Object System.Windows.Forms.DataVisualization.Charting.Chart
+    $mini.Tag = $tk
+    $mini.Location = New-Object System.Drawing.Point(6, 78)
+    $mini.Size = New-Object System.Drawing.Size(191, 60)
+    $mini.BackColor = $ColorPanel
+    try {
+        $miniArea = New-Object System.Windows.Forms.DataVisualization.Charting.ChartArea
+        $miniArea.BackColor = $ColorPanel
+        $miniArea.AxisX.LabelStyle.ForeColor = $ColorGrid
+        $miniArea.AxisY.LabelStyle.ForeColor = $ColorGrid
+        $miniArea.AxisX.MajorGrid.LineColor = $ColorGrid
+        $miniArea.AxisY.MajorGrid.LineColor = $ColorGrid
+        $miniArea.AxisX.IsMarginVisible = $false
+        $miniArea.AxisY.IsStartedFromZero = $false
+        try { $miniArea.AxisX.LabelStyle.Enabled = $false } catch {}
+        try { $miniArea.AxisY.LabelStyle.Enabled = $false } catch {}
+        $mini.ChartAreas.Add($miniArea)
+        $miniSeries = New-Object System.Windows.Forms.DataVisualization.Charting.Series
+        $miniSeries.ChartType = [System.Windows.Forms.DataVisualization.Charting.SeriesChartType]::Line
+        $miniSeries.BorderWidth = 1
+        $miniSeries.Color = $ColorAccent
+        $mini.Series.Add($miniSeries)
+    } catch {}
+
+    $clickHandler = { Select-StockCard ([string]$this.Tag) }
+    foreach ($c in @($card, $lblT, $lblP, $lblD, $mini)) {
+        $c.Add_Click($clickHandler)
+    }
+    $card.Controls.Add($lblT)
+    $card.Controls.Add($lblP)
+    $card.Controls.Add($lblD)
+    $card.Controls.Add($mini)
+
+    $Global:flowCards.Controls.Add($card)
+    $Global:StockCards[$tk] = @{ Panel = $card; Price = $lblP; Delta = $lblD; Chart = $mini; Series = $miniSeries; Area = $miniArea; Base = 0.0 }
+    return $card
+}
+
+function Remove-StockCard([string]$tk) {
+    if (-not $Global:StockCards.ContainsKey($tk)) { return }
+    try {
+        $info = $Global:StockCards[$tk]
+        $Global:flowCards.Controls.Remove($info.Panel)
+        $info.Panel.Dispose()
+    } catch {}
+    $Global:StockCards.Remove($tk)
+    if ($Global:CardSelTicker -eq $tk) { Hide-CardBuyStrip }
+}
+
+function Select-StockCard([string]$tk) {
+    if (-not $Global:StockCards.ContainsKey($tk)) { return }
+    $Global:CardSelTicker = $tk
+    foreach ($tk2 in $Global:StockCards.Keys) {
+        try {
+            if ($tk2 -eq $tk) { $Global:StockCards[$tk2].Panel.BackColor = [System.Drawing.Color]::FromArgb(0, 70, 130) }
+            else { $Global:StockCards[$tk2].Panel.BackColor = [System.Drawing.Color]::FromArgb(42, 42, 50) }
+        } catch {}
+    }
+    try {
+        $s = @(Load-StocksData) | Where-Object { [string]$_.Ticker -eq $tk } | Select-Object -First 1
+        if ($s) { $lblCardBuy.Text = ("Beli {0} - harga Rp {1:N2} (pilih jumlah)" -f $tk, [double]$s.Price) }
+    } catch {}
+    $panelCardBuy.Visible = $true
+    # grafik besar mengikuti kartu (kosongkan pilihan tabel supaya tidak menimpa)
+    try { $dgvStocks.ClearSelection() } catch {}
+    $Global:SelectedTicker = $tk
+    $Global:IsZoomed = $false
+    $Global:ZoomLevel = 1.0
+    Update-Chart
+}
+
+function Get-OwnedTickerSet {
+    $owned = @{}
+    try {
+        if (($null -ne $Global:GameState) -and ($null -ne $Global:GameState.PSObject.Properties['Portfolio']) -and ($null -ne $Global:GameState.Portfolio)) {
+            foreach ($p in $Global:GameState.Portfolio.PSObject.Properties) {
+                $shares = 0.0
+                $shP = $p.Value.PSObject.Properties['Shares']
+                if ($null -ne $shP) { try { $shares = [double]$shP.Value } catch {} }
+                if ($shares -gt 0) { $owned[$p.Name] = $true }
+            }
+        }
+    } catch {}
+    return $owned
+}
+
+function Sync-StockCards([object[]]$stocks = $null) {
+    try {
+        if ($null -eq $stocks) { $stocks = @(Load-StocksData) }
+        $owned = Get-OwnedTickerSet
+        $live = @{}
+        foreach ($s in @($stocks)) {
+            $tk = [string]$s.Ticker
+            $live[$tk] = $true
+            $hasCard = $Global:StockCards.ContainsKey($tk)
+            if ($owned.ContainsKey($tk)) {
+                if ($hasCard) { Remove-StockCard $tk }
+            } else {
+                if (-not $hasCard) { New-StockCard $tk | Out-Null }
+            }
+        }
+        $dead = @()
+        foreach ($tk in @($Global:StockCards.Keys)) { if (-not $live.ContainsKey($tk)) { $dead += $tk } }
+        foreach ($tk in $dead) { Remove-StockCard $tk }
+    } catch {
+        Write-Host "[STOCK][ERROR] Sync-StockCards: $($_.Exception.Message)" -ForegroundColor Yellow
+    }
+}
+
+function Update-StockCards([object[]]$stocks = $null) {
+    if ($Global:StockCards.Count -eq 0) { return }
+    $now = [DateTime]::Now
+    $cutoff = $now.AddMinutes(-60.0)
+    $chartRefresh = (($Global:CardChartTick % 5) -eq 0)
+    $Global:CardChartTick++
+    foreach ($s in @($stocks)) {
+        $tk = [string]$s.Ticker
+        if (-not $Global:StockCards.ContainsKey($tk)) { continue }
+        $info = $Global:StockCards[$tk]
+        $price = 0.0
+        try { $price = [double]$s.Price } catch {}
+        try { $info.Price.Text = "Rp {0:N2}" -f $price } catch {}
+
+        # grafik mini 1 jam + harga dasar utk up/down (refresh tiap 5 detik)
+        if ($chartRefresh) {
+            $basePrice = 0.0
+            $haveBase = $false
+            try {
+                if ($null -ne $s.PSObject.Properties['History'] -and $null -ne $s.History) {
+                    $hist = @($s.History)
+                    $total = $hist.Count
+                    if ($total -gt 0) {
+                        $stride = [Math]::Max(1, [int][Math]::Ceiling($total / 240.0))
+                        $info.Series.Points.Clear()
+                        $pts = 0
+                        for ($i = 0; $i -lt $total; $i++) {
+                            $pt = $hist[$i]
+                            $dt = $now.AddSeconds(($i + 1) - $total)
+                            $pricePt = 0.0
+                            if ($null -ne $pt.PSObject.Properties['Price'] -and $null -ne $pt.Price) { $pricePt = [double]$pt.Price }
+                            elseif ($pt -is [double] -or $pt -is [int]) { $pricePt = [double]$pt }
+                            $tP = $pt.PSObject.Properties['Time']
+                            if ($null -ne $tP) {
+                                $timeStr = [string]$tP.Value
+                                if ($timeStr -match '^\d{10,13}$') {
+                                    if ($timeStr.Length -eq 13) { $dt = [DateTimeOffset]::FromUnixTimeMilliseconds([long]$timeStr).LocalDateTime }
+                                    else { $dt = [DateTimeOffset]::FromUnixTimeSeconds([long]$timeStr).LocalDateTime }
+                                } elseif ($timeStr -match '^\d{4}-\d{2}-\d{2}T') {
+                                    $dt = [DateTime]::Parse($timeStr, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind)
+                                } else {
+                                    try { $dt = [DateTime]::Parse($timeStr) } catch {}
+                                }
+                            }
+                            if ($dt -ge $cutoff) {
+                                if (-not $haveBase) { $basePrice = $pricePt; $haveBase = $true }
+                                if ((($pts % $stride) -eq 0) -or ($pts -eq ($total - 1))) { [void]$info.Series.Points.AddXY($dt, $pricePt) }
+                                $pts++
+                            }
+                        }
+                        if ($info.Series.Points.Count -gt 0) {
+                            $ymin = [double]::MaxValue; $ymax = [double]::MinValue
+                            foreach ($p2 in $info.Series.Points) {
+                                if ($p2.YValues[0] -lt $ymin) { $ymin = $p2.YValues[0] }
+                                if ($p2.YValues[0] -gt $ymax) { $ymax = $p2.YValues[0] }
+                            }
+                            $m = ($ymax - $ymin) * 0.1
+                            if ($m -eq 0) { $m = 1.0 }
+                            $info.Area.AxisY.Minimum = [Math]::Floor($ymin - $m)
+                            $info.Area.AxisY.Maximum = [Math]::Ceiling($ymax + $m)
+                        }
+                    }
+                }
+            } catch {}
+            $info.Base = $basePrice
+        }
+
+        # label up/down vs 1 jam lalu (pakai dasar yang di-cache tiap detik)
+        try {
+            $base = [double]$info.Base
+            if ($base -gt 0) {
+                $d = $price - $base
+                $pct = ($d / $base) * 100.0
+                if ($d -gt 0) { $info.Delta.Text = "NAIK +{0:N2} (+{1:N2}%)" -f $d, $pct; $info.Delta.ForeColor = $ColorSuccess }
+                elseif ($d -lt 0) { $info.Delta.Text = "TURUN {0:N2} ({1:N2}%)" -f $d, $pct; $info.Delta.ForeColor = $ColorDanger }
+                else { $info.Delta.Text = "TETAP (1 jam)"; $info.Delta.ForeColor = [System.Drawing.Color]::Gray }
+            } else {
+                $info.Delta.Text = "Data 1 jam belum tersedia"
+                $info.Delta.ForeColor = [System.Drawing.Color]::Gray
+            }
+        } catch {}
     }
 }
 
