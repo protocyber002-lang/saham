@@ -81,7 +81,7 @@ function Mirror-SeCandles {
         if ($null -eq $Candles) { return }
         $list = @($Candles)
         if ($list.Count -eq 0) { return }
-        Invoke-DbTransaction -Connection $db -Body {
+        $null = Invoke-DbTransaction -Connection $db -Body {
             param($txDb)
             foreach ($c in $list) {
                 $null = Invoke-DbExec -Connection $txDb -Sql "INSERT OR REPLACE INTO stock_history (Ticker, MinuteKey, TimeIso, O, H, L, C) VALUES (@ticker, @mk, @time, @o, @h, @l, @c);" -Params @{
