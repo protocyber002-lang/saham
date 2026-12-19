@@ -2296,14 +2296,15 @@ function Get-Materials {
 }
 
 function Get-BusyWorkers {
-    $busy = 0
-    foreach ($h in @(Get-Houses)) {
-        if (-not (Test-HouseDone $h)) { $busy += [int]$h.Workers }
-    }
-    return $busy
+    # Hitung pekerja sibuk dari ID UNIK (sumber sama dgn kolom Status tabel pekerja),
+    # bukan dari jumlah slot rumah. Dulu menghitung Σ slot -> rumah legacy / double-booking
+    # membuat label "siap 0" padahal tabel menampilkan baris "Bebas".
+    return @((Get-BusyWorkerIds).Keys).Count
 }
 
 function Get-FreeWorkers {
+    # Konsisten dgn tabel pekerja: bebas = total - ID sibuk unik (Get-BusyWorkerIds).
+    # Dengan ini label "siap X" selalu sama dgn jumlah baris berstatus "Bebas".
     $w = Get-Workers
     $free = ([int]$w.Count) - (Get-BusyWorkers)
     if ($free -lt 0) { $free = 0 }
@@ -2333,7 +2334,7 @@ function Advance-Houses {
             $busy = Get-BusyWorkerIds
             $free = @($roster | Where-Object { -not $busy.ContainsKey([string]$_.Id) })
             if ($free.Count -gt 0) { $pick = $free[(Get-Random -Minimum 0 -Maximum $free.Count)] }
-            else { $pick = $roster[(Get-Random -Minimum 0 -Maximum $roster.Count)] }
+            else { break }   # tidak ada pekerja bebas: slot dibiarkan kosong (jangan double-booking lintas rumah)
             $wids = @($wids) + [string]$pick.Id
         }
         if ($wids.Count -gt 0) { $h | Add-Member -MemberType NoteProperty -Name WorkerIds -Value $wids -Force }
