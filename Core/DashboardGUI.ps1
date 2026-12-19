@@ -687,6 +687,38 @@ function Get-StockBuyTotal($stock, [int]$qty) {
     return $cost
 }
 
+# Tanda proses/loading sebelum menu beli/jual muncul (klik kanan kartu/tabel saham):
+# popup kecil "Memuat harga..." dekat kursor; sambil menunggu, kerja persiapan ($work)
+# dijalankan (mis. memanaskan cache harga) agar menu yang muncul tidak terasa macet.
+function Show-StockMenuLoading([scriptblock]$work) {
+    $pop = $null
+    try {
+        $pop = New-Object System.Windows.Forms.Form
+        $pop.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::None
+        $pop.ShowInTaskbar = $false
+        $pop.StartPosition = [System.Windows.Forms.FormStartPosition]::Manual
+        $pop.BackColor = [System.Drawing.Color]::FromArgb(30, 34, 44)
+        $lblLoad = New-Object System.Windows.Forms.Label
+        $lblLoad.Text = "Memuat harga..."
+        $lblLoad.ForeColor = [System.Drawing.Color]::White
+        $lblLoad.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
+        $lblLoad.AutoSize = $true
+        $lblLoad.Padding = New-Object System.Windows.Forms.Padding(8, 6, 8, 6)
+        $pop.Controls.Add($lblLoad)
+        $pt = [System.Windows.Forms.Cursor]::Position
+        $px = $pt.X + 10
+        $py = $pt.Y + 10
+        $pop.Location = New-Object System.Drawing.Point($px, $py)
+        $pop.Show()
+        $pop.Refresh()
+        [System.Windows.Forms.Application]::DoEvents()
+        if ($null -ne $work) { & $work }
+        Start-Sleep -Milliseconds 250
+    } catch { }
+    try { if ($null -ne $pop) { $pop.Close(); $pop.Dispose() } } catch { }
+    try { [System.Windows.Forms.Application]::DoEvents() } catch { }
+}
+
 # ===== BUKU BESAR (ledger SQLite, skema v3) =====
 # Semua perubahan uang dicatat: Add-PlayerMoney = mutasi Money + catat ledger sekaligus.
 # Arus frekuensi tinggi (klik, auto-klik, sewa per detik) dibuffer lalu ditulis agregat tiap 60 dtk.
@@ -836,6 +868,8 @@ $dgvStocks.Add_MouseUp({
             $dgvStocks.ClearSelection()
             $dgvStocks.Rows[$hit.RowIndex].Selected = $true
             $Global:OwnedMenuTicker = [string]$dgvStocks.Rows[$hit.RowIndex].Tag
+            # Tanda proses/loading + panaskan cache harga sebelum menu opsi muncul
+            Show-StockMenuLoading { $null = Load-StocksData }
         }
     } catch { }
 })
@@ -3807,12 +3841,19 @@ function New-StockCard([string]$tk) {
         $mini.Series.Add($miniSeries)
     } catch {}
 
-    $clickHandler = { Select-StockCard ([string]$this.Tag) }
+    $clickHandler = {
+        # Klik kartu saat mode layar penuh -> pulihkan tampilan normal dulu
+        # (agar grafik besar saham terpilih langsung terlihat di bawah)
+        try { if ($Global:CardsMaximized) { Set-CardsMaximized $false } } catch { }
+        Select-StockCard ([string]$this.Tag)
+    }
     $rightHandler = {
         param($sender, $e)
         if ($e.Button -eq [System.Windows.Forms.MouseButtons]::Right) {
             Select-StockCard ([string]$sender.Tag)
-            try { $Global:menuCardBuy.Show($sender, $e.Location) } catch {}
+            # Tanda proses/loading sebelum menu opsi beli muncul
+            Show-StockMenuLoading { $null = Load-StocksData }
+            try { $Global:menuCardBuy.Show($sender, $e.Location) } catch { }
         }
     }
     foreach ($c in @($card, $lblT, $lblP, $lblD, $mini)) {
