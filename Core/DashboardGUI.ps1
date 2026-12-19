@@ -646,15 +646,12 @@ function Set-CardsMaximized([bool]$on) {
     }
 }
 
-# Menu klik kanan pada kartu: opsi beli muncul dekat kartu (menggantikan strip bawah)
+# Menu klik kanan pada kartu: opsi beli muncul dekat kartu (menggantikan strip bawah).
+# Tanpa styling kustom -> memakai tampilan bawaan Windows (seperti menu konteks VB).
 $Global:menuCardBuy = New-Object System.Windows.Forms.ContextMenuStrip
-$Global:menuCardBuy.BackColor = [System.Drawing.Color]::FromArgb(30, 34, 44)
-$Global:menuCardBuy.ForeColor = [System.Drawing.Color]::White
 foreach ($q in @(1, 10, 50, 100, 200, 400)) {
-    $mi = $Global:menuCardBuy.Items.Add("Beli $q")
+    $mi = $Global:menuCardBuy.Items.Add("Beli $q lembar")
     $mi.Tag = $q
-    $mi.ForeColor = [System.Drawing.Color]::White
-    $mi.Font = New-Object System.Drawing.Font("Segoe UI", 10, [System.Drawing.FontStyle]::Bold)
     $mi.Add_Click({
         $tk = $Global:CardSelTicker
         if ($tk -eq "") { return }
@@ -806,18 +803,15 @@ function Sell-MomentumAll {
     [System.Windows.Forms.MessageBox]::Show("Total didapat: Rp " + ("{0:N2}" -f $totalEarn))
 }
 
-# Menu pilih qty utk tombol Beli Naik (1~400): dipakai ke SEMUA saham yang lolos scan
+# Menu pilih qty utk tombol Beli Naik (1~400): dipakai ke SEMUA saham yang lolos scan.
+# Tampilan bawaan Windows (tanpa styling kustom).
 $Global:menuBuyMomentum = New-Object System.Windows.Forms.ContextMenuStrip
-$Global:menuBuyMomentum.BackColor = [System.Drawing.Color]::FromArgb(30, 34, 44)
-$Global:menuBuyMomentum.ForeColor = [System.Drawing.Color]::White
 $hdrM = $Global:menuBuyMomentum.Items.Add("Saham naik terus:")
 $hdrM.Enabled = $false
-$hdrM.ForeColor = [System.Drawing.Color]::Gray
+$Global:hdrMomentum = $hdrM
 foreach ($q in @(1, 10, 50, 100, 200, 400)) {
-    $miM = $Global:menuBuyMomentum.Items.Add("Beli semua $q")
+    $miM = $Global:menuBuyMomentum.Items.Add("Beli {0} lembar (semua saham naik)" -f $q)
     $miM.Tag = $q
-    $miM.ForeColor = [System.Drawing.Color]::White
-    $miM.Font = New-Object System.Drawing.Font("Segoe UI", 10, [System.Drawing.FontStyle]::Bold)
     $miM.Add_Click({
         Buy-MomentumStocks ([int]$this.Tag)
     })
@@ -871,28 +865,26 @@ $Global:menuCardBuy.Add_Opening({
             if ($money -lt $total) {
                 # Cash tidak cukup -> label merah + tanda "(cash kurang)"
                 $mi.ForeColor = $ColorDanger
-                $mi.Text = ("Beli {0} - {1} (cash kurang)" -f [int]$mi.Tag, (Format-Rupiah $total))
+                $mi.Text = ("Beli {0} lembar {1} - {2} (cash kurang)" -f [int]$mi.Tag, $tk, (Format-Rupiah $total))
             } else {
-                $mi.ForeColor = [System.Drawing.Color]::White
-                $mi.Text = ("Beli {0} - {1}" -f [int]$mi.Tag, (Format-Rupiah $total))
+                $mi.ForeColor = [System.Windows.Forms.SystemColors]::ControlText
+                $mi.Text = ("Beli {0} lembar {1} - {2}" -f [int]$mi.Tag, $tk, (Format-Rupiah $total))
             }
         } catch { }
     }
 })
 
 # ===== Menu klik kanan tabel saham terbeli: Beli lagi / Jual =====
+# Tanpa styling kustom -> tampilan bawaan Windows. Header memuat nama ticker + jumlah
+# lembar yang dimiliki, agar tidak tertukar dengan pilihan qty "Beli +N lembar".
 $Global:OwnedMenuTicker = ""
 $Global:menuOwned = New-Object System.Windows.Forms.ContextMenuStrip
-$Global:menuOwned.BackColor = [System.Drawing.Color]::FromArgb(30, 34, 44)
-$Global:menuOwned.ForeColor = [System.Drawing.Color]::White
 $hdrBeli = $Global:menuOwned.Items.Add("Beli lagi:")
 $hdrBeli.Enabled = $false
-$hdrBeli.ForeColor = [System.Drawing.Color]::Gray
+$Global:hdrOwnedBeli = $hdrBeli
 foreach ($q in @(1, 50, 100, 200, 400)) {
-    $mi = $Global:menuOwned.Items.Add("Beli lagi $q")
+    $mi = $Global:menuOwned.Items.Add("Beli +$q lembar")
     $mi.Tag = @{ Side = "B"; Qty = $q }
-    $mi.ForeColor = [System.Drawing.Color]::White
-    $mi.Font = New-Object System.Drawing.Font("Segoe UI", 10, [System.Drawing.FontStyle]::Bold)
     $mi.Add_Click({
         $tk = $Global:OwnedMenuTicker
         if ($tk -eq "") { return }
@@ -905,16 +897,14 @@ foreach ($q in @(1, 50, 100, 200, 400)) {
 $null = $Global:menuOwned.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
 $hdrJual = $Global:menuOwned.Items.Add("Jual:")
 $hdrJual.Enabled = $false
-$hdrJual.ForeColor = [System.Drawing.Color]::Gray
-$miSell1 = $Global:menuOwned.Items.Add("Jual 1")
+$Global:hdrOwnedJual = $hdrJual
+$miSell1 = $Global:menuOwned.Items.Add("Jual 1 lembar")
 $miSell1.Tag = @{ Side = "Q"; Qty = 1 }
 $miSellH = $Global:menuOwned.Items.Add("Jual 50%")
 $miSellH.Tag = @{ Side = "H" }
 $miSellA = $Global:menuOwned.Items.Add("Jual semua")
 $miSellA.Tag = @{ Side = "A" }
 foreach ($mi in @($miSell1, $miSellH, $miSellA)) {
-    $mi.ForeColor = [System.Drawing.Color]::White
-    $mi.Font = New-Object System.Drawing.Font("Segoe UI", 10, [System.Drawing.FontStyle]::Bold)
     $mi.Add_Click({
         $tk = $Global:OwnedMenuTicker
         if ($tk -eq "") { return }
@@ -954,6 +944,11 @@ $Global:menuOwned.Add_Opening({
         $pp = $Global:GameState.Portfolio.PSObject.Properties[$tk]
         if ($null -ne $pp) { $shares = $pp.Value.Shares }
     }
+    # Header memuat ticker + jumlah lembar milik user (sumber sama dgn kolom Dimiliki)
+    try {
+        $Global:hdrOwnedBeli.Text = ("Beli lagi - {0}:" -f $tk)
+        $Global:hdrOwnedJual.Text = ("Jual - {0} (anda punya {1} lembar):" -f $tk, [int]$shares)
+    } catch { }
     foreach ($mi in $Global:menuOwned.Items) {
         try {
             $t = $mi.Tag
@@ -963,19 +958,19 @@ $Global:menuOwned.Add_Opening({
                 if ([double]$Global:GameState.Player.Money -lt $total) {
                     # Cash tidak cukup -> label merah + tanda "(cash kurang)"
                     $mi.ForeColor = $ColorDanger
-                    $mi.Text = ("Beli lagi {0} - {1} (cash kurang)" -f [int]$t.Qty, (Format-Rupiah $total))
+                    $mi.Text = ("Beli +{0} lembar - {1} (cash kurang)" -f [int]$t.Qty, (Format-Rupiah $total))
                 } else {
-                    $mi.ForeColor = [System.Drawing.Color]::White
-                    $mi.Text = ("Beli lagi {0} - {1}" -f [int]$t.Qty, (Format-Rupiah $total))
+                    $mi.ForeColor = [System.Windows.Forms.SystemColors]::ControlText
+                    $mi.Text = ("Beli +{0} lembar - {1}" -f [int]$t.Qty, (Format-Rupiah $total))
                 }
             } elseif ($t.Side -eq "H") {
                 $half = [Math]::Floor($shares / 2)
                 if ($half -lt 1) { $mi.Text = "Jual 50% - (lembar kurang dari 2)"; $mi.Enabled = $false }
                 else { $mi.Enabled = $true; $mi.Text = ("Jual 50% ({0} lembar) - {1}" -f $half, (Format-Rupiah ($stock.Price * $half))) }
             } elseif ($t.Side -eq "Q") {
-                $mi.Text = ("Jual 1 - {0}" -f (Format-Rupiah $stock.Price))
+                $mi.Text = ("Jual 1 lembar - {0}" -f (Format-Rupiah $stock.Price))
             } else {
-                $mi.Text = ("Jual semua ({0} lembar) - {1}" -f $shares, (Format-Rupiah ($stock.Price * $shares)))
+                $mi.Text = ("Jual semua ({0} lembar) - {1}" -f [int]$shares, (Format-Rupiah ($stock.Price * $shares)))
             }
         } catch { }
     }
