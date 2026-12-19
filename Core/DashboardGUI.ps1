@@ -1131,50 +1131,60 @@ $panelOverlay = New-Object System.Windows.Forms.Panel
 $panelOverlay.Dock = [System.Windows.Forms.DockStyle]::Right
 $panelOverlay.Width = 320
 $panelOverlay.BackColor = $ColorPanel
-$panelOverlay.Padding = New-Object System.Windows.Forms.Padding(10)
+$panelOverlay.Padding = New-Object System.Windows.Forms.Padding(2)
 $panelBottom.Controls.Add($panelOverlay)
+
+# Konten overlay memakai FlowLayoutPanel vertikal + AutoScroll:
+# blok Cash ada di paling atas, tombol-tombol mengalir ke bawah.
+# Bila tinggi panel kurang, muncul scrollbar - tombol IPO tidak terpotong lagi.
+$flowOverlay = New-Object System.Windows.Forms.FlowLayoutPanel
+$flowOverlay.Dock = [System.Windows.Forms.DockStyle]::Fill
+$flowOverlay.FlowDirection = [System.Windows.Forms.FlowDirection]::TopDown
+$flowOverlay.WrapContents = $false
+$flowOverlay.AutoScroll = $true
+$panelOverlay.Controls.Add($flowOverlay)
 
 $lblCashInfo = New-Object System.Windows.Forms.Label
 $lblCashInfo.Text = "Cash: Rp 0"
 $lblCashInfo.Font = New-Object System.Drawing.Font("Segoe UI", 14, [System.Drawing.FontStyle]::Bold)
 $lblCashInfo.ForeColor = $ColorAccent
-$lblCashInfo.Location = New-Object System.Drawing.Point(10, 10)
 $lblCashInfo.AutoSize = $true
-$panelOverlay.Controls.Add($lblCashInfo)
+$lblCashInfo.Margin = New-Object System.Windows.Forms.Padding(8, 4, 8, 2)
+$flowOverlay.Controls.Add($lblCashInfo)
 
 $lblStockVal = New-Object System.Windows.Forms.Label
 $lblStockVal.Text = "Nilai Saham: Rp 0"
 $lblStockVal.Font = New-Object System.Drawing.Font("Segoe UI", 10)
-$lblStockVal.Location = New-Object System.Drawing.Point(10, 40)
 $lblStockVal.AutoSize = $true
-$panelOverlay.Controls.Add($lblStockVal)
+$lblStockVal.Margin = New-Object System.Windows.Forms.Padding(8, 2, 8, 2)
+$flowOverlay.Controls.Add($lblStockVal)
 
 $lblPL = New-Object System.Windows.Forms.Label
 $lblPL.Text = "Total P/L: Rp 0"
 $lblPL.Font = New-Object System.Drawing.Font("Segoe UI", 11, [System.Drawing.FontStyle]::Bold)
-$lblPL.Location = New-Object System.Drawing.Point(10, 65)
 $lblPL.AutoSize = $true
-$panelOverlay.Controls.Add($lblPL)
+$lblPL.Margin = New-Object System.Windows.Forms.Padding(8, 2, 8, 2)
+$flowOverlay.Controls.Add($lblPL)
 
 $lblBuffStock = New-Object System.Windows.Forms.Label
 $lblBuffStock.Text = "Stock Buff: -"
 $lblBuffStock.Font = New-Object System.Drawing.Font("Segoe UI", 10, [System.Drawing.FontStyle]::Bold)
 $lblBuffStock.ForeColor = [System.Drawing.Color]::Orange
-$lblBuffStock.Location = New-Object System.Drawing.Point(10, 95)
 $lblBuffStock.AutoSize = $true
-$panelOverlay.Controls.Add($lblBuffStock)
+$lblBuffStock.Margin = New-Object System.Windows.Forms.Padding(8, 2, 8, 2)
+$flowOverlay.Controls.Add($lblBuffStock)
 
 $flowBuy = New-Object System.Windows.Forms.FlowLayoutPanel
-$flowBuy.Location = New-Object System.Drawing.Point(10, 130)
-$flowBuy.Size = New-Object System.Drawing.Size(300, 48)
+$flowBuy.Size = New-Object System.Drawing.Size(288, 42)
+$flowBuy.Margin = New-Object System.Windows.Forms.Padding(8, 2, 8, 2)
 $flowBuy.BackColor = $ColorPanel
-$panelOverlay.Controls.Add($flowBuy)
+$flowOverlay.Controls.Add($flowBuy)
 
 $flowSell = New-Object System.Windows.Forms.FlowLayoutPanel
-$flowSell.Location = New-Object System.Drawing.Point(10, 185)
-$flowSell.Size = New-Object System.Drawing.Size(300, 92)
+$flowSell.Size = New-Object System.Drawing.Size(288, 114)
+$flowSell.Margin = New-Object System.Windows.Forms.Padding(8, 2, 8, 2)
 $flowSell.BackColor = $ColorPanel
-$panelOverlay.Controls.Add($flowSell)
+$flowOverlay.Controls.Add($flowSell)
 
 function Create-FlowButton($text, $bgColor) {
     $btn = New-Object System.Windows.Forms.Button
@@ -1195,21 +1205,24 @@ function Create-FlowButton($text, $bgColor) {
 # - Jual SEMUA lembar saham yang TURUN terus-menerus selama N detik
 # - Jual Semua (tetap ada)
 $btnBuyMomentum = Create-FlowButton "Beli Naik 30 dtk" $ColorAccent
-$btnBuyMomentum.Size = New-Object System.Drawing.Size(300, 40)
+$btnBuyMomentum.Size = New-Object System.Drawing.Size(284, 36)
+$btnBuyMomentum.Margin = New-Object System.Windows.Forms.Padding(2)
 $flowBuy.Controls.Add($btnBuyMomentum)
 
 $btnSellMomentum = Create-FlowButton "Jual Turun 30 dtk" $ColorDanger
-$btnSellMomentum.Size = New-Object System.Drawing.Size(300, 40)
+$btnSellMomentum.Size = New-Object System.Drawing.Size(284, 36)
+$btnSellMomentum.Margin = New-Object System.Windows.Forms.Padding(2)
 $flowSell.Controls.Add($btnSellMomentum)
 
 $btnSellAll = Create-FlowButton "Jual Semua" $ColorDanger
-$btnSellAll.Size = New-Object System.Drawing.Size(300, 40)
+$btnSellAll.Size = New-Object System.Drawing.Size(284, 36)
+$btnSellAll.Margin = New-Object System.Windows.Forms.Padding(2)
 $flowSell.Controls.Add($btnSellAll)
 
 $btnIpo = Create-FlowButton "IPO Perusahaan" $ColorSuccess
-$btnIpo.Size = New-Object System.Drawing.Size(300, 35)
-$btnIpo.Location = New-Object System.Drawing.Point(10, 350)
-$panelOverlay.Controls.Add($btnIpo)
+$btnIpo.Size = New-Object System.Drawing.Size(284, 36)
+$btnIpo.Margin = New-Object System.Windows.Forms.Padding(8, 4, 8, 4)
+$flowOverlay.Controls.Add($btnIpo)
 
 # =====================================================================
 # TAB 3: KERJA
