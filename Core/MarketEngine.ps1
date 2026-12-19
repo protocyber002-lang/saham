@@ -328,6 +328,9 @@ while ($true) {
         $script:SeBiasMap = @{}
         try { $script:SeBiasMap = Get-StockBiasMap } catch { Write-Log ("SE BIAS ERROR: " + $_.Exception.Message) }
 
+        # Fase 2 SQLite: kumpulkan candle 1 menit yang SELESAI di tick ini -> 1 batch mirror
+        $completedCandles = @()
+
         foreach ($s in $stocks) {
             if ($s.TrendTimeLeft -le 0) {
                 $s.Trend = Get-Random -Minimum 0 -Maximum 3
@@ -358,6 +361,7 @@ while ($true) {
             if ($cur.Key -ne $ck) {
                 # menit berganti: simpan candle sebelumnya, mulai candle baru
                 $s.History += @{ Time = $now; O = $cur.O; H = $cur.H; L = $cur.L; C = $cur.C; Price = $cur.C }
+                $completedCandles += @{ Ticker = $s.Ticker; MinuteKey = $cur.Key; TimeIso = $now.ToString("o"); O = [double]$cur.O; H = [double]$cur.H; L = [double]$cur.L; C = [double]$cur.C }
                 $script:CandleMap[$s.Ticker] = @{ Key = $ck; O = $s.Price; H = $s.Price; L = $s.Price; C = $s.Price }
             } else {
                 if ($s.Price -gt $cur.H) { $cur.H = $s.Price }
@@ -370,6 +374,9 @@ while ($true) {
                 $s.History = $s.History[($s.History.Count - 1000)..($s.History.Count - 1)] 
             }
         }
+        # Fase 2 SQLite: mirror candle selesai (batch 1 transaksi; silent-fail, JSON tetap sumber kebenaran)
+        if (@($completedCandles).Count -gt 0) { Mirror-SeCandles $completedCandles }
+
         if (Save-MarketData $stocks) {
             $script:PrevStocks = $stocks
             $script:PrevSaved = $true

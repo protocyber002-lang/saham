@@ -22,6 +22,13 @@ function Get-GameDb {
         if ([int]$existing -eq 0) {
             $null = Invoke-DbExec -Connection $db -Sql "INSERT INTO schema_migrations (version, AppliedAt) VALUES (1, @applied);" -Params @{ applied = [DateTime]::UtcNow.ToString("o") }
         }
+        # Fase 2: time-series candle 1 menit (OHLC). PK (Ticker, MinuteKey) -> INSERT OR REPLACE idempotent.
+        $null = Invoke-DbExec -Connection $db -Sql "CREATE TABLE IF NOT EXISTS stock_history (Ticker TEXT NOT NULL, MinuteKey TEXT NOT NULL, TimeIso TEXT NOT NULL, O REAL NOT NULL, H REAL NOT NULL, L REAL NOT NULL, C REAL NOT NULL, PRIMARY KEY (Ticker, MinuteKey));"
+        $null = Invoke-DbExec -Connection $db -Sql "CREATE INDEX IF NOT EXISTS idx_stock_history_ticker_time ON stock_history (Ticker, TimeIso);"
+        $existingV2 = Invoke-DbScalar -Connection $db -Sql "SELECT COUNT(*) FROM schema_migrations WHERE version = 2;"
+        if ([int]$existingV2 -eq 0) {
+            $null = Invoke-DbExec -Connection $db -Sql "INSERT INTO schema_migrations (version, AppliedAt) VALUES (2, @applied);" -Params @{ applied = [DateTime]::UtcNow.ToString("o") }
+        }
         $script:GameDb = $db
         return $db
     } catch {
@@ -60,6 +67,33 @@ function Mirror-SeTrade {
             trader = [string]$Entry.Trader
             sec    = $sec
             time   = $timeIso
+        }
+    } catch { }
+}
+
+# Cermin candle 1 menit selesai (dipanggil ME saat menit berganti). Batch + silent-fail.
+# Idempotent: PK (Ticker, MinuteKey) - candle sama aman dikirim ulang.
+function Mirror-SeCandles {
+    param($Candles)
+    try {
+        $db = Get-GameDb
+        if ($null -eq $db) { return }
+        if ($null -eq $Candles) { return }
+        $list = @($Candles)
+        if ($list.Count -eq 0) { return }
+        Invoke-DbTransaction -Connection $db -Body {
+            param($txDb)
+            foreach ($c in $list) {
+                $null = Invoke-DbExec -Connection $txDb -Sql "INSERT OR REPLACE INTO stock_history (Ticker, MinuteKey, TimeIso, O, H, L, C) VALUES (@ticker, @mk, @time, @o, @h, @l, @c);" -Params @{
+                    ticker = [string]$c.Ticker
+                    mk     = [string]$c.MinuteKey
+                    time   = [string]$c.TimeIso
+                    o      = [double]$c.O
+                    h      = [double]$c.H
+                    l      = [double]$c.L
+                    c      = [double]$c.C
+                }
+            }
         }
     } catch { }
 }
