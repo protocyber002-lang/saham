@@ -687,6 +687,22 @@ function Get-StockBuyTotal($stock, [int]$qty) {
     return $cost
 }
 
+# Tandai merah tombol-tombol beli di overlay grafik bila cash tidak cukup utk qty tsb
+# (saham terpilih $Global:SelectedTicker). Dipanggil dari Update-Chart tiap tick timer.
+function Update-BuyButtonsAfford($stock) {
+    try {
+        if ($null -eq $stock) { return }
+        $money = [double]$Global:GameState.Player.Money
+        foreach ($b in @($btnBuy1, $btnBuy10, $btnBuy50, $btnBuy100, $btnBuy200, $btnBuy400)) {
+            $q = 0
+            if ($b.Text -match "Beli (\d+)") { $q = [int]$Matches[1] }
+            if ($q -le 0) { continue }
+            if ($money -lt (Get-StockBuyTotal $stock $q)) { $b.ForeColor = $ColorDanger }
+            else { $b.ForeColor = [System.Drawing.Color]::White }
+        }
+    } catch { }
+}
+
 # Tanda proses/loading sebelum menu beli/jual muncul (klik kanan kartu/tabel saham):
 # popup kecil "Memuat harga..." dekat kursor; sambil menunggu, kerja persiapan ($work)
 # dijalankan (mis. memanaskan cache harga) agar menu yang muncul tidak terasa macet.
@@ -760,8 +776,19 @@ $Global:menuCardBuy.Add_Opening({
     if ($tk -eq "") { $e.Cancel = $true; return }
     $stock = Load-StocksData | Where-Object { $_.Ticker -eq $tk } | Select-Object -First 1
     if (-not $stock) { $e.Cancel = $true; return }
+    $money = [double]$Global:GameState.Player.Money
     foreach ($mi in $Global:menuCardBuy.Items) {
-        try { $mi.Text = ("Beli {0} - {1}" -f [int]$mi.Tag, (Format-Rupiah (Get-StockBuyTotal $stock ([int]$mi.Tag)))) } catch { }
+        try {
+            $total = Get-StockBuyTotal $stock ([int]$mi.Tag)
+            if ($money -lt $total) {
+                # Cash tidak cukup -> label merah + tanda "(cash kurang)"
+                $mi.ForeColor = $ColorDanger
+                $mi.Text = ("Beli {0} - {1} (cash kurang)" -f [int]$mi.Tag, (Format-Rupiah $total))
+            } else {
+                $mi.ForeColor = [System.Drawing.Color]::White
+                $mi.Text = ("Beli {0} - {1}" -f [int]$mi.Tag, (Format-Rupiah $total))
+            }
+        } catch { }
     }
 })
 
@@ -844,7 +871,15 @@ $Global:menuOwned.Add_Opening({
             $t = $mi.Tag
             if ($null -eq $t) { continue }
             if ($t.Side -eq "B") {
-                $mi.Text = ("Beli lagi {0} - {1}" -f [int]$t.Qty, (Format-Rupiah (Get-StockBuyTotal $stock ([int]$t.Qty))))
+                $total = Get-StockBuyTotal $stock ([int]$t.Qty)
+                if ([double]$Global:GameState.Player.Money -lt $total) {
+                    # Cash tidak cukup -> label merah + tanda "(cash kurang)"
+                    $mi.ForeColor = $ColorDanger
+                    $mi.Text = ("Beli lagi {0} - {1} (cash kurang)" -f [int]$t.Qty, (Format-Rupiah $total))
+                } else {
+                    $mi.ForeColor = [System.Drawing.Color]::White
+                    $mi.Text = ("Beli lagi {0} - {1}" -f [int]$t.Qty, (Format-Rupiah $total))
+                }
             } elseif ($t.Side -eq "H") {
                 $half = [Math]::Floor($shares / 2)
                 if ($half -lt 1) { $mi.Text = "Jual 50% - (lembar kurang dari 2)"; $mi.Enabled = $false }
@@ -4062,7 +4097,10 @@ function Update-Chart {
 
     $stocks = Load-StocksData
     $selData = $stocks | Where-Object { $_.Ticker -eq $Global:SelectedTicker } | Select-Object -First 1
-    
+
+    # Tombol beli (overlay) merah bila cash tidak cukup utk saham terpilih
+    Update-BuyButtonsAfford $selData
+
     if ($selData -and $selData.History) {
         $chart.Series[0].Points.Clear()
 
