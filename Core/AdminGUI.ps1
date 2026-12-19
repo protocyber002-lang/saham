@@ -269,7 +269,7 @@ function Save-FromBoxes {
 
 $form = New-Object System.Windows.Forms.Form
 $form.Text = "Admin ClickTycoonIdle - Tab Kerja & Saham"
-$form.Size = New-Object System.Drawing.Size(860, 640)
+$form.Size = New-Object System.Drawing.Size(880, 680)
 $form.StartPosition = "CenterScreen"
 $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedSingle
 $form.MaximizeBox = $false
@@ -284,15 +284,17 @@ $form.Controls.Add($lblHead)
 
 $tabs = New-Object System.Windows.Forms.TabControl
 $tabs.Location = New-Object System.Drawing.Point(12, 34)
-$tabs.Size = New-Object System.Drawing.Size(820, 500)
+$tabs.Size = New-Object System.Drawing.Size(840, 540)
 $form.Controls.Add($tabs)
 
-# Tab tersusun VERTIKAL di sisi KIRI (teks diputar 90 derajat, owner-draw).
-# Multiline agar 12 tab tetap muat (membungkus ke kolom berikutnya).
+# Tab tersusun di sisi KIRI, teks HORIZONTAL (owner-draw tanpa rotasi).
+# - Tulisan panjang -> otomatis wrap sampai 2 baris (DrawString dalam rectangle).
+# - Tulisan pendek -> tetap 1 baris (center vertikal).
+# - Tab melebihi tinggi strip -> Multiline=false, TabControl menampilkan panah scroll.
 $tabs.Alignment = [System.Windows.Forms.TabAlignment]::Left
-$tabs.Multiline = $true
+$tabs.Multiline = $false
 $tabs.SizeMode = [System.Windows.Forms.TabSizeMode]::Fixed
-$tabs.ItemSize = New-Object System.Drawing.Size(36, 110)
+$tabs.ItemSize = New-Object System.Drawing.Size(150, 44)
 $tabs.DrawMode = [System.Windows.Forms.TabDrawMode]::OwnerDrawFixed
 $tabs.Add_DrawItem({
     param($sender, $e)
@@ -308,16 +310,13 @@ $tabs.Add_DrawItem({
         $sf = New-Object System.Drawing.StringFormat
         $sf.Alignment = [System.Drawing.StringAlignment]::Center
         $sf.LineAlignment = [System.Drawing.StringAlignment]::Center
-        $st = $g.Save()
-        $tcx = $e.Bounds.X + ($e.Bounds.Width / 2)
-        $tcy = $e.Bounds.Y + ($e.Bounds.Height / 2)
-        $g.TranslateTransform($tcx, $tcy)
-        $g.RotateTransform(-90)
         if ($sel) { $txtB = New-Object System.Drawing.SolidBrush([System.Drawing.SystemColors]::Highlight) }
         else { $txtB = New-Object System.Drawing.SolidBrush([System.Drawing.SystemColors]::ControlText) }
-        $g.DrawString($pg.Text, $sender.Font, $txtB, 0, 0, $sf)
+        $pad = 6
+        $tw = $e.Bounds.Width - ($pad * 2)
+        $rct = New-Object System.Drawing.RectangleF(($e.Bounds.X + $pad), $e.Bounds.Y, $tw, $e.Bounds.Height)
+        $g.DrawString($pg.Text, $sender.Font, $txtB, $rct, $sf)
         $txtB.Dispose()
-        $g.Restore($st)
         $sf.Dispose()
     } catch { }
 })
