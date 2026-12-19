@@ -50,6 +50,9 @@ $Global:Config = @{
     StockBuyBuff400_Mult= 4.0
     StockBuyBuff400_Sec = 20
 
+    # --- MOMENTUM SAHAM (tombol Beli Naik / Jual Turun) ---
+    Saham_MomentumDetik = 30
+
     # --- AUTO-BOT SAHAM ---
     AutoBotEcoDurationMin = 10.0        # Durasi paket ekonomis (menit)
     AutoBotEcoCost        = 1000000.0   # Harga paket ekonomis

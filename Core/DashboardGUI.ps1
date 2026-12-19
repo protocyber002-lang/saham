@@ -84,7 +84,7 @@ $Global:ZoomLevel = 1.0
 # Load Config
 $Global:Config = @{}
 if (Test-Path $Global:ConfigPath) { . $Global:ConfigPath } 
-else { $Global:Config = @{ MathWorkAutoMult=3.0; MathWorkAutoSec=20.0; MathWorkFastBonusClickMult=5.0; MathWorkFastBonusClickSec=15.0; MathWorkRewardBase=1000.0; MathAutoSkipSec=5.0; BuildMaterialCost=500000; BuildLaborCost=200000; BuildWaitMinutes=30; BuildSellMarkupPct=50; HouseType21_Cost=500000.0; HouseType21_Wait=20.0; HouseType45_Cost=1000000.0; HouseType45_Wait=30.0; HouseType90_Cost=2500000.0; HouseType90_Wait=45.0; HouseType120_Cost=5000000.0; HouseType120_Wait=60.0; HouseType21_Hebel=790; HouseType21_Semen=55; HouseType21_Pasir=10; HouseType21_WorkHours=90.0; HouseType21_MinWorkers=3; HouseType45_Hebel=1580; HouseType45_Semen=110; HouseType45_Pasir=20; HouseType45_WorkHours=180.0; HouseType45_MinWorkers=5; HouseType90_Hebel=3950; HouseType90_Semen=275; HouseType90_Pasir=50; HouseType90_WorkHours=270.0; HouseType90_MinWorkers=8; HouseType120_Hebel=7900; HouseType120_Semen=550; HouseType120_Pasir=100; HouseType120_WorkHours=360.0; HouseType120_MinWorkers=10; HebelPrice=300.0; SemenPrice=2000.0; PasirPrice=15000.0; ContractRewardBase=5000.0; AuctionDurationSec=30.0; AuctionMaxMarkupPct=120.0; WorkerBaseCost=25000.0; WorkerCostGrowth=1.35; WorkerXpPerLevel=10.0; WorkerSpeedBonusPerLvl=0.02; SellTaxPct=10.0; SellMaterialBonusPct=2.0; RentYieldPctPerHour=0.10; Facility_Carport_Cost=75000.0; Facility_Carport_RentPct=10.0; Facility_Taman_Cost=150000.0; Facility_Taman_RentPct=15.0; Facility_Kolam_Cost=250000.0; Facility_Kolam_RentPct=25.0; Facility_Rooftop_Cost=400000.0; Facility_Rooftop_RentPct=35.0 } }
+else { $Global:Config = @{ MathWorkAutoMult=3.0; MathWorkAutoSec=20.0; MathWorkFastBonusClickMult=5.0; MathWorkFastBonusClickSec=15.0; MathWorkRewardBase=1000.0; MathAutoSkipSec=5.0; BuildMaterialCost=500000; BuildLaborCost=200000; BuildWaitMinutes=30; BuildSellMarkupPct=50; HouseType21_Cost=500000.0; HouseType21_Wait=20.0; HouseType45_Cost=1000000.0; HouseType45_Wait=30.0; HouseType90_Cost=2500000.0; HouseType90_Wait=45.0; HouseType120_Cost=5000000.0; HouseType120_Wait=60.0; HouseType21_Hebel=790; HouseType21_Semen=55; HouseType21_Pasir=10; HouseType21_WorkHours=90.0; HouseType21_MinWorkers=3; HouseType45_Hebel=1580; HouseType45_Semen=110; HouseType45_Pasir=20; HouseType45_WorkHours=180.0; HouseType45_MinWorkers=5; HouseType90_Hebel=3950; HouseType90_Semen=275; HouseType90_Pasir=50; HouseType90_WorkHours=270.0; HouseType90_MinWorkers=8; HouseType120_Hebel=7900; HouseType120_Semen=550; HouseType120_Pasir=100; HouseType120_WorkHours=360.0; HouseType120_MinWorkers=10; HebelPrice=300.0; SemenPrice=2000.0; PasirPrice=15000.0; ContractRewardBase=5000.0; AuctionDurationSec=30.0; AuctionMaxMarkupPct=120.0; WorkerBaseCost=25000.0; WorkerCostGrowth=1.35; WorkerXpPerLevel=10.0; WorkerSpeedBonusPerLvl=0.02; SellTaxPct=10.0; SellMaterialBonusPct=2.0; RentYieldPctPerHour=0.10; Facility_Carport_Cost=75000.0; Facility_Carport_RentPct=10.0; Facility_Taman_Cost=150000.0; Facility_Taman_RentPct=15.0; Facility_Kolam_Cost=250000.0; Facility_Kolam_RentPct=25.0; Facility_Rooftop_Cost=400000.0; Facility_Rooftop_RentPct=35.0; Saham_MomentumDetik=30.0 } }
 
 function Get-Cfg([string]$key, [double]$def) {
     try { if ($Global:Config.ContainsKey($key)) { return [double]$Global:Config[$key] } } catch {}
@@ -687,6 +687,159 @@ function Get-StockBuyTotal($stock, [int]$qty) {
     return $cost
 }
 
+# Tanda proses/loading sebelum menu beli/jual muncul (klik kanan kartu/tabel saham):
+# popup kecil "Memuat harga..." dekat kursor; sambil menunggu, kerja persiapan ($work)
+# dijalankan (mis. memanaskan cache harga) agar menu yang muncul tidak terasa macet.
+function Show-StockMenuLoading([scriptblock]$work) {
+    $pop = $null
+    try {
+        $pop = New-Object System.Windows.Forms.Form
+        $pop.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::None
+        $pop.ShowInTaskbar = $false
+        $pop.StartPosition = [System.Windows.Forms.FormStartPosition]::Manual
+        $pop.BackColor = [System.Drawing.Color]::FromArgb(30, 34, 44)
+        $lblLoad = New-Object System.Windows.Forms.Label
+        $lblLoad.Text = "Memuat harga..."
+        $lblLoad.ForeColor = [System.Drawing.Color]::White
+        $lblLoad.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
+        $lblLoad.AutoSize = $true
+        $lblLoad.Padding = New-Object System.Windows.Forms.Padding(8, 6, 8, 6)
+        $pop.Controls.Add($lblLoad)
+        $pt = [System.Windows.Forms.Cursor]::Position
+        $px = $pt.X + 10
+        $py = $pt.Y + 10
+        $pop.Location = New-Object System.Drawing.Point($px, $py)
+        $pop.Show()
+        $pop.Refresh()
+        [System.Windows.Forms.Application]::DoEvents()
+        if ($null -ne $work) { & $work }
+        Start-Sleep -Milliseconds 250
+    } catch { }
+    try { if ($null -ne $pop) { $pop.Close(); $pop.Dispose() } } catch { }
+    try { [System.Windows.Forms.Application]::DoEvents() } catch { }
+}
+
+# ===== MOMENTUM SAHAM (Beli Naik / Jual Turun) =====
+# Harga satu titik history (dukung {C}, {Price}, atau angka polos)
+function Get-HistPricePt($pt) {
+    if ($null -eq $pt) { return 0.0 }
+    if ($pt -is [double] -or $pt -is [int]) { return [double]$pt }
+    $cP = $pt.PSObject.Properties['C']
+    if ($null -ne $cP -and $null -ne $cP.Value) { return [double]$cP.Value }
+    $prP = $pt.PSObject.Properties['Price']
+    if ($null -ne $prP -and $null -ne $prP.Value) { return [double]$prP.Value }
+    return 0.0
+}
+
+# Saham yang NAIK/TURUN TERUS-MENERUS selama jendela detik terakhir
+# (config Saham_MomentumDetik, default 30). Memakai field Time tiap titik history;
+# butuh >= 2 titik dalam jendela. Naik = tiap pasangan berurutan pCur > pPrev.
+function Get-MomentumStocks([bool]$rising) {
+    $result = @()
+    try {
+        $win = [int](Get-Cfg 'Saham_MomentumDetik' 30.0)
+        if ($win -lt 2) { $win = 2 }
+        $cutoff = [DateTime]::Now.AddSeconds(-$win).AddSeconds(-2)
+        foreach ($s in (Load-StocksData)) {
+            $hP = $s.PSObject.Properties['History']
+            if ($null -eq $hP -or $null -eq $hP.Value) { continue }
+            $pts = @()
+            foreach ($pt in @($hP.Value)) {
+                $t = $null
+                try {
+                    $tP = $pt.PSObject.Properties['Time']
+                    if ($null -ne $tP -and $null -ne $tP.Value) {
+                        $t = [DateTime]::Parse([string]$tP.Value, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind).ToLocalTime()
+                    }
+                } catch { $t = $null }
+                if ($null -ne $t -and $t -ge $cutoff) { $pts += ,@($t, (Get-HistPricePt $pt)) }
+            }
+            if ($pts.Count -lt 2) { continue }
+            $ok = $true
+            for ($i = 1; $i -lt $pts.Count; $i++) {
+                $pp = [double]$pts[$i-1][1]; $pc = [double]$pts[$i][1]
+                if ($pp -le 0 -or $pc -le 0) { $ok = $false; break }
+                if ($rising) { if ($pc -le $pp) { $ok = $false; break } }
+                else { if ($pc -ge $pp) { $ok = $false; break } }
+            }
+            if ($ok) { $result += $s }
+        }
+    } catch { }
+    return $result
+}
+
+# Beli $qty lembar dari SETIAP saham yang naik terus N detik terakhir
+function Buy-MomentumStocks([int]$qty) {
+    $list = @(Get-MomentumStocks $true)
+    if ($list.Count -eq 0) {
+        [System.Windows.Forms.MessageBox]::Show(("Tidak ada saham yang naik terus-menerus {0} detik terakhir." -f [int](Get-Cfg 'Saham_MomentumDetik' 30.0)))
+        return
+    }
+    $bought = @(); $failed = @()
+    foreach ($s in $list) {
+        if (Do-Buy $qty ([string]$s.Ticker)) { $bought += [string]$s.Ticker } else { $failed += [string]$s.Ticker }
+    }
+    $msg = "Dibeli $qty lembar: " + $(if ($bought.Count -gt 0) { $bought -join ", " } else { "-" })
+    if ($failed.Count -gt 0) { $msg += [Environment]::NewLine + "Gagal (cash kurang): " + ($failed -join ", ") }
+    Update-AllUI
+    [System.Windows.Forms.MessageBox]::Show($msg)
+}
+
+# Jual SEMUA lembar dari saham terbeli yang turun terus N detik terakhir
+function Sell-MomentumAll {
+    $falling = @()
+    foreach ($s in @(Get-MomentumStocks $false)) { $falling += [string]$s.Ticker }
+    $owned = @()
+    if ($null -ne $Global:GameState.PSObject.Properties['Portfolio']) {
+        foreach ($tk in @($Global:GameState.Portfolio.PSObject.Properties | ForEach-Object { $_.Name })) {
+            $port = $Global:GameState.Portfolio.$tk
+            if ($port.Shares -gt 0 -and $falling -contains [string]$tk) { $owned += [string]$tk }
+        }
+    }
+    if ($owned.Count -eq 0) {
+        [System.Windows.Forms.MessageBox]::Show(("Tidak ada saham terbeli yang turun terus-menerus {0} detik terakhir." -f [int](Get-Cfg 'Saham_MomentumDetik' 30.0)))
+        return
+    }
+    $rows = @()
+    foreach ($tk in $owned) {
+        $port = $Global:GameState.Portfolio.$tk
+        $rows += ("{0} ({1} lembar)" -f $tk, [int]$port.Shares)
+    }
+    $dr = [System.Windows.Forms.MessageBox]::Show(("Jual SEMUA lembar dari:" + [Environment]::NewLine + ($rows -join ", ") + "?"), "Konfirmasi Jual", [System.Windows.Forms.MessageBoxButtons]::YesNo)
+    if ($dr -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+    $stocks = Load-StocksData
+    $totalEarn = 0.0
+    foreach ($tk in $owned) {
+        $port = $Global:GameState.Portfolio.$tk
+        $s = $stocks | Where-Object { $_.Ticker -eq $tk } | Select-Object -First 1
+        if (-not $s) { continue }
+        $earn = $s.Price * $port.Shares
+        Add-PlayerMoney $earn "JualSaham" ("JUAL TURUN $([int]$port.Shares) lembar $tk")
+        Send-TradeLog (@{ Ticker = [string]$tk; Side = "JUAL"; Qty = [double]$port.Shares; Price = [double]$s.Price; Trader = [string]$Global:ActiveProfileName }) | Out-Null
+        $totalEarn += $earn
+        $port.Shares = 0; $port.AvgPrice = 0
+    }
+    Update-AllUI
+    [System.Windows.Forms.MessageBox]::Show("Total didapat: Rp " + ("{0:N2}" -f $totalEarn))
+}
+
+# Menu pilih qty utk tombol Beli Naik (1~400): dipakai ke SEMUA saham yang lolos scan
+$Global:menuBuyMomentum = New-Object System.Windows.Forms.ContextMenuStrip
+$Global:menuBuyMomentum.BackColor = [System.Drawing.Color]::FromArgb(30, 34, 44)
+$Global:menuBuyMomentum.ForeColor = [System.Drawing.Color]::White
+$hdrM = $Global:menuBuyMomentum.Items.Add("Saham naik terus:")
+$hdrM.Enabled = $false
+$hdrM.ForeColor = [System.Drawing.Color]::Gray
+foreach ($q in @(1, 10, 50, 100, 200, 400)) {
+    $miM = $Global:menuBuyMomentum.Items.Add("Beli semua $q")
+    $miM.Tag = $q
+    $miM.ForeColor = [System.Drawing.Color]::White
+    $miM.Font = New-Object System.Drawing.Font("Segoe UI", 10, [System.Drawing.FontStyle]::Bold)
+    $miM.Add_Click({
+        Buy-MomentumStocks ([int]$this.Tag)
+    })
+}
+
 # ===== BUKU BESAR (ledger SQLite, skema v3) =====
 # Semua perubahan uang dicatat: Add-PlayerMoney = mutasi Money + catat ledger sekaligus.
 # Arus frekuensi tinggi (klik, auto-klik, sewa per detik) dibuffer lalu ditulis agregat tiap 60 dtk.
@@ -728,8 +881,19 @@ $Global:menuCardBuy.Add_Opening({
     if ($tk -eq "") { $e.Cancel = $true; return }
     $stock = Load-StocksData | Where-Object { $_.Ticker -eq $tk } | Select-Object -First 1
     if (-not $stock) { $e.Cancel = $true; return }
+    $money = [double]$Global:GameState.Player.Money
     foreach ($mi in $Global:menuCardBuy.Items) {
-        try { $mi.Text = ("Beli {0} - {1}" -f [int]$mi.Tag, (Format-Rupiah (Get-StockBuyTotal $stock ([int]$mi.Tag)))) } catch { }
+        try {
+            $total = Get-StockBuyTotal $stock ([int]$mi.Tag)
+            if ($money -lt $total) {
+                # Cash tidak cukup -> label merah + tanda "(cash kurang)"
+                $mi.ForeColor = $ColorDanger
+                $mi.Text = ("Beli {0} - {1} (cash kurang)" -f [int]$mi.Tag, (Format-Rupiah $total))
+            } else {
+                $mi.ForeColor = [System.Drawing.Color]::White
+                $mi.Text = ("Beli {0} - {1}" -f [int]$mi.Tag, (Format-Rupiah $total))
+            }
+        } catch { }
     }
 })
 
@@ -812,7 +976,15 @@ $Global:menuOwned.Add_Opening({
             $t = $mi.Tag
             if ($null -eq $t) { continue }
             if ($t.Side -eq "B") {
-                $mi.Text = ("Beli lagi {0} - {1}" -f [int]$t.Qty, (Format-Rupiah (Get-StockBuyTotal $stock ([int]$t.Qty))))
+                $total = Get-StockBuyTotal $stock ([int]$t.Qty)
+                if ([double]$Global:GameState.Player.Money -lt $total) {
+                    # Cash tidak cukup -> label merah + tanda "(cash kurang)"
+                    $mi.ForeColor = $ColorDanger
+                    $mi.Text = ("Beli lagi {0} - {1} (cash kurang)" -f [int]$t.Qty, (Format-Rupiah $total))
+                } else {
+                    $mi.ForeColor = [System.Drawing.Color]::White
+                    $mi.Text = ("Beli lagi {0} - {1}" -f [int]$t.Qty, (Format-Rupiah $total))
+                }
             } elseif ($t.Side -eq "H") {
                 $half = [Math]::Floor($shares / 2)
                 if ($half -lt 1) { $mi.Text = "Jual 50% - (lembar kurang dari 2)"; $mi.Enabled = $false }
@@ -836,6 +1008,8 @@ $dgvStocks.Add_MouseUp({
             $dgvStocks.ClearSelection()
             $dgvStocks.Rows[$hit.RowIndex].Selected = $true
             $Global:OwnedMenuTicker = [string]$dgvStocks.Rows[$hit.RowIndex].Tag
+            # Tanda proses/loading + panaskan cache harga sebelum menu opsi muncul
+            Show-StockMenuLoading { $null = Load-StocksData }
         }
     } catch { }
 })
@@ -992,13 +1166,13 @@ $panelOverlay.Controls.Add($lblBuffStock)
 
 $flowBuy = New-Object System.Windows.Forms.FlowLayoutPanel
 $flowBuy.Location = New-Object System.Drawing.Point(10, 130)
-$flowBuy.Size = New-Object System.Drawing.Size(300, 120)
+$flowBuy.Size = New-Object System.Drawing.Size(300, 48)
 $flowBuy.BackColor = $ColorPanel
 $panelOverlay.Controls.Add($flowBuy)
 
 $flowSell = New-Object System.Windows.Forms.FlowLayoutPanel
-$flowSell.Location = New-Object System.Drawing.Point(10, 260)
-$flowSell.Size = New-Object System.Drawing.Size(300, 80)
+$flowSell.Location = New-Object System.Drawing.Point(10, 185)
+$flowSell.Size = New-Object System.Drawing.Size(300, 92)
 $flowSell.BackColor = $ColorPanel
 $panelOverlay.Controls.Add($flowSell)
 
@@ -1016,34 +1190,20 @@ function Create-FlowButton($text, $bgColor) {
     return $btn
 }
 
-$btnBuy1 = Create-FlowButton "Beli 1" $ColorAccent
-$btnBuy10 = Create-FlowButton "Beli 10" $ColorAccent
-$btnBuy50 = Create-FlowButton "Beli 50" $ColorAccent
-$btnBuy100 = Create-FlowButton "Beli 100" $ColorAccent
-$btnBuy200 = Create-FlowButton "Beli 200" $ColorAccent
-$btnBuy400 = Create-FlowButton "Beli 400" $ColorAccent
+# Tombol momentum (menggantikan 6 tombol Beli + 4 tombol Jual lama):
+# - Beli saham yang NAIK terus-menerus selama N detik (menu pilih qty 1~400)
+# - Jual SEMUA lembar saham yang TURUN terus-menerus selama N detik
+# - Jual Semua (tetap ada)
+$btnBuyMomentum = Create-FlowButton "Beli Naik 30 dtk" $ColorAccent
+$btnBuyMomentum.Size = New-Object System.Drawing.Size(300, 40)
+$flowBuy.Controls.Add($btnBuyMomentum)
 
-$flowBuy.Controls.Add($btnBuy1)
-$flowBuy.Controls.Add($btnBuy10)
-$flowBuy.Controls.Add($btnBuy50)
-$flowBuy.Controls.Add($btnBuy100)
-$flowBuy.Controls.Add($btnBuy200)
-$flowBuy.Controls.Add($btnBuy400)
+$btnSellMomentum = Create-FlowButton "Jual Turun 30 dtk" $ColorDanger
+$btnSellMomentum.Size = New-Object System.Drawing.Size(300, 40)
+$flowSell.Controls.Add($btnSellMomentum)
 
-$btnSell1 = Create-FlowButton "Jual 1" $ColorDanger
-$btnSell50 = Create-FlowButton "Jual 50%" $ColorDanger
-$btnSellTicker = Create-FlowButton "Jual Saham" $ColorDanger
 $btnSellAll = Create-FlowButton "Jual Semua" $ColorDanger
-# dipersempit agar 4 tombol jual berjejer dalam 1 baris (flowSell lebar 300)
-foreach ($b in @($btnSell1, $btnSell50, $btnSellTicker, $btnSellAll)) {
-    $b.Size = New-Object System.Drawing.Size(70, 35)
-    $b.Margin = New-Object System.Windows.Forms.Padding(1)
-    $b.Font = New-Object System.Drawing.Font("Segoe UI", 8, [System.Drawing.FontStyle]::Bold)
-}
-
-$flowSell.Controls.Add($btnSell1)
-$flowSell.Controls.Add($btnSell50)
-$flowSell.Controls.Add($btnSellTicker)
+$btnSellAll.Size = New-Object System.Drawing.Size(300, 40)
 $flowSell.Controls.Add($btnSellAll)
 
 $btnIpo = Create-FlowButton "IPO Perusahaan" $ColorSuccess
@@ -3807,12 +3967,19 @@ function New-StockCard([string]$tk) {
         $mini.Series.Add($miniSeries)
     } catch {}
 
-    $clickHandler = { Select-StockCard ([string]$this.Tag) }
+    $clickHandler = {
+        # Klik kartu saat mode layar penuh -> pulihkan tampilan normal dulu
+        # (agar grafik besar saham terpilih langsung terlihat di bawah)
+        try { if ($Global:CardsMaximized) { Set-CardsMaximized $false } } catch { }
+        Select-StockCard ([string]$this.Tag)
+    }
     $rightHandler = {
         param($sender, $e)
         if ($e.Button -eq [System.Windows.Forms.MouseButtons]::Right) {
             Select-StockCard ([string]$sender.Tag)
-            try { $Global:menuCardBuy.Show($sender, $e.Location) } catch {}
+            # Tanda proses/loading sebelum menu opsi beli muncul
+            Show-StockMenuLoading { $null = Load-StocksData }
+            try { $Global:menuCardBuy.Show($sender, $e.Location) } catch { }
         }
     }
     foreach ($c in @($card, $lblT, $lblP, $lblD, $mini)) {
@@ -4021,7 +4188,7 @@ function Update-Chart {
 
     $stocks = Load-StocksData
     $selData = $stocks | Where-Object { $_.Ticker -eq $Global:SelectedTicker } | Select-Object -First 1
-    
+
     if ($selData -and $selData.History) {
         $chart.Series[0].Points.Clear()
 
@@ -4549,16 +4716,25 @@ function Process-DividendPayout {
 }
 
 # --- EVENT HANDLERS ---
-$btnBuy1.Add_Click({ Do-Buy 1 })
-$btnBuy10.Add_Click({ Do-Buy 10 })
-$btnBuy50.Add_Click({ Do-Buy 50 })
-$btnBuy100.Add_Click({ Do-Buy 100 })
-$btnBuy200.Add_Click({ Do-Buy 200 })
-$btnBuy400.Add_Click({ Do-Buy 400 })
-
-$btnSell1.Add_Click({ Do-Sell 1 })
-$btnSell50.Add_Click({ Do-Sell -1 })
-$btnSellTicker.Add_Click({ Do-Sell 0 })
+# Beli Naik: loading -> pindai saham naik terus N dtk -> menu pilih qty 1~400
+$btnBuyMomentum.Add_Click({
+    try {
+        Show-StockMenuLoading { $null = Get-MomentumStocks $true }
+        $list = @(Get-MomentumStocks $true)
+        if ($list.Count -eq 0) {
+            [System.Windows.Forms.MessageBox]::Show(("Tidak ada saham yang naik terus-menerus {0} detik terakhir." -f [int](Get-Cfg 'Saham_MomentumDetik' 30.0)))
+            return
+        }
+        $hdrM = $Global:menuBuyMomentum.Items[0]
+        try { $hdrM.Text = ("Naik {0} dtk: {1}" -f [int](Get-Cfg 'Saham_MomentumDetik' 30.0), (($list | ForEach-Object { [string]$_.Ticker }) -join ", ")) } catch { }
+        $Global:menuBuyMomentum.Show([System.Windows.Forms.Cursor]::Position)
+    } catch { }
+})
+# Jual Turun: loading -> konfirmasi -> jual semua lembar saham yang turun terus N dtk
+$btnSellMomentum.Add_Click({
+    try { Show-StockMenuLoading { $null = Get-MomentumStocks $false } } catch { }
+    Sell-MomentumAll
+})
 $btnSellAll.Add_Click({ Do-SellGlobal })
 $btnIpo.Add_Click({ Start-IpoDialog })
 
