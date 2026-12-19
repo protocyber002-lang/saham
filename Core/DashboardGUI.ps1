@@ -163,9 +163,88 @@ function Save-GameData {
     }
 }
 
+# --- JENDELA FINANSIAL (mode bergantian / background) ---
+# Preferensi disimpan di Data\work_config.json key "FinansialMode": 0 = bergantian (default), 1 = background.
+function Get-FinansialMode {
+    try {
+        if (Test-Path $Global:WorkConfigPath) {
+            $raw = Read-JsonSafe $Global:WorkConfigPath $null
+            if ($null -ne $raw) {
+                $p = $raw.PSObject.Properties['FinansialMode']
+                if ($null -ne $p) { if ([int]$p.Value -eq 1) { return 1 } }
+            }
+        }
+    } catch {}
+    return 0
+}
+
+function Set-FinansialMode([int]$v) {
+    try {
+        $obj = $null
+        if (Test-Path $Global:WorkConfigPath) { $obj = Read-JsonSafe $Global:WorkConfigPath $null }
+        if ($null -eq $obj) { $obj = [pscustomobject]@{ FinansialMode = [int]$v } }
+        else { $obj | Add-Member -MemberType NoteProperty -Name FinansialMode -Value ([int]$v) -Force }
+        Write-JsonSafe $Global:WorkConfigPath $obj 10 | Out-Null
+    } catch {}
+}
+
+# Teks peringatan memori (dipakai alert saat pindah ke mode background): memori proses + % RAM sistem.
+function Get-MemoryAlertText {
+    $procMb = 0.0; $pct = 0.0
+    try {
+        $p = Get-Process -Id $PID
+        $procMb = [Math]::Round($p.WorkingSet64 / 1MB, 1)
+    } catch {}
+    try {
+        $os = Get-CimInstance Win32_OperatingSystem
+        $totalKb = [double]$os.TotalVisibleMemorySize
+        $freeKb = [double]$os.FreePhysicalMemory
+        if ($totalKb -gt 0) { $pct = [Math]::Round(100.0 * ($totalKb - $freeKb) / $totalKb, 1) }
+    } catch {}
+    return ("Memori proses Dashboard: {0} MB | RAM sistem terpakai: {1}%" -f $procMb, $pct)
+}
+
+# Mode background: return $true bila Jendela Finansial sudah ditutup (prosesnya mati)
+# -> Dashboard harus dimunculkan lagi. Membersihkan file penanda + reset flag.
+function Test-FinansialReturn {
+    if (-not $Global:FinansialHidden) { return $false }
+    if (-not (Test-Path $Global:FinansialPidPath)) { return $false }
+    $fp = 0
+    try { $fp = [int](([System.IO.File]::ReadAllText($Global:FinansialPidPath).Trim()) -split '\|')[0] } catch { $fp = 0 }
+    if ($fp -le 0) { return $false }
+    $alive = $false
+    try { $alive = ($null -ne (Get-Process -Id $fp -ErrorAction SilentlyContinue)) } catch {}
+    if ($alive) { return $false }
+    try { Remove-Item $Global:FinansialPidPath -Force -ErrorAction SilentlyContinue } catch {}
+    $Global:FinansialHidden = $false
+    return $true
+}
+
+# Buka Jendela Finansial sesuai preferensi (FinansialMode).
+function Open-FinansialWindow {
+    if ($Global:ActiveProfileName -eq "") { return }
+    $mode = "switch"
+    if ((Get-FinansialMode) -eq 1) { $mode = "background" }
+    Save-GameData
+    try {
+        Start-Process -FilePath "powershell" -WorkingDirectory $Global:RootPath -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $Global:RootPath "Core\FinancialGUI.ps1"), "-ProfileName", $Global:ActiveProfileName, "-Mode", $mode) | Out-Null
+    } catch {
+        [System.Windows.Forms.MessageBox]::Show("Gagal membuka jendela Finansial: " + $_.Exception.Message) | Out-Null
+        return
+    }
+    if ($mode -eq "background") {
+        $Global:FinansialHidden = $true
+        $form.Hide()   # Dashboard tetap hidup (timer jalan), hanya disembunyikan
+    } else {
+        $form.Close()  # FormClosing: Save-GameData + Unlock-GuiProfile; Financial dibuka -> Dashboard exit
+    }
+}
+
 $Global:StocksCache = $null
 $Global:StocksCacheTime = [DateTime]::MinValue
 $Global:EngineCheckCounter = 0
+$Global:FinansialHidden = $false
+$Global:FinansialPidPath = Join-Path $Global:RootPath "Data\finansial.pid"
 
 function Load-StocksData {
     if ($null -ne $Global:StocksCache -and ([DateTime]::Now - $Global:StocksCacheTime).TotalMilliseconds -lt 900) { return $Global:StocksCache }
@@ -974,6 +1053,79 @@ $tabWork = New-Object System.Windows.Forms.TabPage
 $tabWork.Text = "  Kerja  "
 $tabWork.BackColor = $ColorPanel
 $tabControl.TabPages.Add($tabWork)
+
+# --- TAB FINANSIAL: opsi mode + tombol buka Jendela Finansial (neraca & buku besar) ---
+$tabFin = New-Object System.Windows.Forms.TabPage
+$tabFin.Text = "  Finansial  "
+$tabFin.BackColor = $ColorPanel
+$tabControl.TabPages.Add($tabFin)
+
+$lblFinTitle = New-Object System.Windows.Forms.Label
+$lblFinTitle.Text = "Jendela Finansial: Neraca & Buku Besar (langsung dari SQLite)"
+$lblFinTitle.Location = New-Object System.Drawing.Point(20, 20)
+$lblFinTitle.AutoSize = $true
+$lblFinTitle.Font = New-Object System.Drawing.Font("Segoe UI", 12, [System.Drawing.FontStyle]::Bold)
+$lblFinTitle.ForeColor = $ColorAccent
+$tabFin.Controls.Add($lblFinTitle)
+
+$script:FinUiReady = $false
+$rbFinSwitch = New-Object System.Windows.Forms.RadioButton
+$rbFinSwitch.Text = "Bergantian (default): Dashboard exit saat Finansial terbuka - memori dibebaskan"
+$rbFinSwitch.Location = New-Object System.Drawing.Point(20, 60)
+$rbFinSwitch.AutoSize = $true
+$rbFinSwitch.ForeColor = $ColorText
+$tabFin.Controls.Add($rbFinSwitch)
+
+$rbFinBg = New-Object System.Windows.Forms.RadioButton
+$rbFinBg.Text = "Background: Dashboard tetap berjalan di belakang (memori TIDAK dibebaskan)"
+$rbFinBg.Location = New-Object System.Drawing.Point(20, 88)
+$rbFinBg.AutoSize = $true
+$rbFinBg.ForeColor = $ColorText
+$tabFin.Controls.Add($rbFinBg)
+
+$btnFinOpen = Create-ActionButton "Buka Jendela Finansial" 20 125 260 45 $ColorSuccess
+$tabFin.Controls.Add($btnFinOpen)
+
+$lblFinInfo = New-Object System.Windows.Forms.Label
+$lblFinInfo.Text = "Saat Jendela Finansial ditutup: mode Bergantian membuka Dashboard lagi otomatis;"
+$lblFinInfo.Location = New-Object System.Drawing.Point(20, 185)
+$lblFinInfo.AutoSize = $true
+$lblFinInfo.ForeColor = $ColorText
+$tabFin.Controls.Add($lblFinInfo)
+
+$lblFinInfo2 = New-Object System.Windows.Forms.Label
+$lblFinInfo2.Text = "mode Background menampilkan kembali Dashboard yang tersembunyi."
+$lblFinInfo2.Location = New-Object System.Drawing.Point(20, 205)
+$lblFinInfo2.AutoSize = $true
+$lblFinInfo2.ForeColor = $ColorText
+$tabFin.Controls.Add($lblFinInfo2)
+
+# Set radio dari preferensi tersimpan SEBELUM handler dipasang (agar tidak menulis ulang config saat load)
+if ((Get-FinansialMode) -eq 1) { $rbFinBg.Checked = $true } else { $rbFinSwitch.Checked = $true }
+
+# Pindah ke mode Background -> ALERT + angka memori (persen RAM + memori proses)
+$rbFinBg.Add_CheckedChanged({
+    if (-not $script:FinUiReady) { return }
+    if ($rbFinBg.Checked) {
+        $memText = Get-MemoryAlertText
+        $msg = "Mode Background: Dashboard TETAP berjalan di belakang (memori tidak dibebaskan)." + [Environment]::NewLine + [Environment]::NewLine + $memText + [Environment]::NewLine + [Environment]::NewLine + "Gunakan mode ini?"
+        $res = [System.Windows.Forms.MessageBox]::Show($msg, "Mode Background", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
+        if ($res -ne [System.Windows.Forms.DialogResult]::Yes) {
+            $script:FinUiReady = $false
+            $rbFinSwitch.Checked = $true
+            $script:FinUiReady = $true
+            Set-FinansialMode 0
+        } else {
+            Set-FinansialMode 1
+        }
+    }
+})
+$rbFinSwitch.Add_CheckedChanged({
+    if (-not $script:FinUiReady) { return }
+    if ($rbFinSwitch.Checked) { Set-FinansialMode 0 }
+})
+$script:FinUiReady = $true
+$btnFinOpen.Add_Click({ Open-FinansialWindow })
 
 $splitWork = New-Object System.Windows.Forms.SplitContainer
 $splitWork.Dock = [System.Windows.Forms.DockStyle]::Fill
@@ -4429,6 +4581,8 @@ $timer.Add_Tick({
         $Global:GameState.Player.PlaytimeSec += 1
         Advance-Houses
         Advance-Rentals 1.0
+        # Finansial mode background: Dashboard muncul lagi saat Jendela Finansial ditutup
+        if (Test-FinansialReturn) { $form.Show(); $form.WindowState = [System.Windows.Forms.FormWindowState]::Normal; $form.Activate() }
         # Flush buffer ledger (klik/auto-klik/sewa) tiap 60 detik -> 1 baris agregat per kategori
         if (([DateTime]::UtcNow - $Global:LedgerLastFlushUtc).TotalSeconds -ge 60) { Flush-LedgerBuffers }
         
