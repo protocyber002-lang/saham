@@ -96,6 +96,42 @@ $script:GroupLabels = @{}
 
 $script:WarnedBadWmi = $false
 
+# Peta PID -> nama profil aktif (GUI/TUI) dari lock profil Data\profiles\*.lock.
+# Format isi lock (dibuat Lock-GuiProfile/Acquire-ProfileLock): "PID|host|waktu|GUID|GUI|TUI"
+# PID divalidasi masih hidup -> lock usil (crash) tidak menghasilkan tag palsu.
+function Get-ProfileOwnerMap {
+    $map = @{}
+    $dir = Join-Path $Global:RootPath "Data\profiles"
+    if (-not (Test-Path $dir)) { return $map }
+    try {
+        $files = @(Get-ChildItem -Path $dir -Filter "*.lock" -ErrorAction Stop)
+        foreach ($f in $files) {
+            $raw = ""
+            try { $raw = [System.IO.File]::ReadAllText($f.FullName, [System.Text.Encoding]::UTF8).Trim() } catch { continue }
+            $parts = $raw -split '\|'
+            if ($parts.Count -lt 5) { continue }
+            $lockPid = 0
+            if (-not [int]::TryParse($parts[0], [ref]$lockPid) -or $lockPid -le 0 -or $lockPid -eq $PID) { continue }
+            $alive = $false
+            try { $alive = ($null -ne (Get-Process -Id $lockPid -ErrorAction SilentlyContinue)) } catch {}
+            if (-not $alive) { continue }
+            $map[$lockPid] = [System.IO.Path]::GetFileNameWithoutExtension($f.Name)
+        }
+    } catch {}
+    return $map
+}
+
+# Tag profil utk satu entri instance: utamakan peta lock profil, fallback properti
+# Profile (diekstrak dari judul jendela di kanal B). Return "" bila tidak ada profil.
+function Get-InstProfileTag([hashtable]$map, $inst) {
+    $iPid = 0
+    try { $iPid = [int]$inst.ProcessId } catch { $iPid = 0 }
+    if ($iPid -gt 0 -and $map.ContainsKey($iPid)) { return [string]$map[$iPid] }
+    $pp = $inst.PSObject.Properties['Profile']
+    if ($null -ne $pp -and ([string]$pp.Value) -ne "") { return [string]$pp.Value }
+    return ""
+}
+
 function Write-ReloadLog([string]$msg) {
     $line = "[{0}] {1}" -f [DateTime]::Now.ToString("yyyy-MM-dd HH:mm:ss"), $msg
     try { [System.IO.File]::AppendAllText($Global:ReloadLogPath, $line + [Environment]::NewLine, [System.Text.Encoding]::UTF8) } catch {}
@@ -149,7 +185,12 @@ function Get-InstancesFor([string]$key, [string]$scriptRel, [object[]]$procs = $
                     if ($gp.MainWindowTitle -like $tp) {
                         $dup = $false
                         foreach ($p in $found) { if ([int]$p.ProcessId -eq $gp.Id) { $dup = $true; break } }
-                        if (-not $dup) { $found += (New-Object PSObject -Property @{ ProcessId = $gp.Id }) }
+                        if (-not $dup) {
+                            # Ekstrak nama profil dari judul, mis. "... - Dashboard (ayah3)", "... - TUI (ayah2)"
+                            $profName = ""
+                            try { if ($gp.MainWindowTitle -match '\(([^)]+)\)\s*$') { $profName = $Matches[1] } } catch {}
+                            $found += (New-Object PSObject -Property @{ ProcessId = $gp.Id; Profile = $profName })
+                        }
                         break
                     }
                 }
@@ -305,30 +346,48 @@ function Update-Status {
     foreach ($c in $script:Components) {
         $instBy[$c.Key] = @(Get-InstancesFor $c.Key $c.Script $sharedProcs)
     }
+    $profMap = Get-ProfileOwnerMap
     foreach ($g in $script:DisplayGroups) {
         $lbl = $script:GroupLabels[$g.Key]
         $aliveCount = 0
         $alivePids = @()
+        $profTags = @()
         foreach ($mKey in $g.Members) {
             $inst = $instBy[$mKey]
             if ($inst.Count -gt 0) {
                 $aliveCount++
-                $alivePids += @($inst | ForEach-Object { if ([int]$_.ProcessId -gt 0) { $_.ProcessId } else { "PID?" } })
+                foreach ($p in $inst) {
+                    if ([int]$p.ProcessId -gt 0) { $alivePids += $p.ProcessId }
+                    else { $alivePids += "PID?" }
+                    $tag = Get-InstProfileTag $profMap $p
+                    if ($tag -ne "" -and $profTags -notcontains $tag) { $profTags += $tag }
+                }
             }
         }
+        $profSuffix = ""
+        if ($profTags.Count -gt 0) { $profSuffix = " [" + ($profTags -join ", ") + "]" }
         if ($aliveCount -eq 0) {
             $lbl.Text = ("{0}: MATI" -f $g.Title)
             $lbl.ForeColor = [System.Drawing.Color]::FromArgb(255, 60, 60)
         } elseif ($aliveCount -eq $g.Members.Count) {
-            $lbl.Text = ("{0}: JALAN ({1})" -f $g.Title, ($alivePids -join ", "))
+            $lbl.Text = ("{0}: JALAN ({1}){2}" -f $g.Title, ($alivePids -join ", "), $profSuffix)
             $lbl.ForeColor = [System.Drawing.Color]::FromArgb(0, 200, 100)
         } else {
             # Rinci per anggota: mana yang hidup (dengan PID) dan mana yang tidak terdeteksi
             $detail = @()
             foreach ($mKey in $g.Members) {
                 if ($instBy[$mKey].Count -gt 0) {
-                    $mPids = @($instBy[$mKey] | ForEach-Object { if ([int]$_.ProcessId -gt 0) { $_.ProcessId } else { "PID?" } })
-                    $detail += ("{0} JALAN ({1})" -f $mKey, ($mPids -join ","))
+                    $mPids = @()
+                    $mTags = @()
+                    foreach ($p in $instBy[$mKey]) {
+                        if ([int]$p.ProcessId -gt 0) { $mPids += $p.ProcessId }
+                        else { $mPids += "PID?" }
+                        $tag = Get-InstProfileTag $profMap $p
+                        if ($tag -ne "" -and $mTags -notcontains $tag) { $mTags += $tag }
+                    }
+                    $mSuffix = ""
+                    if ($mTags.Count -gt 0) { $mSuffix = " [" + ($mTags -join ", ") + "]" }
+                    $detail += ("{0} JALAN ({1}){2}" -f $mKey, ($mPids -join ","), $mSuffix)
                 } else {
                     $detail += ("{0} MATI" -f $mKey)
                 }
