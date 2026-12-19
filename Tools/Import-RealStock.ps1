@@ -173,15 +173,34 @@ if (-not (Test-Path $script:StocksPath)) {
 
 $symbol = $YahooSymbol
 if ($symbol -eq "") { $symbol = "$Ticker.JK" }
-$uri = "https://query1.finance.yahoo.com/v8/finance/chart/$symbol" + "?range=$Range&interval=$Interval"
 Write-Host ("Sumber Yahoo : {0} (range={1}, interval={2})" -f $symbol, $Range, $Interval)
 
+# PowerShell 5.1: .NET bawaan sering tidak memakai TLS 1.2 otomatis - Yahoo menolak
+# dan tampak sebagai "The operation has timed out". Paksa TLS 1.2 sebelum request.
+try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}
+
 $resp = $null
-try {
-    $resp = Invoke-RestMethod -Uri $uri -Headers @{ "User-Agent" = "Mozilla/5.0" } -TimeoutSec 30
-} catch {
-    Write-Host ("GAGAL ambil data: {0}" -f $_.Exception.Message) -ForegroundColor Red
-    Write-Host "Cek: koneksi internet / simbol Yahoo benar (contoh valid: BBRI.JK, AAPL) / coba -Interval 1d."
+$lastErr = ""
+$fetched = $false
+foreach ($host_ in @("query1.finance.yahoo.com", "query2.finance.yahoo.com")) {
+    $uri = "https://$host_/v8/finance/chart/$symbol" + "?range=$Range&interval=$Interval"
+    for ($attempt = 1; $attempt -le 2; $attempt++) {
+        try {
+            $resp = Invoke-RestMethod -Uri $uri -Headers @{ "User-Agent" = "Mozilla/5.0" } -TimeoutSec 45
+            $fetched = $true
+            break
+        } catch {
+            $lastErr = $_.Exception.Message
+            Write-Host ("  percobaan {0} ({1}): {2}" -f $attempt, $host_, $lastErr) -ForegroundColor DarkGray
+            Start-Sleep -Seconds 2
+        }
+    }
+    if ($fetched) { break }
+}
+if (-not $fetched) {
+    Write-Host ("GAGAL ambil data: {0}" -f $lastErr) -ForegroundColor Red
+    Write-Host "Cek: koneksi internet / simbol Yahoo benar (contoh valid: BBRI.JK, AAPL)."
+    Write-Host "Bila tetap time-out: jaringan/ISP Anda mungkin lambat ke Yahoo - coba lagi nanti atau pakai koneksi lain."
     exit 1
 }
 
