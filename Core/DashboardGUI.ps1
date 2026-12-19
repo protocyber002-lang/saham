@@ -687,36 +687,19 @@ function Get-StockBuyTotal($stock, [int]$qty) {
     return $cost
 }
 
-# Tanda proses/loading sebelum menu beli/jual muncul (klik kanan kartu/tabel saham):
-# popup kecil "Memuat harga..." dekat kursor; sambil menunggu, kerja persiapan ($work)
-# dijalankan (mis. memanaskan cache harga) agar menu yang muncul tidak terasa macet.
+# Tanda proses sebelum menu beli/jual muncul (klik kanan kartu/tabel saham):
+# cursor JAM PASIR (WaitCursor) selama persiapan ($work, mis. memanaskan cache harga).
+# Tidak ada popup/DoEvents lagi: Form popup dulu mengganggu urutan pesan klik kanan
+# sehingga menu konteks tabel (Beli lagi/Jual) tidak muncul. Kini cukup cursor saja.
 function Show-StockMenuLoading([scriptblock]$work) {
-    $pop = $null
     try {
-        $pop = New-Object System.Windows.Forms.Form
-        $pop.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::None
-        $pop.ShowInTaskbar = $false
-        $pop.StartPosition = [System.Windows.Forms.FormStartPosition]::Manual
-        $pop.BackColor = [System.Drawing.Color]::FromArgb(30, 34, 44)
-        $lblLoad = New-Object System.Windows.Forms.Label
-        $lblLoad.Text = "Memuat harga..."
-        $lblLoad.ForeColor = [System.Drawing.Color]::White
-        $lblLoad.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
-        $lblLoad.AutoSize = $true
-        $lblLoad.Padding = New-Object System.Windows.Forms.Padding(8, 6, 8, 6)
-        $pop.Controls.Add($lblLoad)
-        $pt = [System.Windows.Forms.Cursor]::Position
-        $px = $pt.X + 10
-        $py = $pt.Y + 10
-        $pop.Location = New-Object System.Drawing.Point($px, $py)
-        $pop.Show()
-        $pop.Refresh()
-        [System.Windows.Forms.Application]::DoEvents()
+        [System.Windows.Forms.Cursor]::Current = [System.Windows.Forms.Cursors]::WaitCursor
+        try { $form.Cursor = [System.Windows.Forms.Cursors]::WaitCursor } catch { }
         if ($null -ne $work) { & $work }
         Start-Sleep -Milliseconds 250
     } catch { }
-    try { if ($null -ne $pop) { $pop.Close(); $pop.Dispose() } } catch { }
-    try { [System.Windows.Forms.Application]::DoEvents() } catch { }
+    try { [System.Windows.Forms.Cursor]::Current = [System.Windows.Forms.Cursors]::Default } catch { }
+    try { $form.Cursor = [System.Windows.Forms.Cursors]::Default } catch { }
 }
 
 # ===== MOMENTUM SAHAM (Beli Naik / Jual Turun) =====
