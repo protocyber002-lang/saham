@@ -409,6 +409,7 @@ $btnClick.Add_Click({
     }
     $gain = [Math]::Max(1.0, [double]$lvl) * $buff
     $Global:GameState.Player.Money += $gain
+    Add-LedgerBuffered "Klik" $gain "agregat per menit"
     $Global:GameState.Player.Clicks += 1
     Update-AllUI
 })
@@ -419,7 +420,7 @@ $btnUpgrade.Add_Click({
     $lvl = [int]$Global:GameState.Sectors.Clicker.Level
     $cost = (Get-Cfg 'ClickerUpgradeBase' 10.0) * [Math]::Pow((Get-Cfg 'ClickerUpgradeMul' 1.15), [Math]::Max(0, $lvl - 1))
     if ($Global:GameState.Player.Money -ge $cost) {
-        $Global:GameState.Player.Money -= $cost
+        Add-PlayerMoney (-$cost) "UpgradeClicker" ("clicker ke level " + ($lvl + 1))
         $Global:GameState.Sectors.Clicker.Level += 1
         $Global:GameState.Sectors.Clicker.AutoRate = [double]$Global:GameState.Sectors.Clicker.Level * 0.2
         Update-AllUI
@@ -600,6 +601,40 @@ function Get-StockBuyTotal($stock, [int]$qty) {
         $cost = $cost + [Math]::Round($cost * ((Get-Cfg 'Saham_DividenPct' 5.0) / 100.0), 2)
     }
     return $cost
+}
+
+# ===== BUKU BESAR (ledger SQLite, skema v3) =====
+# Semua perubahan uang dicatat: Add-PlayerMoney = mutasi Money + catat ledger sekaligus.
+# Arus frekuensi tinggi (klik, auto-klik, sewa per detik) dibuffer lalu ditulis agregat tiap 60 dtk.
+function Add-PlayerMoney([double]$delta, [string]$category, [string]$detail) {
+    if ($delta -eq 0) { return }
+    $Global:GameState.Player.Money += $delta
+    $dir = "MASUK"
+    if ($delta -lt 0) { $dir = "KELUAR" }
+    try { Add-LedgerEntry -Category $category -Direction $dir -Amount ([Math]::Abs($delta)) -Detail $detail } catch { }
+}
+
+$Global:LedgerAccum = @{}
+$Global:LedgerAccumDetail = @{}
+$Global:LedgerLastFlushUtc = [DateTime]::UtcNow
+function Add-LedgerBuffered([string]$category, [double]$delta, [string]$detail) {
+    if ($delta -eq 0) { return }
+    if ($Global:LedgerAccum.ContainsKey($category)) { $Global:LedgerAccum[$category] += $delta }
+    else { $Global:LedgerAccum[$category] = $delta; $Global:LedgerAccumDetail[$category] = $detail }
+}
+function Flush-LedgerBuffers {
+    try {
+        foreach ($k in @($Global:LedgerAccum.Keys)) {
+            $v = [double]$Global:LedgerAccum[$k]
+            if ([Math]::Abs($v) -ge 0.01) {
+                $dir = "MASUK"
+                if ($v -lt 0) { $dir = "KELUAR" }
+                Add-LedgerEntry -Category $k -Direction $dir -Amount ([Math]::Abs($v)) -Detail ([string]$Global:LedgerAccumDetail[$k])
+            }
+            $null = $Global:LedgerAccum.Remove($k)
+        }
+    } catch { }
+    $Global:LedgerLastFlushUtc = [DateTime]::UtcNow
 }
 
 # Saat menu kartu dibuka: perbarui nominal Rp sesuai harga terkini
@@ -1737,7 +1772,7 @@ function Claim-Contract([int]$idx) {
     $m = $c.PSObject.Properties[("M" + $idx)].Value
     if ($null -eq $m -or $m.Claimed -or $m.Progress -lt $m.Target) { return }
     $reward = Get-ContractReward $m
-    $Global:GameState.Player.Money += $reward
+    Add-PlayerMoney $reward "Kontrak" "klaim kontrak harian"
     $m | Add-Member -MemberType NoteProperty -Name Claimed -Value $true -Force
     Add-WorkStat 'ContractReward' $reward
 
@@ -1756,7 +1791,7 @@ function Claim-Contract([int]$idx) {
         $limitHour = (Get-Cfg 'ContractEarlyFinishHour' 9.0)
         if (-not $given -and ($wib.TimeOfDay.TotalHours -lt $limitHour)) {
             $eb = (Get-Cfg 'ContractEarlyFinishBonus' 1000000.0)
-            $Global:GameState.Player.Money += $eb
+            Add-PlayerMoney $eb "BonusKontrakCepat" "semua kontrak selesai sebelum batas WIB"
             Add-WorkStat 'ContractReward' $eb
             $c | Add-Member -MemberType NoteProperty -Name EarlyBonusDate -Value $today -Force
             $limitTxt = "pukul {0:00}:{1:00} WIB" -f [int][Math]::Floor($limitHour), [int]([Math]::Round(($limitHour % 1) * 60))
@@ -1948,7 +1983,7 @@ function Hire-Worker {
         [System.Windows.Forms.MessageBox]::Show(("Uang tidak cukup! Butuh Rp {0:N0}" -f $cost))
         return
     }
-    $Global:GameState.Player.Money -= $cost
+    Add-PlayerMoney (-$cost) "RekrutPekerja" "pekerja baru"
     $w = Get-Workers
     $roster = @(Get-WorkerRoster)
     $w | Add-Member -MemberType NoteProperty -Name Count -Value (([int]$w.Count) + 1) -Force
@@ -2060,7 +2095,7 @@ function Submit-MathAnswer([int]$val) {
             $elapsed = ([DateTime]::UtcNow - $Global:MathStartTime).TotalSeconds
             $lvl = [int]$Global:GameState.Sectors.Clicker.Level
             $reward = $Global:Config.MathWorkRewardBase * $lvl
-            $Global:GameState.Player.Money += $reward
+            Add-PlayerMoney $reward "KerjaMatematika" $lblMathSoal.Text
             
             $Global:GameState.Flags | Add-Member -MemberType NoteProperty -Name "StockBuffUntil" -Value ([DateTime]::UtcNow.AddSeconds($Global:Config.MathWorkAutoSec).ToString('o')) -Force
             $Global:GameState.Flags | Add-Member -MemberType NoteProperty -Name "StockBuffMult" -Value $Global:Config.MathWorkAutoMult -Force
@@ -2079,7 +2114,7 @@ function Submit-MathAnswer([int]$val) {
                 $bonus = (Get-Cfg 'MathWorkStreakBonus' 100000.0)
                 $fast = ($sesElapsed -lt (Get-Cfg 'MathWorkStreakFastSec' 30.0))
                 if ($fast) { $bonus = $bonus * (Get-Cfg 'MathWorkStreakFastMult' 2.0) }
-                $Global:GameState.Player.Money += $bonus
+                Add-PlayerMoney $bonus "BonusSesiMatematika" ("$mTarget benar tanpa skip")
                 Add-WorkStat 'MathReward' $bonus
                 $fastTxt = ""
                 if ($fast) { $fastTxt = " (cepat x{0})" -f (Get-Cfg 'MathWorkStreakFastMult' 2.0) }
@@ -2154,7 +2189,7 @@ $btnTypeSubmit.Add_Click({
     
     $nilai = $similarity * 10 * $lvl
     $cash = $nilai + 1000
-    $Global:GameState.Player.Money += $cash
+    Add-PlayerMoney $cash "KerjaKetikUlang" ("kemiripan {0:N0}%" -f ($similarity * 100))
     Add-WorkStat 'TypeDone' 1
     Add-WorkStat 'TypeSimilaritySum' $similarity
     Add-WorkStat 'TypeCash' $cash
@@ -2174,7 +2209,7 @@ $btnTypeSubmit.Add_Click({
             $tBonus = (Get-Cfg 'TypeWorkBonusCash' 200000.0)
             $tFast = ($tElapsed -lt (Get-Cfg 'TypeWorkBonusFastSec' 30.0))
             if ($tFast) { $tBonus = $tBonus * (Get-Cfg 'TypeWorkBonusFastMult' 2.0) }
-            $Global:GameState.Player.Money += $tBonus
+            Add-PlayerMoney $tBonus "BonusKetikUlang" ("$tTarget task benar")
             Add-WorkStat 'TypeCash' $tBonus
             $tFastTxt = ""
             if ($tFast) { $tFastTxt = " (cepat x{0})" -f (Get-Cfg 'TypeWorkBonusFastMult' 2.0) }
@@ -2451,7 +2486,7 @@ function Process-HousePayout {
             $nom = 0.0
             $nP = $e.PSObject.Properties['PayoutNominal']
             if ($null -ne $nP) { try { $nom = [double]$nP.Value } catch { $nom = 0.0 } }
-            $Global:GameState.Player.Money += $nom
+            Add-PlayerMoney $nom "PayoutJualRumah" "payout penjualan rumah"
             Add-WorkStat 'HouseSold' 1
             Add-WorkStat 'HouseIncome' $nom
             $bonusPct = (Get-Cfg 'SellMaterialBonusPct' 2.0) / 100.0
@@ -2527,7 +2562,7 @@ function Process-HouseBuyer {
             $fac = @()
             $fP = $e.PSObject.Properties['Facilities']
             if ($null -ne $fP -and $null -ne $fP.Value) { $fac = @($fP.Value) }
-            $Global:GameState.Player.Money -= $price
+            Add-PlayerMoney (-$price) "BeliRumah" $rid
             $rental = [PSCustomObject]@{ Id = $rid; Type = $type; Cost = $cost; Facilities = $fac; Renting = $true }
             $Global:GameState.Rentals = @(Get-Rentals) + @($rental)
             Add-WorkStat 'HouseBought' 1
@@ -2565,6 +2600,7 @@ function Advance-Rentals([double]$sec) {
         if ($null -ne $on -and $on.Value) {
             $gain = (Get-RentPerHour $r) * $sec / 3600.0
             $Global:GameState.Player.Money += $gain
+            Add-LedgerBuffered "SewaRumah" $gain "agregat per menit"
             $earned = 0.0
             $ep = $r.PSObject.Properties['Earned']
             if ($null -ne $ep) { try { $earned = [double]$ep.Value } catch { $earned = 0.0 } }
@@ -2659,7 +2695,7 @@ function Add-FacilityToSelected {
             [System.Windows.Forms.MessageBox]::Show(("Cash kurang. Butuh Rp {0:N0}, cash Rp {1:N0}." -f $cost, [double]$Global:GameState.Player.Money))
             return
         }
-        $Global:GameState.Player.Money -= $cost
+        Add-PlayerMoney (-$cost) "FasilitasRumah" $fname
         $fac += $fname
         $r | Add-Member -MemberType NoteProperty -Name Facilities -Value $fac -Force
         Add-WorkStat 'FacilitySpend' $cost
@@ -3138,7 +3174,7 @@ function Show-WorkerPicker($h) {
             [System.Windows.Forms.MessageBox]::Show(("Uang tidak cukup! Pengadaan 1 pekerja butuh Rp {0:N0}" -f $cost), "Rekrut Pekerja")
             return
         }
-        $Global:GameState.Player.Money -= $cost
+        Add-PlayerMoney (-$cost) "PengadaanPekerjaRumah" ("rumah " + $h.Id)
         $w = Get-Workers
         $roster = @(Get-WorkerRoster)
         $w | Add-Member -MemberType NoteProperty -Name Count -Value (([int]$w.Count) + 1) -Force
@@ -3178,7 +3214,7 @@ $btnBuyHebel.Add_Click({
         [System.Windows.Forms.MessageBox]::Show(("Uang tidak cukup! Butuh Rp {0:N0}" -f $cost))
         return
     }
-    $Global:GameState.Player.Money -= $cost
+    Add-PlayerMoney (-$cost) "BeliBahan" ("Hebel x$qty")
     $m = Get-Materials
     $m | Add-Member -MemberType NoteProperty -Name Hebel -Value (([double]$m.Hebel) + $qty) -Force
     Update-BuildUI
@@ -3194,7 +3230,7 @@ $btnBuySemen.Add_Click({
         [System.Windows.Forms.MessageBox]::Show(("Uang tidak cukup! Butuh Rp {0:N0}" -f $cost))
         return
     }
-    $Global:GameState.Player.Money -= $cost
+    Add-PlayerMoney (-$cost) "BeliBahan" ("Semen x$qty")
     $m = Get-Materials
     $m | Add-Member -MemberType NoteProperty -Name Semen -Value (([double]$m.Semen) + $qty) -Force
     Update-BuildUI
@@ -3210,7 +3246,7 @@ $btnBuyPasir.Add_Click({
         [System.Windows.Forms.MessageBox]::Show(("Uang tidak cukup! Butuh Rp {0:N0}" -f $cost))
         return
     }
-    $Global:GameState.Player.Money -= $cost
+    Add-PlayerMoney (-$cost) "BeliBahan" ("Pasir x$qty")
     $m = Get-Materials
     $m | Add-Member -MemberType NoteProperty -Name Pasir -Value (([double]$m.Pasir) + $qty) -Force
     Update-BuildUI
@@ -3987,7 +4023,7 @@ function Do-Buy([int]$qty, [string]$tickerOverride = "") {
     if ($isPlayer) { $fee = [Math]::Round($cost * ((Get-Cfg 'Saham_DividenPct' 5.0) / 100.0), 2) }
     $total = $cost + $fee
     if ($Global:GameState.Player.Money -ge $total) {
-        $Global:GameState.Player.Money -= $total
+        Add-PlayerMoney (-$total) "BeliSaham" ("$qty lembar $target @ Rp " + (Format-Rupiah $stock.Price $true) + $(if ($fee -gt 0) { " (termasuk fee Rp $fee)" } else { "" }))
         if ($fee -gt 0) { Send-DividendPool $target $fee | Out-Null }
         Send-TradeLog (@{ Ticker = $target; Side = "BELI"; Qty = [double]$qty; Price = [double]$stock.Price; Trader = [string]$Global:ActiveProfileName }) | Out-Null
         if ($null -eq $Global:GameState.PSObject.Properties['Portfolio']) {
@@ -4178,7 +4214,7 @@ function Do-Sell($qty) {
     
     if ($qty -gt 0) {
         $earn = $stock.Price * $qty
-        $Global:GameState.Player.Money += $earn
+        Add-PlayerMoney $earn "JualSaham" ("$qty lembar $($Global:SelectedTicker) @ Rp $([Math]::Round($stock.Price, 2))")
         Send-TradeLog (@{ Ticker = $Global:SelectedTicker; Side = "JUAL"; Qty = [double]$qty; Price = [double]$stock.Price; Trader = [string]$Global:ActiveProfileName }) | Out-Null
         $port.Shares -= $qty
         if ($port.Shares -eq 0) { $port.AvgPrice = 0 }
@@ -4196,7 +4232,7 @@ function Do-SellGlobal() {
                 $s = $stocks | Where-Object { $_.Ticker -eq $ticker } | Select-Object -First 1
                 if ($s) {
                     $earn = $s.Price * $port.Shares
-                    $Global:GameState.Player.Money += $earn
+                    Add-PlayerMoney $earn "JualSaham" ("JUAL SEMUA $([int]$port.Shares) lembar $ticker")
                     Send-TradeLog (@{ Ticker = [string]$ticker; Side = "JUAL"; Qty = [double]$port.Shares; Price = [double]$s.Price; Trader = [string]$Global:ActiveProfileName }) | Out-Null
                     $totalEarn += $earn
                     $port.Shares = 0; $port.AvgPrice = 0
@@ -4336,7 +4372,7 @@ function Process-DividendPayout {
                 $nom = 0.0
                 $nP = $p.PSObject.Properties['Nominal']
                 if ($null -ne $nP) { try { $nom = [double]$nP.Value } catch { $nom = 0.0 } }
-                $Global:GameState.Player.Money += $nom
+                Add-PlayerMoney $nom "Dividen" ("payout dividen saham")
                 Add-WorkStat 'DividenIncome' $nom
                 $p | Add-Member -MemberType NoteProperty -Name Status -Value "Lunas" -Force
                 $changed = $true
@@ -4386,10 +4422,14 @@ $timer.Add_Tick({
             try { $until = [DateTime]::Parse($Global:GameState.Flags.StockBuffUntil, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind); if ([DateTime]::UtcNow -lt $until) { $buff = [double]$Global:GameState.Flags.StockBuffMult } } catch {}
         }
         
-        $Global:GameState.Player.Money += $rate * $buff
+        $autoGain = $rate * $buff
+        $Global:GameState.Player.Money += $autoGain
+        Add-LedgerBuffered "AutoKlik" $autoGain "agregat per menit"
         $Global:GameState.Player.PlaytimeSec += 1
         Advance-Houses
         Advance-Rentals 1.0
+        # Flush buffer ledger (klik/auto-klik/sewa) tiap 60 detik -> 1 baris agregat per kategori
+        if (([DateTime]::UtcNow - $Global:LedgerLastFlushUtc).TotalSeconds -ge 60) { Flush-LedgerBuffers }
         
         $Global:SaveCounter++
         if ($Global:SaveCounter -ge 30) {

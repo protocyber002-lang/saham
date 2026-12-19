@@ -29,6 +29,14 @@ function Get-GameDb {
         if ([int]$existingV2 -eq 0) {
             $null = Invoke-DbExec -Connection $db -Sql "INSERT INTO schema_migrations (version, AppliedAt) VALUES (2, @applied);" -Params @{ applied = [DateTime]::UtcNow.ToString("o") }
         }
+        # Fase 3a: buku besar (ledger) - SEMUA arus uang (masuk/keluar), fitur baru native SQLite (bukan cermin).
+        $null = Invoke-DbExec -Connection $db -Sql "CREATE TABLE IF NOT EXISTS ledger (Id INTEGER PRIMARY KEY AUTOINCREMENT, TimeIso TEXT NOT NULL, Category TEXT NOT NULL, Direction TEXT NOT NULL, Amount REAL NOT NULL, Detail TEXT);"
+        $null = Invoke-DbExec -Connection $db -Sql "CREATE INDEX IF NOT EXISTS idx_ledger_time ON ledger (TimeIso);"
+        $null = Invoke-DbExec -Connection $db -Sql "CREATE INDEX IF NOT EXISTS idx_ledger_cat ON ledger (Category, Direction);"
+        $existingV3 = Invoke-DbScalar -Connection $db -Sql "SELECT COUNT(*) FROM schema_migrations WHERE version = 3;"
+        if ([int]$existingV3 -eq 0) {
+            $null = Invoke-DbExec -Connection $db -Sql "INSERT INTO schema_migrations (version, AppliedAt) VALUES (3, @applied);" -Params @{ applied = [DateTime]::UtcNow.ToString("o") }
+        }
         $script:GameDb = $db
         return $db
     } catch {
@@ -96,6 +104,55 @@ function Mirror-SeCandles {
             }
         }
     } catch { }
+}
+
+# ===== BUKU BESAR (ledger) - Fase 3a, native SQLite =====
+# Satu baris per arus uang: MASUK / KELUAR, dikategorikan. Dasar utk buku besar & neraca.
+# Silent-fail - game lanjut tanpa ledger bila DB bermasalah.
+function Add-LedgerEntry {
+    param(
+        [Parameter(Mandatory = $true)][string]$Category,
+        [Parameter(Mandatory = $true)][ValidateSet("MASUK", "KELUAR")][string]$Direction,
+        [Parameter(Mandatory = $true)][double]$Amount,
+        [string]$Detail = ""
+    )
+    try {
+        if ($Amount -le 0) { return }
+        $db = Get-GameDb
+        if ($null -eq $db) { return }
+        $null = Invoke-DbExec -Connection $db -Sql "INSERT INTO ledger (TimeIso, Category, Direction, Amount, Detail) VALUES (@t, @c, @d, @a, @dt);" -Params @{
+            t  = [DateTime]::UtcNow.ToString("o")
+            c  = [string]$Category
+            d  = [string]$Direction
+            a  = [double]$Amount
+            dt = [string]$Detail
+        }
+    } catch { }
+}
+
+# Buku besar: N baris terakhir (urut terbaru). Filter opsional.
+function Get-LedgerRecent {
+    param([int]$Limit = 50, [string]$Category = "", [string]$Direction = "")
+    try {
+        $db = Get-GameDb
+        if ($null -eq $db) { return @() }
+        $sql = "SELECT Id, TimeIso, Category, Direction, Amount, Detail FROM ledger WHERE 1=1"
+        $params = @{}
+        if ($Category -ne "") { $sql += " AND Category = @c"; $params.c = [string]$Category }
+        if ($Direction -ne "") { $sql += " AND Direction = @d"; $params.d = [string]$Direction }
+        $sql += " ORDER BY Id DESC LIMIT @l;"
+        $params.l = [int]$Limit
+        return @(Invoke-DbQuery -Connection $db -Sql $sql -Params $params)
+    } catch { return @() }
+}
+
+# Neraca: agregat per kategori + arah (SUM Amount). Basis rekap uang masuk/keluar.
+function Get-LedgerSummary {
+    try {
+        $db = Get-GameDb
+        if ($null -eq $db) { return @() }
+        return @(Invoke-DbQuery -Connection $db -Sql "SELECT Category, Direction, COUNT(*) AS Jumlah, SUM(Amount) AS Total FROM ledger GROUP BY Category, Direction ORDER BY Category, Direction;")
+    } catch { return @() }
 }
 
 # Pemeliharaan WAL: kalau game.db-wal melewati batas, coba checkpoint TRUNCATE (memotong WAL ke 0
