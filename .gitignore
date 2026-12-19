@@ -42,3 +42,5 @@ Data/save.json
 Data/game.db
 Data/game.db-wal
 Data/game.db-shm
+# Penanda proses Finansial (mode background)
+Data/finansial.pid
