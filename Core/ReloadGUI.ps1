@@ -54,6 +54,11 @@ try {
     }
 } catch {}
 
+# Proteksi ekstra: console milik proses GUI sendiri di-set ABAIKAN Ctrl+C - sinyal
+# siar dari proses lain tidak akan pernah menghentikan pipeline GUI (GUI ditutup
+# lewat jendela, bukan Ctrl+C).
+try { [Win32.ConsoleCtrl]::SetConsoleCtrlHandler([IntPtr]::Zero, $true) | Out-Null } catch {}
+
 # --- SINGLETON: hanya SATU instance Restart Center (hanya TUI Start-Game yang boleh multi-instance) ---
 $script:InstLockPath = Join-Path $PSScriptRoot "Data\reloadgui.lock"
 $_dataDir = Split-Path -Parent $script:InstLockPath
@@ -275,19 +280,10 @@ if ([W.C]::AttachConsole([uint32]__TARGETPID__)) {
         try { $null = $hp.WaitForExit(5000) } catch {}
         return $true
     } catch {}
-    # Fallback (jarang terpakai): jalur lama dari proses sendiri
-    try {
-        [Win32.ConsoleCtrl]::FreeConsole() | Out-Null
-        if ([Win32.ConsoleCtrl]::AttachConsole([uint32]$targetPid)) {
-            [Win32.ConsoleCtrl]::SetConsoleCtrlHandler([IntPtr]::Zero, $true) | Out-Null
-            [Win32.ConsoleCtrl]::GenerateConsoleCtrlEvent(0, 0) | Out-Null
-            Start-Sleep -Milliseconds 300
-            [Win32.ConsoleCtrl]::SetConsoleCtrlHandler([IntPtr]::Zero, $false) | Out-Null
-            [Win32.ConsoleCtrl]::FreeConsole() | Out-Null
-            return $true
-        }
-        [Win32.ConsoleCtrl]::FreeConsole() | Out-Null
-    } catch {}
+    # TIDAK ada fallback broadcast dari proses ini: GenerateConsoleCtrlEvent menyiarkan
+    # ke semua proses di konsol target termasuk pengirim, dan pipeline PowerShell GUI
+    # tidak bisa dilindungi setia (sumber alert "The pipeline has been stopped").
+    # Bila proses pembantu gagal dibuat, anggap gagal -> pemanggil melapor utk tutup manual.
     return $false
 }
 
