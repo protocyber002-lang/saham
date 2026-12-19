@@ -313,7 +313,7 @@ $form.Add_FormClosed({
     # Mode background: Dashboard yang tersembunyi unhide sendiri via polling Data\finansial.pid.
     if ($ProfileName -ne "" -and $Mode -eq "switch") {
         try {
-            Start-Process -FilePath "powershell" -WorkingDirectory $root -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $root "Core\DashboardGUI.ps1"), "-ProfileName", $ProfileName) | Out-Null
+            Start-Process -FilePath "powershell" -WorkingDirectory $root -WindowStyle Hidden -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $root "Core\DashboardGUI.ps1"), "-ProfileName", $ProfileName) | Out-Null
         } catch { }
     }
 })

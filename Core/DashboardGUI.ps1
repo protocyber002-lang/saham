@@ -227,7 +227,7 @@ function Open-FinansialWindow {
     if ((Get-FinansialMode) -eq 1) { $mode = "background" }
     Save-GameData
     try {
-        Start-Process -FilePath "powershell" -WorkingDirectory $Global:RootPath -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $Global:RootPath "Core\FinancialGUI.ps1"), "-ProfileName", $Global:ActiveProfileName, "-Mode", $mode) | Out-Null
+        Start-Process -FilePath "powershell" -WorkingDirectory $Global:RootPath -WindowStyle Hidden -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $Global:RootPath "Core\FinancialGUI.ps1"), "-ProfileName", $Global:ActiveProfileName, "-Mode", $mode) | Out-Null
     } catch {
         [System.Windows.Forms.MessageBox]::Show("Gagal membuka jendela Finansial: " + $_.Exception.Message) | Out-Null
         return
@@ -320,7 +320,9 @@ if ($ProfileName -ne "") {
             $Global:ActiveProfileName = $ProfileName
             $Global:ProfilePath = Join-Path $Global:ProfilesDir ($ProfileName + ".json")
             Write-Host ("[DashboardGUI] Auto-login profil '{0}' (parameter -ProfileName)" -f $ProfileName) -ForegroundColor Cyan
-            $formLogin.Close()
+            # JANGAN Close() di sini: form belum pernah ditampilkan -> Close() = Dispose()
+            # -> ShowDialog() nanti melempar ObjectDisposedException "Cannot access a disposed object".
+            # ShowDialog di bawah dilewati via guard (ActiveProfileName sudah terisi).
         } catch {
             [System.Windows.Forms.MessageBox]::Show($_.Exception.Message, "Profil Sedang Dipakai")
         }
@@ -355,7 +357,10 @@ $btnLogin.Add_Click({
     }
 })
 $formLogin.Controls.Add($btnLogin)
-$formLogin.ShowDialog() | Out-Null
+# Auto-login (-ProfileName): form picker TIDAK perlu ditampilkan (dan TIDAK boleh
+# ShowDialog setelah form di-dispose). Hanya tampilkan bila belum login (pilih manual).
+if ($Global:ActiveProfileName -eq "") { $formLogin.ShowDialog() | Out-Null }
+else { try { $formLogin.Dispose() } catch {} }
 
 # Lepas lock picker: lanjut sebagai profil (dikunci per-profil) atau batal (bebaskan slot picker)
 if ($null -ne $script:PickerLock) { try { $script:PickerLock.Close(); $script:PickerLock.Dispose() } catch {}; $script:PickerLock = $null }
