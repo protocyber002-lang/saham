@@ -188,6 +188,164 @@ function Set-FinansialMode([int]$v) {
     } catch {}
 }
 
+# --- PREFERENSI PASAR SAHAM (per-profil; disimpan di GameState.Meta -> ikut save profil) ---
+function Get-MetaValue([string]$k) {
+    try {
+        $m = $null
+        if ($null -ne $Global:GameState) { $m = $Global:GameState.Meta }
+        if ($null -eq $m) { return $null }
+        if ($m -is [System.Collections.IDictionary]) { if ($m.Contains($k)) { return $m[$k] } else { return $null } }
+        $p = $m.PSObject.Properties[$k]
+        if ($null -ne $p) { return $p.Value }
+    } catch { }
+    return $null
+}
+
+function Set-MetaValue([string]$k, $v) {
+    try {
+        $m = $Global:GameState.Meta
+        if ($null -eq $m) { return }
+        if ($m -is [System.Collections.IDictionary]) { $m[$k] = $v }
+        else { $m | Add-Member -MemberType NoteProperty -Name $k -Value $v -Force }
+    } catch { }
+}
+
+# Mode grafik kartu saham: "live" (default) | "manual" | "off"
+function Get-PrefCardGraph {
+    $v = Get-MetaValue "PrefCardGraph"
+    if ($v -eq "manual" -or $v -eq "off") { return [string]$v }
+    return "live"
+}
+
+# Mode grafik besar: "line" (default) | "candle"
+function Get-PrefChartStyle {
+    if ((Get-MetaValue "PrefChartStyle") -eq "candle") { return "candle" }
+    return "line"
+}
+
+# Dialog preferensi ala pengaturan: panel kiri daftar kategori, panel kanan isinya
+function Show-PrefStockDialog {
+    if ($null -eq $Global:GameState) { return }
+    $dlg = New-Object System.Windows.Forms.Form
+    $dlg.Text = "Preferensi - Pasar Saham"
+    $dlg.ClientSize = New-Object System.Drawing.Size(530, 240)
+    $dlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+    $dlg.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterParent
+    $dlg.MaximizeBox = $false
+    $dlg.MinimizeBox = $false
+
+    # Panel kiri: daftar kategori
+    $lst = New-Object System.Windows.Forms.ListBox
+    $lst.Location = New-Object System.Drawing.Point(10, 10)
+    $lst.Size = New-Object System.Drawing.Size(170, 170)
+    $lst.Font = New-Object System.Drawing.Font("Segoe UI", 10)
+    [void]$lst.Items.Add("Grafik Kartu Saham")
+    [void]$lst.Items.Add("Grafik Besar")
+    $dlg.Controls.Add($lst)
+
+    # Panel kanan 1: mode grafik kartu
+    $pnlCard = New-Object System.Windows.Forms.Panel
+    $pnlCard.Location = New-Object System.Drawing.Point(190, 10)
+    $pnlCard.Size = New-Object System.Drawing.Size(330, 170)
+    $dlg.Controls.Add($pnlCard)
+
+    $rbLive = New-Object System.Windows.Forms.RadioButton
+    $rbLive.Text = "Live - grafik kartu update otomatis"
+    $rbLive.Location = New-Object System.Drawing.Point(10, 15)
+    $rbLive.Size = New-Object System.Drawing.Size(310, 24)
+    $rbLive.Font = New-Object System.Drawing.Font("Segoe UI", 9.5)
+    $pnlCard.Controls.Add($rbLive)
+
+    $rbManual = New-Object System.Windows.Forms.RadioButton
+    $rbManual.Text = "Reload manual - update hanya saat diminta"
+    $rbManual.Location = New-Object System.Drawing.Point(10, 45)
+    $rbManual.Size = New-Object System.Drawing.Size(310, 24)
+    $rbManual.Font = New-Object System.Drawing.Font("Segoe UI", 9.5)
+    $pnlCard.Controls.Add($rbManual)
+
+    $lblManualNote = New-Object System.Windows.Forms.Label
+    $lblManualNote.Text = "(tombol Reload kecil di kanan grafik kartu)"
+    $lblManualNote.Location = New-Object System.Drawing.Point(28, 69)
+    $lblManualNote.Size = New-Object System.Drawing.Size(290, 18)
+    $lblManualNote.ForeColor = [System.Drawing.Color]::Gray
+    $pnlCard.Controls.Add($lblManualNote)
+
+    $rbOff = New-Object System.Windows.Forms.RadioButton
+    $rbOff.Text = "Tanpa grafik - simbol naik/turun/diam + durasi detik"
+    $rbOff.Location = New-Object System.Drawing.Point(10, 95)
+    $rbOff.Size = New-Object System.Drawing.Size(310, 24)
+    $rbOff.Font = New-Object System.Drawing.Font("Segoe UI", 9.5)
+    $pnlCard.Controls.Add($rbOff)
+
+    # Panel kanan 2: mode grafik besar (gantinya tombol Candle di atas grafik)
+    $pnlChart = New-Object System.Windows.Forms.Panel
+    $pnlChart.Location = New-Object System.Drawing.Point(190, 10)
+    $pnlChart.Size = New-Object System.Drawing.Size(330, 170)
+    $pnlChart.Visible = $false
+    $dlg.Controls.Add($pnlChart)
+
+    $rbLine = New-Object System.Windows.Forms.RadioButton
+    $rbLine.Text = "Garis"
+    $rbLine.Location = New-Object System.Drawing.Point(10, 15)
+    $rbLine.Size = New-Object System.Drawing.Size(300, 24)
+    $rbLine.Font = New-Object System.Drawing.Font("Segoe UI", 9.5)
+    $pnlChart.Controls.Add($rbLine)
+
+    $rbCandle = New-Object System.Windows.Forms.RadioButton
+    $rbCandle.Text = "Candlestick"
+    $rbCandle.Location = New-Object System.Drawing.Point(10, 45)
+    $rbCandle.Size = New-Object System.Drawing.Size(300, 24)
+    $rbCandle.Font = New-Object System.Drawing.Font("Segoe UI", 9.5)
+    $pnlChart.Controls.Add($rbCandle)
+
+    # Isi awal dari preferensi tersimpan (per-profil)
+    $curCard = Get-PrefCardGraph
+    if ($curCard -eq "manual") { $rbManual.Checked = $true } elseif ($curCard -eq "off") { $rbOff.Checked = $true } else { $rbLive.Checked = $true }
+    if ((Get-PrefChartStyle) -eq "candle") { $rbCandle.Checked = $true } else { $rbLine.Checked = $true }
+
+    $lst.Add_SelectedIndexChanged({
+        try {
+            if ($lst.SelectedIndex -eq 0) { $pnlCard.Visible = $true; $pnlChart.Visible = $false }
+            else { $pnlCard.Visible = $false; $pnlChart.Visible = $true }
+        } catch { }
+    })
+    $lst.SelectedIndex = 0
+
+    $btnOk = New-Object System.Windows.Forms.Button
+    $btnOk.Text = "Simpan"
+    $btnOk.Location = New-Object System.Drawing.Point(190, 195)
+    $btnOk.Size = New-Object System.Drawing.Size(100, 30)
+    $dlg.Controls.Add($btnOk)
+    $btnBatal = New-Object System.Windows.Forms.Button
+    $btnBatal.Text = "Batal"
+    $btnBatal.Location = New-Object System.Drawing.Point(300, 195)
+    $btnBatal.Size = New-Object System.Drawing.Size(100, 30)
+    $dlg.Controls.Add($btnBatal)
+
+    $btnOk.Add_Click({
+        try {
+            $mode = "live"
+            if ($rbManual.Checked) { $mode = "manual" } elseif ($rbOff.Checked) { $mode = "off" }
+            $style = "line"
+            if ($rbCandle.Checked) { $style = "candle" }
+            Set-MetaValue "PrefCardGraph" $mode
+            Set-MetaValue "PrefChartStyle" $style
+            Save-GameData
+            $Global:ChartCandles = ($style -eq "candle")
+            Apply-CardGraphModeAll
+            try { Update-Chart } catch { }
+            $dlg.DialogResult = [System.Windows.Forms.DialogResult]::OK
+            $dlg.Close()
+        } catch { }
+    })
+    $btnBatal.Add_Click({
+        $dlg.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
+        $dlg.Close()
+    })
+
+    [void]$dlg.ShowDialog($form)
+}
+
 # Teks peringatan memori (dipakai alert saat pindah ke mode background): memori proses + % RAM sistem.
 function Get-MemoryAlertText {
     $procMb = 0.0; $pct = 0.0
@@ -1029,22 +1187,6 @@ $btn1H = Create-TfButton "1 Jam" 250 60
 $btn12H = Create-TfButton "12 Jam" 330 720
 $btn1D = Create-TfButton "1 Hari" 410 1440
 
-$btnCandle = New-Object System.Windows.Forms.Button
-$btnCandle.Text = "Candle"
-$btnCandle.Location = New-Object System.Drawing.Point(490, 5)
-$btnCandle.Size = New-Object System.Drawing.Size(70, 30)
-$btnCandle.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$btnCandle.FlatAppearance.BorderSize = 0
-$btnCandle.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
-$btnCandle.ForeColor = [System.Drawing.Color]::White
-$btnCandle.BackColor = [System.Drawing.Color]::FromArgb(50, 50, 50)
-$btnCandle.Cursor = [System.Windows.Forms.Cursors]::Hand
-$btnCandle.Add_Click({
-    $Global:ChartCandles = -not $Global:ChartCandles
-    if ($Global:ChartCandles) { $this.BackColor = [System.Drawing.Color]::Purple } else { $this.BackColor = [System.Drawing.Color]::FromArgb(50, 50, 50) }
-    Update-Chart
-})
-
 
 $btnLogout = New-Object System.Windows.Forms.Button
 $btnLogout.Text = "Logout"
@@ -1066,8 +1208,20 @@ $panelToolbar.Controls.Add($btn15M)
 $panelToolbar.Controls.Add($btn1H)
 $panelToolbar.Controls.Add($btn12H)
 $panelToolbar.Controls.Add($btn1D)
-$panelToolbar.Controls.Add($btnCandle)
 $tabMain.Controls.Add($btnLogout)
+
+$btnStockPref = New-Object System.Windows.Forms.Button
+$btnStockPref.Text = "Preferensi..."
+$btnStockPref.Location = New-Object System.Drawing.Point(490, 5)
+$btnStockPref.Size = New-Object System.Drawing.Size(110, 30)
+$btnStockPref.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnStockPref.FlatAppearance.BorderSize = 0
+$btnStockPref.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
+$btnStockPref.ForeColor = [System.Drawing.Color]::White
+$btnStockPref.BackColor = [System.Drawing.Color]::FromArgb(50, 50, 50)
+$btnStockPref.Cursor = [System.Windows.Forms.Cursors]::Hand
+$btnStockPref.Add_Click({ Show-PrefStockDialog })
+$panelToolbar.Controls.Add($btnStockPref)
 
 $btn1H.BackColor = [System.Drawing.Color]::Purple
 foreach ($b in @($btn1M, $btn5M, $btn15M, $btn12H, $btn1D)) { $b.BackColor = [System.Drawing.Color]::FromArgb(50, 50, 50) }
@@ -1101,7 +1255,7 @@ $chart.Series.Add($series)
 # Candlestick (Opsi A): badan naik hijau, turun merah
 $series["PriceUpColor"] = "Green"
 $series["PriceDownColor"] = "Red"
-$Global:ChartCandles = $false
+$Global:ChartCandles = ((Get-PrefChartStyle) -eq "candle")
 
 $panelBottom.Controls.Add($chart)
 
@@ -1197,13 +1351,304 @@ $btnSellAll.Size = New-Object System.Drawing.Size(284, 36)
 $btnSellAll.Margin = New-Object System.Windows.Forms.Padding(2)
 $flowSell.Controls.Add($btnSellAll)
 
-$btnIpo = Create-FlowButton "IPO Perusahaan" $ColorSuccess
-$btnIpo.Size = New-Object System.Drawing.Size(284, 36)
-$btnIpo.Margin = New-Object System.Windows.Forms.Padding(8, 4, 8, 4)
-$flowOverlay.Controls.Add($btnIpo)
+# =====================================================================
+# TAB 3: IPO (info keadaan saham + tombol IPO Perusahaan)
+# =====================================================================
+$tabIpo = New-Object System.Windows.Forms.TabPage
+$tabIpo.Text = "  IPO  "
+$tabIpo.BackColor = $ColorPanel
+$tabControl.TabPages.Add($tabIpo)
+
+$ipoLayout = New-Object System.Windows.Forms.TableLayoutPanel
+$ipoLayout.Dock = [System.Windows.Forms.DockStyle]::Fill
+$ipoLayout.RowCount = 3
+$ipoLayout.ColumnCount = 1
+$ipoLayout.RowStyles.Add((New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::Absolute, 46)))
+$ipoLayout.RowStyles.Add((New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::Percent, 45)))
+$ipoLayout.RowStyles.Add((New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::Percent, 100)))
+$tabIpo.Controls.Add($ipoLayout)
+
+$flowIpoTop = New-Object System.Windows.Forms.FlowLayoutPanel
+$flowIpoTop.Dock = [System.Windows.Forms.DockStyle]::Fill
+$flowIpoTop.FlowDirection = [System.Windows.Forms.FlowDirection]::LeftToRight
+$ipoLayout.Controls.Add($flowIpoTop, 0, 0)
+
+$btnIpoTab = Create-FlowButton "IPO Perusahaan" $ColorSuccess
+$btnIpoTab.Size = New-Object System.Drawing.Size(170, 34)
+$btnIpoTab.Margin = New-Object System.Windows.Forms.Padding(4, 6, 4, 2)
+$flowIpoTop.Controls.Add($btnIpoTab)
+$btnIpoTab.Add_Click({ Start-IpoDialog })
+
+$lblIpoHint = New-Object System.Windows.Forms.Label
+$lblIpoHint.Text = "Pilih saham di tabel untuk melihat detail keadaan saham."
+$lblIpoHint.ForeColor = [System.Drawing.Color]::Gray
+$lblIpoHint.AutoSize = $true
+$lblIpoHint.Margin = New-Object System.Windows.Forms.Padding(10, 14, 4, 2)
+$flowIpoTop.Controls.Add($lblIpoHint)
+
+$dgvIpo = New-Object System.Windows.Forms.DataGridView
+$dgvIpo.Dock = [System.Windows.Forms.DockStyle]::Fill
+$dgvIpo.BackgroundColor = $ColorPanel
+$dgvIpo.BorderStyle = [System.Windows.Forms.BorderStyle]::None
+$dgvIpo.RowHeadersVisible = $false
+$dgvIpo.AllowUserToAddRows = $false
+$dgvIpo.ReadOnly = $true
+$dgvIpo.SelectionMode = [System.Windows.Forms.DataGridViewSelectionMode]::FullRowSelect
+$dgvIpo.MultiSelect = $false
+$dgvIpo.AutoSizeColumnsMode = [System.Windows.Forms.DataGridViewAutoSizeColumnsMode]::AllCells
+$dgvIpo.Font = New-Object System.Drawing.Font("Segoe UI", 10)
+$dgvIpo.ColumnHeadersDefaultCellStyle.BackColor = $ColorBg
+$dgvIpo.ColumnHeadersDefaultCellStyle.ForeColor = $ColorAccent
+$dgvIpo.EnableHeadersVisualStyles = $false
+$dgvIpo.DefaultCellStyle.BackColor = $ColorPanel
+$dgvIpo.DefaultCellStyle.ForeColor = $ColorText
+foreach ($colDef in @(@("No","No"), @("Ticker","Ticker"), @("Nama","Nama"), @("Harga","Harga"), @("Chg","% vs 1 jam"), @("Status","Status"), @("Milik","Milik"))) {
+    $colIpo = New-Object System.Windows.Forms.DataGridViewTextBoxColumn
+    $colIpo.Name = $colDef[0]
+    $colIpo.HeaderText = $colDef[1]
+    $colIpo.ReadOnly = $true
+    $colIpo.SortMode = [System.Windows.Forms.DataGridViewColumnSortMode]::NotSortable
+    [void]$dgvIpo.Columns.Add($colIpo)
+}
+$ipoLayout.Controls.Add($dgvIpo, 0, 1)
+
+$lblIpoDetail = New-Object System.Windows.Forms.Label
+$lblIpoDetail.Dock = [System.Windows.Forms.DockStyle]::Fill
+$lblIpoDetail.Text = "(pilih saham di tabel untuk melihat detail keadaan saham)"
+$lblIpoDetail.Font = New-Object System.Drawing.Font("Consolas", 10)
+$lblIpoDetail.ForeColor = $ColorText
+$lblIpoDetail.BackColor = $ColorBg
+$lblIpoDetail.Padding = New-Object System.Windows.Forms.Padding(8)
+$ipoLayout.Controls.Add($lblIpoDetail, 0, 2)
+
+$Global:IpoTradesStamp = 0
+$Global:IpoTradesCache = @()
+
+# Log transaksi (trades.json, 500 terakhir) dengan cache mtime
+function Get-IpoTrades {
+    try {
+        if (Test-Path $Global:TradesPath) {
+            $mt = (Get-Item $Global:TradesPath).LastWriteTimeUtc.Ticks
+            if ($mt -ne $Global:IpoTradesStamp) {
+                $Global:IpoTradesStamp = $mt
+                $parsed = Read-JsonSafe $Global:TradesPath @()
+                if ($null -eq $parsed) { $parsed = @() }
+                $Global:IpoTradesCache = @($parsed)
+            }
+        } else { $Global:IpoTradesCache = @() }
+    } catch { }
+    return $Global:IpoTradesCache
+}
+
+# Tabel IPO: sinkron baris dengan daftar saham + update nilai
+function Sync-IpoRows {
+    try {
+        $stocks = Load-StocksData
+        $owned = Get-OwnedTickerSet
+        $live = @{}
+        foreach ($s in @($stocks)) { $live[[string]$s.Ticker] = $s }
+        for ($i = $dgvIpo.Rows.Count - 1; $i -ge 0; $i--) {
+            $tk = [string]$dgvIpo.Rows[$i].Tag
+            if (-not $live.ContainsKey($tk)) { $dgvIpo.Rows.RemoveAt($i) }
+        }
+        foreach ($tk in $live.Keys) {
+            $found = $false
+            foreach ($r in $dgvIpo.Rows) { if ([string]$r.Tag -eq $tk) { $found = $true; break } }
+            if (-not $found) {
+                $idx = $dgvIpo.Rows.Add("", "", "", "", "", "", "")
+                $dgvIpo.Rows[$idx].Tag = $tk
+            }
+        }
+        $no = 1
+        foreach ($row in $dgvIpo.Rows) {
+            $tk = [string]$row.Tag
+            $s = $live[$tk]
+            if ($null -eq $s) { continue }
+            $price = 0.0
+            try { $price = [double]$s.Price } catch { }
+            $chg = 0.0
+            $haveChg = $false
+            try {
+                $hP = $s.PSObject.Properties['History']
+                if ($null -ne $hP -and $null -ne $hP.Value) {
+                    $hist = @($hP.Value)
+                    $base = 0.0
+                    $haveBase = $false
+                    $cutoff = [DateTime]::Now.AddMinutes(-60.0)
+                    foreach ($pt in $hist) {
+                        $p = Get-HistPricePt $pt
+                        if ($p -le 0) { continue }
+                        $t = $null
+                        try {
+                            $tP = $pt.PSObject.Properties['Time']
+                            if ($null -ne $tP -and $null -ne $tP.Value) {
+                                $ts = [string]$tP.Value
+                                if ($ts -match '^\d{10,13}$') {
+                                    if ($ts.Length -eq 13) { $t = [DateTimeOffset]::FromUnixTimeMilliseconds([long]$ts).LocalDateTime }
+                                    else { $t = [DateTimeOffset]::FromUnixTimeSeconds([long]$ts).LocalDateTime }
+                                } elseif ($ts -match '^\d{4}-\d{2}-\d{2}T') {
+                                    $t = [DateTime]::Parse($ts, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind).ToLocalTime()
+                                } else { try { $t = [DateTime]::Parse($ts) } catch { $t = $null } }
+                            }
+                        } catch { $t = $null }
+                        if ($null -eq $t -or $t -ge $cutoff) { $base = $p; $haveBase = $true; break }
+                    }
+                    if ($haveBase -and $base -gt 0 -and $price -gt 0) { $chg = (($price - $base) / $base) * 100.0; $haveChg = $true }
+                }
+            } catch { }
+            $name = ""
+            try { $name = [string]$s.Name } catch { }
+            $status = "Bursa"
+            $op = $s.PSObject.Properties['Owner']
+            if ($null -ne $op -and [string]$op.Value -ne "") { $status = ("IPO ({0})" -f [string]$op.Value) }
+            $milik = "-"
+            if ($owned.ContainsKey($tk)) { $milik = "Ya" }
+            $chgTxt = "-"
+            if ($haveChg) { $chgTxt = ("{0:+0.00;-0.00;0.00}%" -f $chg) }
+            $row.Cells["No"].Value = $no
+            $row.Cells["Ticker"].Value = $tk
+            $row.Cells["Nama"].Value = $name
+            $row.Cells["Harga"].Value = ("Rp {0:N2}" -f $price)
+            $row.Cells["Chg"].Value = $chgTxt
+            $chgColor = $ColorText
+            if ($haveChg -and $chg -gt 0) { $chgColor = $ColorSuccess }
+            elseif ($haveChg -and $chg -lt 0) { $chgColor = $ColorDanger }
+            $row.Cells["Chg"].Style.ForeColor = $chgColor
+            $row.Cells["Status"].Value = $status
+            $row.Cells["Milik"].Value = $milik
+            $no++
+        }
+    } catch {
+        Write-Host "[IPO][ERROR] Sync-IpoRows: $($_.Exception.Message)" -ForegroundColor Yellow
+    }
+}
+
+# Detail keadaan saham: puncak/lembah, usia, jumlah pembeli, keuntungan profil
+function Get-IpoStockDetail([string]$tk) {
+    $d = @{ Price = 0.0; Peak = 0.0; PeakAt = "-"; Trough = 0.0; TroughAt = "-"; Age = "-"; Buyers = 0; Owner = ""; DivPaid = 0.0; Shares = 0.0; PL = 0.0 }
+    try {
+        $stocks = Load-StocksData
+        $s = $stocks | Where-Object { [string]$_.Ticker -eq $tk } | Select-Object -First 1
+        if ($null -eq $s) { return $d }
+        try { $d.Price = [double]$s.Price } catch { }
+        $op = $s.PSObject.Properties['Owner']
+        if ($null -ne $op) { $d.Owner = [string]$op.Value }
+        $peak = 0.0
+        $peakAt = $null
+        $trough = [double]::MaxValue
+        $troughAt = $null
+        $earliest = $null
+        $hP = $s.PSObject.Properties['History']
+        if ($null -ne $hP -and $null -ne $hP.Value) {
+            foreach ($pt in @($hP.Value)) {
+                $p = Get-HistPricePt $pt
+                $t = $null
+                try {
+                    $tP = $pt.PSObject.Properties['Time']
+                    if ($null -ne $tP -and $null -ne $tP.Value) {
+                        $ts = [string]$tP.Value
+                        if ($ts -match '^\d{10,13}$') {
+                            if ($ts.Length -eq 13) { $t = [DateTimeOffset]::FromUnixTimeMilliseconds([long]$ts).LocalDateTime }
+                            else { $t = [DateTimeOffset]::FromUnixTimeSeconds([long]$ts).LocalDateTime }
+                        } elseif ($ts -match '^\d{4}-\d{2}-\d{2}T') {
+                            $t = [DateTime]::Parse($ts, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind).ToLocalTime()
+                        } else { try { $t = [DateTime]::Parse($ts) } catch { $t = $null } }
+                    }
+                } catch { $t = $null }
+                if ($p -gt $peak) { $peak = $p; $peakAt = $t }
+                if ($p -gt 0 -and $p -lt $trough) { $trough = $p; $troughAt = $t }
+                if ($null -ne $t -and ($null -eq $earliest -or $t -lt $earliest)) { $earliest = $t }
+            }
+        }
+        if ($d.Price -gt $peak) { $peak = $d.Price; $peakAt = [DateTime]::Now }
+        if ($d.Price -gt 0 -and $d.Price -lt $trough) { $trough = $d.Price; $troughAt = [DateTime]::Now }
+        $d.Peak = $peak
+        $d.Trough = $trough
+        if ($null -ne $peakAt) { try { $d.PeakAt = $peakAt.ToString("dd-MM HH:mm") } catch { } }
+        if ($null -ne $troughAt) { try { $d.TroughAt = $troughAt.ToString("dd-MM HH:mm") } catch { } }
+        # usia: ListedAt utk IPO pemain (companies.json); fallback = titik history terawal
+        foreach ($c in (Get-Companies)) {
+            if ([string]$c.Ticker -ne $tk) { continue }
+            $lp = $c.PSObject.Properties['ListedAt']
+            if ($null -ne $lp -and [string]$lp.Value -ne "") {
+                try {
+                    $lt = [DateTime]::Parse([string]$lp.Value, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind).ToLocalTime()
+                    $d.Age = ("{0} hari {1} jam" -f [int]([DateTime]::Now - $lt).TotalDays, [int]([DateTime]::Now - $lt).Hours)
+                } catch { }
+            }
+            $dp = $c.PSObject.Properties['DivPaid']
+            if ($null -ne $dp) { try { $d.DivPaid = [double]$dp.Value } catch { } }
+            $shp = $c.PSObject.Properties['Lembar']
+            if ($null -ne $shp) { try { $d.Shares = [double]$shp.Value } catch { } }
+            if ($d.Owner -eq "") {
+                $cop = $c.PSObject.Properties['Owner']
+                if ($null -ne $cop) { $d.Owner = [string]$cop.Value }
+            }
+            break
+        }
+        if ($d.Age -eq "-" -and $null -ne $earliest) {
+            try {
+                $span = [DateTime]::Now - $earliest
+                $d.Age = ("~{0} hari {1} jam (dari data grafik)" -f [int]$span.TotalDays, $span.Hours)
+            } catch { }
+        }
+        # jumlah pembeli = profil berbeda dgn transaksi BELI (log 500 transaksi terakhir)
+        $buyers = @{}
+        foreach ($t in (Get-IpoTrades)) {
+            if ([string]$t.Ticker -ne $tk) { continue }
+            if ([string]$t.Side -ne "BELI") { continue }
+            $tr = [string]$t.Trader
+            if ($tr -ne "") { $buyers[$tr] = $true }
+        }
+        $d.Buyers = $buyers.Count
+        # keuntungan profil yang login atas saham ini
+        try {
+            if (($null -ne $Global:GameState) -and ($null -ne $Global:GameState.Portfolio)) {
+                $pp = $Global:GameState.Portfolio.PSObject.Properties[$tk]
+                if ($null -ne $pp) {
+                    $sh = 0.0
+                    $avg = 0.0
+                    $shp2 = $pp.Value.PSObject.Properties['Shares']
+                    if ($null -ne $shp2) { try { $sh = [double]$shp2.Value } catch { } }
+                    $ap = $pp.Value.PSObject.Properties['AvgPrice']
+                    if ($null -ne $ap) { try { $avg = [double]$ap.Value } catch { } }
+                    if ($sh -gt 0) { $d.PL = ($sh * $d.Price) - ($sh * $avg) }
+                }
+            }
+        } catch { }
+    } catch { }
+    return $d
+}
+
+function Update-IpoDetail {
+    try {
+        $tk = ""
+        if ($dgvIpo.SelectedRows.Count -gt 0) { $tk = [string]$dgvIpo.SelectedRows[0].Tag }
+        if ($tk -eq "") {
+            $lblIpoDetail.Text = "(pilih saham di tabel untuk melihat detail keadaan saham)"
+            return
+        }
+        $d = Get-IpoStockDetail $tk
+        $name = ""
+        try {
+            $s2 = Load-StocksData | Where-Object { [string]$_.Ticker -eq $tk } | Select-Object -First 1
+            if ($null -ne $s2) { $name = [string]$s2.Name }
+        } catch { }
+        $lines = @()
+        $lines += ("Saham            : {0} ({1})" -f $tk, $name)
+        $lines += ("Harga sekarang   : Rp {0:N2}" -f $d.Price)
+        $lines += ("Puncak tertinggi : Rp {0:N2}  ({1})" -f $d.Peak, $d.PeakAt)
+        $lines += ("Lembah terendah  : Rp {0:N2}  ({1})" -f $d.Trough, $d.TroughAt)
+        $lines += ("Usia saham       : {0}" -f $d.Age)
+        $lines += ("Jumlah pembeli   : {0} profil (dari log transaksi terakhir)" -f $d.Buyers)
+        $lines += ("Keuntungan anda  : Rp {0:N2}" -f $d.PL)
+        if ($d.Owner -ne "") { $lines += ("Perusahaan       : milik {0} | dividen dibayarkan Rp {1:N2} | {2:N0} lembar" -f $d.Owner, $d.DivPaid, $d.Shares) }
+        $lblIpoDetail.Text = ($lines -join [Environment]::NewLine)
+    } catch { }
+}
 
 # =====================================================================
-# TAB 3: KERJA
+# TAB 4: KERJA
 # =====================================================================
 $tabWork = New-Object System.Windows.Forms.TabPage
 $tabWork.Text = "  Kerja  "
@@ -3937,7 +4382,7 @@ function New-StockCard([string]$tk) {
     $mini = New-Object System.Windows.Forms.DataVisualization.Charting.Chart
     $mini.Tag = $tk
     $mini.Location = New-Object System.Drawing.Point(6, 78)
-    $mini.Size = New-Object System.Drawing.Size(191, 60)
+    $mini.Size = New-Object System.Drawing.Size(150, 48)
     $mini.BackColor = $ColorPanel
     try {
         $miniArea = New-Object System.Windows.Forms.DataVisualization.Charting.ChartArea
@@ -3977,13 +4422,51 @@ function New-StockCard([string]$tk) {
         $c.Add_Click($clickHandler)
         $c.Add_MouseUp($rightHandler)
     }
+    $btnReload = New-Object System.Windows.Forms.Button
+    $btnReload.Text = "Reload"
+    $btnReload.Tag = $tk
+    $btnReload.Location = New-Object System.Drawing.Point(158, 90)
+    $btnReload.Size = New-Object System.Drawing.Size(40, 24)
+    $btnReload.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnReload.Font = New-Object System.Drawing.Font("Segoe UI", 7)
+    $btnReload.BackColor = [System.Drawing.Color]::FromArgb(60, 60, 70)
+    $btnReload.ForeColor = [System.Drawing.Color]::White
+    $btnReload.Visible = $false
+    $btnReload.Add_Click({
+        try { $Global:StockCards[[string]$this.Tag].ReloadPending = $true } catch { }
+    })
+
+    $lblDir = New-Object System.Windows.Forms.Label
+    $lblDir.Tag = $tk
+    $lblDir.Text = "-"
+    $lblDir.Font = New-Object System.Drawing.Font("Segoe UI", 10, [System.Drawing.FontStyle]::Bold)
+    $lblDir.ForeColor = [System.Drawing.Color]::Gray
+    $lblDir.Location = New-Object System.Drawing.Point(6, 78)
+    $lblDir.Size = New-Object System.Drawing.Size(191, 48)
+    $lblDir.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
+    $lblDir.Visible = $false
+    $lblDir.BackColor = [System.Drawing.Color]::FromArgb(30, 30, 36)
+
+    $lblUpd = New-Object System.Windows.Forms.Label
+    $lblUpd.Tag = $tk
+    $lblUpd.Text = ""
+    $lblUpd.Font = New-Object System.Drawing.Font("Segoe UI", 7)
+    $lblUpd.ForeColor = [System.Drawing.Color]::Gray
+    $lblUpd.Location = New-Object System.Drawing.Point(6, 127)
+    $lblUpd.Size = New-Object System.Drawing.Size(191, 14)
+    $lblUpd.Visible = $false
+
     $card.Controls.Add($lblT)
     $card.Controls.Add($lblP)
     $card.Controls.Add($lblD)
     $card.Controls.Add($mini)
+    $card.Controls.Add($btnReload)
+    $card.Controls.Add($lblDir)
+    $card.Controls.Add($lblUpd)
 
     $Global:flowCards.Controls.Add($card)
-    $Global:StockCards[$tk] = @{ Panel = $card; Price = $lblP; Delta = $lblD; Chart = $mini; Series = $miniSeries; Area = $miniArea; Base = 0.0 }
+    $Global:StockCards[$tk] = @{ Panel = $card; Price = $lblP; Delta = $lblD; Chart = $mini; Series = $miniSeries; Area = $miniArea; Base = 0.0; Reload = $btnReload; Dir = $lblDir; Upd = $lblUpd; ReloadPending = $false; LastReload = $null }
+    try { Set-CardGraphMode $Global:StockCards[$tk] } catch { }
     return $card
 }
 
@@ -4053,11 +4536,108 @@ function Sync-StockCards([object[]]$stocks = $null) {
     }
 }
 
+# ===== MODE GRAFIK KARTU (live / manual / off) =====
+function Set-CardGraphMode($info) {
+    if ($null -eq $info) { return }
+    $mode = Get-PrefCardGraph
+    try {
+        if ($mode -eq "off") {
+            $info.Chart.Visible = $false
+            $info.Reload.Visible = $false
+            $info.Upd.Visible = $false
+            $info.Dir.Visible = $true
+        } elseif ($mode -eq "manual") {
+            $info.Chart.Visible = $true
+            $info.Dir.Visible = $false
+            $info.Reload.Visible = $true
+            $info.Upd.Visible = $true
+            if ($null -eq $info.LastReload) { $info.Upd.Text = "belum dimuat - klik Reload" }
+            else { $info.Upd.Text = ("update {0:N0} dtk lalu" -f ([DateTime]::Now - $info.LastReload).TotalSeconds) }
+        } else {
+            $info.Chart.Visible = $true
+            $info.Dir.Visible = $false
+            $info.Reload.Visible = $false
+            $info.Upd.Visible = $false
+        }
+    } catch { }
+}
+
+function Apply-CardGraphModeAll {
+    foreach ($tk2 in @($Global:StockCards.Keys)) {
+        try { Set-CardGraphMode $Global:StockCards[$tk2] } catch { }
+    }
+}
+
+# Arah + durasi: berapa detik harga terakhir NAIK/TURUN/DIAM terus-menerus
+# (logika pasangan berurutan sama seperti Get-MomentumStocks, tapi per ticker)
+function Get-CardDirection($hist) {
+    $res = @{ Dir = "diam"; Sec = 0 }
+    try {
+        $pts = @()
+        foreach ($pt in @($hist)) {
+            $t = $null
+            try {
+                $tP = $pt.PSObject.Properties['Time']
+                if ($null -ne $tP -and $null -ne $tP.Value) {
+                    $ts = [string]$tP.Value
+                    if ($ts -match '^\d{10,13}$') {
+                        if ($ts.Length -eq 13) { $t = [DateTimeOffset]::FromUnixTimeMilliseconds([long]$ts).LocalDateTime }
+                        else { $t = [DateTimeOffset]::FromUnixTimeSeconds([long]$ts).LocalDateTime }
+                    } elseif ($ts -match '^\d{4}-\d{2}-\d{2}T') {
+                        $t = [DateTime]::Parse($ts, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind).ToLocalTime()
+                    } else { try { $t = [DateTime]::Parse($ts) } catch { $t = $null } }
+                }
+            } catch { $t = $null }
+            $p = Get-HistPricePt $pt
+            if ($null -ne $t -and $p -gt 0) { $pts += ,@($t, $p) }
+        }
+        $n = @($pts).Count
+        if ($n -lt 2) { return $res }
+        $dir = "diam"
+        if ([double]$pts[$n-1][1] -gt [double]$pts[$n-2][1]) { $dir = "naik" }
+        elseif ([double]$pts[$n-1][1] -lt [double]$pts[$n-2][1]) { $dir = "turun" }
+        $runStart = $n - 2
+        for ($i = $n - 1; $i -ge 1; $i--) {
+            $c = [double]$pts[$i][1]
+            $p = [double]$pts[$i-1][1]
+            $d = "diam"
+            if ($c -gt $p) { $d = "naik" } elseif ($c -lt $p) { $d = "turun" }
+            if ($d -ne $dir) { break }
+            $runStart = $i - 1
+        }
+        $sec = 0
+        try { $sec = [int]([DateTime]$pts[$n-1][0]).Subtract([DateTime]$pts[$runStart][0]).TotalSeconds } catch { $sec = 0 }
+        $res.Dir = $dir
+        $res.Sec = $sec
+    } catch { }
+    return $res
+}
+
+function Update-CardDirLabel($info, $s) {
+    try {
+        $hP = $s.PSObject.Properties['History']
+        $hist = @()
+        if ($null -ne $hP -and $null -ne $hP.Value) { $hist = @($hP.Value) }
+        $di = Get-CardDirection $hist
+        if ($di.Dir -eq "naik") {
+            $info.Dir.Text = ("+ NAIK ({0} dtk)" -f $di.Sec)
+            $info.Dir.ForeColor = $ColorSuccess
+        } elseif ($di.Dir -eq "turun") {
+            $info.Dir.Text = ("- TURUN ({0} dtk)" -f $di.Sec)
+            $info.Dir.ForeColor = $ColorDanger
+        } else {
+            $info.Dir.Text = ("= DIAM ({0} dtk)" -f $di.Sec)
+            $info.Dir.ForeColor = [System.Drawing.Color]::Gray
+        }
+    } catch { }
+}
+
 function Update-StockCards([object[]]$stocks = $null) {
     if ($Global:StockCards.Count -eq 0) { return }
     $now = [DateTime]::Now
     $cutoff = $now.AddMinutes(-60.0)
-    $chartRefresh = (($Global:CardChartTick % 5) -eq 0)
+    $cardMode = Get-PrefCardGraph
+    $chartRefresh = (($cardMode -eq "live") -and (($Global:CardChartTick % 5) -eq 0))
     $Global:CardChartTick++
     foreach ($s in @($stocks)) {
         $tk = [string]$s.Ticker
@@ -4067,8 +4647,18 @@ function Update-StockCards([object[]]$stocks = $null) {
         try { $price = [double]$s.Price } catch {}
         try { $info.Price.Text = "Rp {0:N2}" -f $price } catch {}
 
-        # grafik mini 1 jam + harga dasar utk up/down (refresh tiap 5 detik)
-        if ($chartRefresh) {
+        # grafik mini 1 jam + harga dasar utk up/down (mode: live / manual / off)
+        $doChart = $chartRefresh
+        if ($cardMode -eq "manual") {
+            try {
+                if ($info.ReloadPending) { $info.ReloadPending = $false; $info.LastReload = [DateTime]::Now; $doChart = $true }
+                if ($null -eq $info.LastReload) { $info.Upd.Text = "belum dimuat - klik Reload" }
+                else { $info.Upd.Text = ("update {0:N0} dtk lalu" -f ([DateTime]::Now - $info.LastReload).TotalSeconds) }
+            } catch { }
+        } elseif ($cardMode -eq "off") {
+            try { Update-CardDirLabel $info $s } catch { }
+        }
+        if ($doChart) {
             $basePrice = 0.0
             $haveBase = $false
             try {
@@ -4727,7 +5317,6 @@ $btnSellMomentum.Add_Click({
     Sell-MomentumAll
 })
 $btnSellAll.Add_Click({ Do-SellGlobal })
-$btnIpo.Add_Click({ Start-IpoDialog })
 
 $dgvStocks.Add_SelectionChanged({ Update-Chart })
 
@@ -4766,6 +5355,7 @@ $timer.Add_Tick({
         
         Update-AllUI
         Update-Chart
+        if ($tabControl.SelectedTab -eq $tabIpo) { Sync-IpoRows; Update-IpoDetail }
         if ($panelBuild.Visible) { Update-BuildUI }
         if ($panelStat.Visible) { Update-WorkStatsUI }
         if ($panelContract.Visible) { Update-ContractsUI }
