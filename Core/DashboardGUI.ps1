@@ -84,7 +84,7 @@ $Global:ZoomLevel = 1.0
 # Load Config
 $Global:Config = @{}
 if (Test-Path $Global:ConfigPath) { . $Global:ConfigPath } 
-else { $Global:Config = @{ MathWorkAutoMult=3.0; MathWorkAutoSec=20.0; MathWorkFastBonusClickMult=5.0; MathWorkFastBonusClickSec=15.0; MathWorkRewardBase=1000.0; BuildMaterialCost=500000; BuildLaborCost=200000; BuildWaitMinutes=30; BuildSellMarkupPct=50; HouseType21_Cost=500000.0; HouseType21_Wait=20.0; HouseType45_Cost=1000000.0; HouseType45_Wait=30.0; HouseType90_Cost=2500000.0; HouseType90_Wait=45.0; HouseType120_Cost=5000000.0; HouseType120_Wait=60.0; HouseType21_Hebel=790; HouseType21_Semen=55; HouseType21_Pasir=10; HouseType21_WorkHours=90.0; HouseType21_MinWorkers=3; HouseType45_Hebel=1580; HouseType45_Semen=110; HouseType45_Pasir=20; HouseType45_WorkHours=180.0; HouseType45_MinWorkers=5; HouseType90_Hebel=3950; HouseType90_Semen=275; HouseType90_Pasir=50; HouseType90_WorkHours=270.0; HouseType90_MinWorkers=8; HouseType120_Hebel=7900; HouseType120_Semen=550; HouseType120_Pasir=100; HouseType120_WorkHours=360.0; HouseType120_MinWorkers=10; HebelPrice=300.0; SemenPrice=2000.0; PasirPrice=15000.0; ContractRewardBase=5000.0; AuctionDurationSec=30.0; AuctionMaxMarkupPct=120.0; WorkerBaseCost=25000.0; WorkerCostGrowth=1.35; WorkerXpPerLevel=10.0; WorkerSpeedBonusPerLvl=0.02; SellTaxPct=10.0; SellMaterialBonusPct=2.0; RentYieldPctPerHour=0.10; Facility_Carport_Cost=75000.0; Facility_Carport_RentPct=10.0; Facility_Taman_Cost=150000.0; Facility_Taman_RentPct=15.0; Facility_Kolam_Cost=250000.0; Facility_Kolam_RentPct=25.0; Facility_Rooftop_Cost=400000.0; Facility_Rooftop_RentPct=35.0 } }
+else { $Global:Config = @{ MathWorkAutoMult=3.0; MathWorkAutoSec=20.0; MathWorkFastBonusClickMult=5.0; MathWorkFastBonusClickSec=15.0; MathWorkRewardBase=1000.0; MathAutoSkipSec=5.0; BuildMaterialCost=500000; BuildLaborCost=200000; BuildWaitMinutes=30; BuildSellMarkupPct=50; HouseType21_Cost=500000.0; HouseType21_Wait=20.0; HouseType45_Cost=1000000.0; HouseType45_Wait=30.0; HouseType90_Cost=2500000.0; HouseType90_Wait=45.0; HouseType120_Cost=5000000.0; HouseType120_Wait=60.0; HouseType21_Hebel=790; HouseType21_Semen=55; HouseType21_Pasir=10; HouseType21_WorkHours=90.0; HouseType21_MinWorkers=3; HouseType45_Hebel=1580; HouseType45_Semen=110; HouseType45_Pasir=20; HouseType45_WorkHours=180.0; HouseType45_MinWorkers=5; HouseType90_Hebel=3950; HouseType90_Semen=275; HouseType90_Pasir=50; HouseType90_WorkHours=270.0; HouseType90_MinWorkers=8; HouseType120_Hebel=7900; HouseType120_Semen=550; HouseType120_Pasir=100; HouseType120_WorkHours=360.0; HouseType120_MinWorkers=10; HebelPrice=300.0; SemenPrice=2000.0; PasirPrice=15000.0; ContractRewardBase=5000.0; AuctionDurationSec=30.0; AuctionMaxMarkupPct=120.0; WorkerBaseCost=25000.0; WorkerCostGrowth=1.35; WorkerXpPerLevel=10.0; WorkerSpeedBonusPerLvl=0.02; SellTaxPct=10.0; SellMaterialBonusPct=2.0; RentYieldPctPerHour=0.10; Facility_Carport_Cost=75000.0; Facility_Carport_RentPct=10.0; Facility_Taman_Cost=150000.0; Facility_Taman_RentPct=15.0; Facility_Kolam_Cost=250000.0; Facility_Kolam_RentPct=25.0; Facility_Rooftop_Cost=400000.0; Facility_Rooftop_RentPct=35.0 } }
 
 function Get-Cfg([string]$key, [double]$def) {
     try { if ($Global:Config.ContainsKey($key)) { return [double]$Global:Config[$key] } } catch {}
@@ -1167,22 +1167,26 @@ $lblMathSoal.Location = New-Object System.Drawing.Point(20, 30)
 $lblMathSoal.AutoSize = $true
 $panelMath.Controls.Add($lblMathSoal)
 
-$txtMathAnswer = New-Object System.Windows.Forms.TextBox
-$txtMathAnswer.Location = New-Object System.Drawing.Point(20, 90)
-$txtMathAnswer.Size = New-Object System.Drawing.Size(200, 30)
-$txtMathAnswer.Font = New-Object System.Drawing.Font("Segoe UI", 14)
-$panelMath.Controls.Add($txtMathAnswer)
+# Pilihan ganda: 6 tombol jawaban (A-F), dijawab via klik atau tombol keyboard A-F
+$Global:MathOptButtons = @()
+foreach ($oi in 0..5) {
+    $col = $oi % 3
+    $row = [Math]::Floor($oi / 3)
+    $ob = Create-ActionButton ("{0}. ?" -f ([char](65 + $oi))) (20 + $col * 145) (90 + $row * 50) 135 40 $ColorAccent
+    $ob.Font = New-Object System.Drawing.Font("Segoe UI", 11, [System.Drawing.FontStyle]::Bold)
+    $ob.Tag = $oi
+    $panelMath.Controls.Add($ob)
+    $Global:MathOptButtons += $ob
+}
 
-$btnMathSubmit = Create-ActionButton "Jawab" 20 140 100 40 $ColorSuccess
-$btnMathSkip = Create-ActionButton "Skip" 130 140 100 40 ([System.Drawing.Color]::DarkOrange)
-$panelMath.Controls.Add($btnMathSubmit)
+$btnMathSkip = Create-ActionButton "Skip" 460 105 100 40 ([System.Drawing.Color]::DarkOrange)
 $panelMath.Controls.Add($btnMathSkip)
 
 $lblMathTimer = New-Object System.Windows.Forms.Label
 $lblMathTimer.Text = "Waktu: 00:00"
 $lblMathTimer.Font = New-Object System.Drawing.Font("Consolas", 14, [System.Drawing.FontStyle]::Bold)
 $lblMathTimer.ForeColor = $ColorAccent
-$lblMathTimer.Location = New-Object System.Drawing.Point(300, 90)
+$lblMathTimer.Location = New-Object System.Drawing.Point(460, 30)
 $lblMathTimer.AutoSize = $true
 $panelMath.Controls.Add($lblMathTimer)
 
@@ -1190,7 +1194,7 @@ $lblMathBonus = New-Object System.Windows.Forms.Label
 $lblMathBonus.Text = "Bonus: 0/10 (benar tanpa skip)"
 $lblMathBonus.Font = New-Object System.Drawing.Font("Segoe UI", 10)
 $lblMathBonus.ForeColor = [System.Drawing.Color]::Orange
-$lblMathBonus.Location = New-Object System.Drawing.Point(300, 130)
+$lblMathBonus.Location = New-Object System.Drawing.Point(460, 70)
 $lblMathBonus.AutoSize = $true
 $panelMath.Controls.Add($lblMathBonus)
 
@@ -1608,6 +1612,14 @@ $script:WorkSessionTimer.Add_Tick({
             $el = ([DateTime]::UtcNow - $Global:MathSession.StartUtc).TotalSeconds
             $lblMathTimer.Text = "Waktu: " + (Format-WorkElapsed $el)
         }
+        # Autoskip: soal matematika tidak dijawab 5 detik -> skip otomatis (configurable MathAutoSkipSec)
+        if ($panelMath.Visible -and $null -ne $Global:MathStartTime) {
+            $qel = ([DateTime]::UtcNow - $Global:MathStartTime).TotalSeconds
+            if ($qel -ge (Get-Cfg 'MathAutoSkipSec' 5.0)) {
+                $Global:MathStartTime = $null
+                Skip-MathQuestion ("SKIP OTOMATIS ({0} dtk)" -f (Get-Cfg 'MathAutoSkipSec' 5.0))
+            }
+        }
         if ($panelType.Visible -and $null -ne $Global:TypeSession.StartUtc) {
             $el2 = ([DateTime]::UtcNow - $Global:TypeSession.StartUtc).TotalSeconds
             $lblTypeTimer.Text = "Waktu: " + (Format-WorkElapsed $el2)
@@ -1615,6 +1627,22 @@ $script:WorkSessionTimer.Add_Tick({
     } catch {}
 })
 $script:WorkSessionTimer.Start()
+
+# Jawab matematika via keyboard A-F saat panel matematika aktif
+$form.KeyPreview = $true
+$form.Add_KeyDown({
+    param($sender, $e)
+    try {
+        if (-not $panelMath.Visible) { return }
+        $k = [string]$e.KeyCode
+        if ($k.Length -eq 1 -and $k -match "[A-Fa-f]") {
+            $idx = [int][char]::ToUpper([char]$k[0]) - 65
+            if ($idx -ge 0 -and $idx -le 5 -and $Global:MathOptButtons.Count -eq 6) {
+                Submit-MathAnswer ([int]$Global:MathOptButtons[$idx].Tag)
+            }
+        }
+    } catch {}
+})
 
 function Show-WorkPanel($panel) {
     $panelStat.Visible = $false
@@ -1993,22 +2021,42 @@ function Generate-MathQuestion {
         }
     }
     $Global:MathCurrentAnswer = $ans
+    # Pilihan ganda: 6 opsi unik (1 benar + 5 pengecoh), diacak, dipetakan ke tombol A-F
+    $opts = New-Object System.Collections.ArrayList
+    [void]$opts.Add([int]$ans)
+    $d = 1
+    while ($opts.Count -lt 6) {
+        foreach ($delta in @($d, -$d)) {
+            $cand = [int]($ans + $delta)
+            if ($cand -ge 0 -and -not $opts.Contains($cand)) { [void]$opts.Add($cand) }
+            if ($opts.Count -ge 6) { break }
+        }
+        $d++
+    }
+    $arr = @($opts | Get-Random -Count 6)
+    for ($oi = 0; $oi -lt 6; $oi++) {
+        $b = $Global:MathOptButtons[$oi]
+        $b.Text = ("{0}. {1}" -f ([char](65 + $oi)), $arr[$oi])
+        $b.Tag = [int]$arr[$oi]
+        $b.BackColor = $ColorAccent
+    }
     $lblMathSoal.Text = "Soal: $a $sym $b = ?"
-    $txtMathAnswer.Text = ""
     $Global:MathStartTime = [DateTime]::UtcNow
 }
 
-$btnMathSkip.Add_Click({
+function Skip-MathQuestion([string]$reason) {
     Add-WorkStat 'MathSkip' 1
-    Add-WorkLog $txtMathLog ("SKIP {0} (jawaban: {1}) - streak bonus direset" -f $lblMathSoal.Text, $Global:MathCurrentAnswer)
+    Add-WorkLog $txtMathLog ("{0} {1} (jawaban: {2}) - streak bonus direset" -f $reason, $lblMathSoal.Text, $Global:MathCurrentAnswer)
     $Global:MathSession.Streak = 0
     Update-MathBonusUI
     Generate-MathQuestion
-})
+}
 
-$btnMathSubmit.Add_Click({
+$btnMathSkip.Add_Click({ Skip-MathQuestion "SKIP" })
+
+function Submit-MathAnswer([int]$val) {
     try {
-        if ([int]$txtMathAnswer.Text -eq $Global:MathCurrentAnswer) {
+        if ($val -eq $Global:MathCurrentAnswer) {
             $elapsed = ([DateTime]::UtcNow - $Global:MathStartTime).TotalSeconds
             $lvl = [int]$Global:GameState.Sectors.Clicker.Level
             $reward = $Global:Config.MathWorkRewardBase * $lvl
@@ -2022,7 +2070,7 @@ $btnMathSubmit.Add_Click({
             # Streak bonus: 10 benar tanpa skip => +Rp 100rb (x2 jika sesi < 30 dtk)
             $Global:MathSession.Streak++
             Update-MathBonusUI
-            Add-WorkLog $txtMathLog ("BENAR {0} jawaban: {1} (+Rp {2:N0}) - streak {3}/{4}" -f $lblMathSoal.Text, $txtMathAnswer.Text, $reward, $Global:MathSession.Streak, (Get-Cfg 'MathWorkStreakTarget' 10.0))
+            Add-WorkLog $txtMathLog ("BENAR {0} jawaban: {1} (+Rp {2:N0}) - streak {3}/{4}" -f $lblMathSoal.Text, $val, $reward, $Global:MathSession.Streak, (Get-Cfg 'MathWorkStreakTarget' 10.0))
             $bonusMsg = ""
             $mTarget = [int](Get-Cfg 'MathWorkStreakTarget' 10.0)
             if ($Global:MathSession.Streak -ge $mTarget) {
@@ -2053,11 +2101,16 @@ $btnMathSubmit.Add_Click({
             Update-AllUI
         } else {
             Add-WorkStat 'MathWrong' 1
-            Add-WorkLog $txtMathLog ("SALAH {0} jawabanmu: {1} (benar: {2})" -f $lblMathSoal.Text, $txtMathAnswer.Text, $Global:MathCurrentAnswer)
+            Add-WorkLog $txtMathLog ("SALAH {0} jawabanmu: {1} (benar: {2})" -f $lblMathSoal.Text, $val, $Global:MathCurrentAnswer)
             Generate-MathQuestion
         }
     } catch {}
-})
+}
+
+# Klik tombol pilihan A-F = menjawab
+foreach ($ob in $Global:MathOptButtons) {
+    $ob.Add_Click({ try { Submit-MathAnswer ([int]$this.Tag) } catch {} })
+}
 
 function New-PseudoWord {
     $cons = @('b','c','d','f','g','h','j','k','l','m','n','p','r','s','t','v','z')
