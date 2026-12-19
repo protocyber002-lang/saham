@@ -285,13 +285,13 @@ $form.Controls.Add($lblHead)
 # Navigasi ala dialog preferensi: panel KIRI daftar kategori, panel KANAN isinya.
 $lstNav = New-Object System.Windows.Forms.ListBox
 $lstNav.Location = New-Object System.Drawing.Point(12, 34)
-$lstNav.Size = New-Object System.Drawing.Size(150, 540)
+$lstNav.Size = New-Object System.Drawing.Size(150, 500)
 $lstNav.Font = New-Object System.Drawing.Font("Segoe UI", 9.5)
 $form.Controls.Add($lstNav)
 
 $hostAdmin = New-Object System.Windows.Forms.Panel
 $hostAdmin.Location = New-Object System.Drawing.Point(168, 34)
-$hostAdmin.Size = New-Object System.Drawing.Size(684, 540)
+$hostAdmin.Size = New-Object System.Drawing.Size(684, 500)
 $form.Controls.Add($hostAdmin)
 
 $script:AdminPages = @()
@@ -610,8 +610,9 @@ $btnProfilDelete.Add_Click({
 
 $panelBottom = New-Object System.Windows.Forms.Panel
 $panelBottom.Location = New-Object System.Drawing.Point(12, 544)
-$panelBottom.Size = New-Object System.Drawing.Size(700, 50)
+$panelBottom.Size = New-Object System.Drawing.Size(840, 50)
 $form.Controls.Add($panelBottom)
+$panelBottom.BringToFront()
 
 function Create-AdminButton($text, $x, $w, $bg) {
     $btn = New-Object System.Windows.Forms.Button
