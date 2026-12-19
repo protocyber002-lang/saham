@@ -254,6 +254,28 @@ function Stop-InstancesForce([string]$key, [string]$scriptRel) {
 }
 
 function Invoke-GracefulConsoleStop([int]$targetPid) {
+    # Kirim Ctrl+C ke target lewat PROSES PEMBANTU sekali-pakai (hidden, disposable).
+    # GenerateConsoleCtrlEvent(0,0) menyiarkan ke SEMUA proses yang menempel di konsol
+    # target - termasuk proses pengirim. Bila dikirim langsung dari proses GUI ini,
+    # pipeline PowerShell milik GUI ikut terhenti ("The pipeline has been stopped"
+    # -> dialog exception WinForms). Proses pembantu justru boleh terhenti, jadi GUI aman.
+    try {
+        $helper = @'
+Add-Type -Namespace W -Name C -MemberDefinition "[DllImport(""kernel32.dll"")] public static extern bool FreeConsole(); [DllImport(""kernel32.dll"")] public static extern bool AttachConsole(uint p); [DllImport(""kernel32.dll"")] public static extern bool GenerateConsoleCtrlEvent(uint e, uint g); [DllImport(""kernel32.dll"")] public static extern bool SetConsoleCtrlHandler(IntPtr h, bool a);" -ErrorAction SilentlyContinue
+[W.C]::FreeConsole() | Out-Null
+if ([W.C]::AttachConsole([uint32]__TARGETPID__)) {
+    [W.C]::SetConsoleCtrlHandler([IntPtr]::Zero, $true) | Out-Null
+    [W.C]::GenerateConsoleCtrlEvent(0, 0) | Out-Null
+    Start-Sleep -Milliseconds 300
+}
+'@
+        $helper = $helper.Replace("__TARGETPID__", [string]$targetPid)
+        $enc = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($helper))
+        $hp = Start-Process -FilePath "powershell" -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", $enc) -WindowStyle Hidden -PassThru -ErrorAction Stop
+        try { $null = $hp.WaitForExit(5000) } catch {}
+        return $true
+    } catch {}
+    # Fallback (jarang terpakai): jalur lama dari proses sendiri
     try {
         [Win32.ConsoleCtrl]::FreeConsole() | Out-Null
         if ([Win32.ConsoleCtrl]::AttachConsole([uint32]$targetPid)) {
@@ -467,6 +489,7 @@ foreach ($g in $script:DisplayGroups) {
     $btn.BackColor = [System.Drawing.Color]::FromArgb(36, 36, 42)
     $btn.ForeColor = [System.Drawing.Color]::White
     $btn.Add_Click({
+        try {
         # Stop paksa semua anggota grup
         foreach ($mKey in $g.Members) {
             $c2 = $null
@@ -497,6 +520,7 @@ foreach ($g in $script:DisplayGroups) {
         }
         Update-Status
         Schedule-StatusRefresh
+        } catch { Write-ReloadLog ("ERROR restart grup: " + $_.Exception.Message) }
     }.GetNewClosure())
     $form.Controls.Add($btn)
 
@@ -533,6 +557,7 @@ $btnKillAll.BackColor = [System.Drawing.Color]::FromArgb(170, 60, 20)
 $btnKillAll.ForeColor = [System.Drawing.Color]::White
 $btnKillAll.Font = New-Object System.Drawing.Font("Segoe UI", 10, [System.Drawing.FontStyle]::Bold)
 $btnKillAll.Add_Click({
+    try {
     $confirm = [System.Windows.Forms.MessageBox]::Show(
         "Sinyal aman akan dikirim ke semua instance:`n- GUI ditutup via jendela (kunci profil dilepas)`n- Konsol (ME/Server) dikirim Ctrl+C (cleanup jalan)`n- TUI dikirim Ctrl+C lalu jendelanya ditutup (auto-save jalan)`n`nTidak ada yang dipaksa mati. Lanjutkan?",
         "Matikan Semua (aman)",
@@ -580,6 +605,7 @@ $btnKillAll.Add_Click({
     Write-ReloadLog "=== MATIKAN SEMUA (aman) selesai ==="
     Update-Status
     Schedule-StatusRefresh
+    } catch { Write-ReloadLog ("ERROR MATIKAN SEMUA: " + $_.Exception.Message) }
 })
 $form.Controls.Add($btnKillAll)
 
@@ -593,6 +619,7 @@ $btnRestartAll.BackColor = [System.Drawing.Color]::FromArgb(0, 150, 255)
 $btnRestartAll.ForeColor = [System.Drawing.Color]::White
 $btnRestartAll.Font = New-Object System.Drawing.Font("Segoe UI", 10, [System.Drawing.FontStyle]::Bold)
 $btnRestartAll.Add_Click({
+    try {
     $confirm = [System.Windows.Forms.MessageBox]::Show(
         "Semua instance akan ditutup PAKSA lalu dijalankan ulang.`n`nProgres sejak save terakhir tiap profil bisa hilang beberapa detik.`n`nLanjutkan?",
         "Konfirmasi Restart Semua",
@@ -616,6 +643,7 @@ $btnRestartAll.Add_Click({
     Write-ReloadLog "=== RESTART SEMUA (paksa) selesai ==="
     Update-Status
     Schedule-StatusRefresh
+    } catch { Write-ReloadLog ("ERROR RESTART SEMUA: " + $_.Exception.Message) }
 })
 $form.Controls.Add($btnRestartAll)
 $y += 137
