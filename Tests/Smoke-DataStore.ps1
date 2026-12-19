@@ -69,6 +69,18 @@ Mirror-SeCandles $candles
 $cnt = [int](Invoke-DbScalar -Connection $db -Sql "SELECT COUNT(*) FROM stock_history WHERE Ticker = 'SMOKE';")
 Check "8. Kirim ulang idempotent (tetap $cnt baris)" ($cnt -eq 2)
 
+# 9. Buku besar (ledger, v3): tulis masuk/keluar, baca balik, ringkasan neraca
+Add-LedgerEntry -Category 'SMOKE_Masuk' -Direction 'MASUK' -Amount 500000.0 -Detail 'uji masuk'
+Add-LedgerEntry -Category 'SMOKE_Keluar' -Direction 'KELUAR' -Amount 150000.0 -Detail 'uji keluar'
+$led = @(Get-LedgerRecent -Limit 10)
+$ledMasuk = @($led | Where-Object { $_.Category -eq 'SMOKE_Masuk' })
+$ledKeluar = @($led | Where-Object { $_.Category -eq 'SMOKE_Keluar' })
+Check "9. Ledger: baris masuk+keluar terbaca balik" ($ledMasuk.Count -ge 1 -and $ledKeluar.Count -ge 1 -and [double]$ledMasuk[0].Amount -eq 500000.0)
+$sum = @(Get-LedgerSummary)
+$sumMasuk = @($sum | Where-Object { $_.Category -eq 'SMOKE_Masuk' -and $_.Direction -eq 'MASUK' })
+$sumKeluar = @($sum | Where-Object { $_.Category -eq 'SMOKE_Keluar' -and $_.Direction -eq 'KELUAR' })
+Check "9b. Neraca: ringkasan per kategori (masuk Rp 500rb, keluar Rp 150rb)" ($sumMasuk.Count -eq 1 -and [double]$sumMasuk[0].Total -eq 500000.0 -and $sumKeluar.Count -eq 1 -and [double]$sumKeluar[0].Total -eq 150000.0)
+
 Close-GameDb
 Write-Host ""
 Write-Host ("SMOKE RESULT: $pass/$($pass + $fail) PASS") -ForegroundColor $(if ($fail -eq 0) { "Green" } else { "Red" })

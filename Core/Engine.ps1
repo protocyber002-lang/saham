@@ -1,6 +1,9 @@
 # Engine.ps1 - state + loop + registry (Fase 2)
 Set-StrictMode -Version 2.0
 . (Join-Path $PSScriptRoot "..\Modules\Storage.ps1")
+# Buku besar ledger (SQLite, silent-fail): tersedia utk TUI & order web
+. (Join-Path $PSScriptRoot "..\Modules\Db.ps1")
+. (Join-Path $PSScriptRoot "..\Modules\DataStore.ps1")
 
 $Global:GameState = $null
 $Global:Modules    = @{}
@@ -191,6 +194,7 @@ function Process-WebQueue {
             $cost = $stock.Price * $qty
             if ($Global:GameState.Player.Money -ge $cost) {
                 $Global:GameState.Player.Money -= $cost
+                try { Add-LedgerEntry -Category "BeliSaham" -Direction "KELUAR" -Amount ([double]$cost) -Detail ("[web] $qty lembar " + $q.Ticker + " @ Rp " + [Math]::Round($stock.Price, 2)) } catch { }
                 if (-not $Global:GameState.Portfolio.ContainsKey([string]$q.Ticker)) { $Global:GameState.Portfolio[[string]$q.Ticker] = @{ Shares = 0; AvgPrice = 0.0 } }
                 $port = $Global:GameState.Portfolio[[string]$q.Ticker]
                 $oldTotal = $port.AvgPrice * $port.Shares
