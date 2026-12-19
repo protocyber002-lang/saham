@@ -282,51 +282,27 @@ $lblHead.Location = New-Object System.Drawing.Point(12, 10)
 $lblHead.AutoSize = $true
 $form.Controls.Add($lblHead)
 
-$tabs = New-Object System.Windows.Forms.TabControl
-$tabs.Location = New-Object System.Drawing.Point(12, 34)
-$tabs.Size = New-Object System.Drawing.Size(840, 540)
-$form.Controls.Add($tabs)
+# Navigasi ala dialog preferensi: panel KIRI daftar kategori, panel KANAN isinya.
+$lstNav = New-Object System.Windows.Forms.ListBox
+$lstNav.Location = New-Object System.Drawing.Point(12, 34)
+$lstNav.Size = New-Object System.Drawing.Size(150, 540)
+$lstNav.Font = New-Object System.Drawing.Font("Segoe UI", 9.5)
+$form.Controls.Add($lstNav)
 
-# Tab tersusun di sisi KIRI, teks HORIZONTAL (owner-draw tanpa rotasi).
-# - Tulisan panjang -> otomatis wrap sampai 2 baris (DrawString dalam rectangle).
-# - Tulisan pendek -> tetap 1 baris (center vertikal).
-# - Tab melebihi tinggi strip -> Multiline=false, TabControl menampilkan panah scroll.
-$tabs.Alignment = [System.Windows.Forms.TabAlignment]::Left
-$tabs.Multiline = $false
-$tabs.SizeMode = [System.Windows.Forms.TabSizeMode]::Fixed
-$tabs.ItemSize = New-Object System.Drawing.Size(150, 44)
-$tabs.DrawMode = [System.Windows.Forms.TabDrawMode]::OwnerDrawFixed
-$tabs.Add_DrawItem({
-    param($sender, $e)
-    try {
-        $g = $e.Graphics
-        $pg = $sender.TabPages[$e.Index]
-        $sel = (($e.State -band [System.Windows.Forms.DrawItemState]::Selected) -ne 0)
-        $bgC = [System.Drawing.SystemColors]::Control
-        if ($sel) { $bgC = [System.Drawing.SystemColors]::ControlLightLight }
-        $bgB = New-Object System.Drawing.SolidBrush($bgC)
-        $g.FillRectangle($bgB, $e.Bounds)
-        $bgB.Dispose()
-        $sf = New-Object System.Drawing.StringFormat
-        $sf.Alignment = [System.Drawing.StringAlignment]::Center
-        $sf.LineAlignment = [System.Drawing.StringAlignment]::Center
-        if ($sel) { $txtB = New-Object System.Drawing.SolidBrush([System.Drawing.SystemColors]::Highlight) }
-        else { $txtB = New-Object System.Drawing.SolidBrush([System.Drawing.SystemColors]::ControlText) }
-        $pad = 6
-        $tw = $e.Bounds.Width - ($pad * 2)
-        $rct = New-Object System.Drawing.RectangleF(($e.Bounds.X + $pad), $e.Bounds.Y, $tw, $e.Bounds.Height)
-        $g.DrawString($pg.Text, $sender.Font, $txtB, $rct, $sf)
-        $txtB.Dispose()
-        $sf.Dispose()
-    } catch { }
-})
+$hostAdmin = New-Object System.Windows.Forms.Panel
+$hostAdmin.Location = New-Object System.Drawing.Point(168, 34)
+$hostAdmin.Size = New-Object System.Drawing.Size(684, 540)
+$form.Controls.Add($hostAdmin)
 
-$pageSaham = $null
+$script:AdminPages = @()
 
 foreach ($g in $GroupDefs) {
-    $page = New-Object System.Windows.Forms.TabPage
-    $page.Text = $g.Nama
-    $tabs.TabPages.Add($page)
+    $page = New-Object System.Windows.Forms.Panel
+    $page.Dock = [System.Windows.Forms.DockStyle]::Fill
+    $page.Visible = $false
+    [void]$lstNav.Items.Add($g.Nama)
+    $script:AdminPages += $page
+    $hostAdmin.Controls.Add($page)
 
     if ($g.Nama -eq "Saham") {
         $pageSaham = $page
@@ -501,9 +477,12 @@ foreach ($g in $GroupDefs) {
     }
 }
 
-$pageProfil = New-Object System.Windows.Forms.TabPage
-$pageProfil.Text = "Profil"
-$tabs.TabPages.Add($pageProfil)
+$pageProfil = New-Object System.Windows.Forms.Panel
+$pageProfil.Dock = [System.Windows.Forms.DockStyle]::Fill
+$pageProfil.Visible = $false
+[void]$lstNav.Items.Add("Profil")
+$script:AdminPages += $pageProfil
+$hostAdmin.Controls.Add($pageProfil)
 
 $lblProfilNote = New-Object System.Windows.Forms.Label
 $lblProfilNote.Text = "Profil baru HANYA dibuat via TUI (Start-Game.ps1 -> [N] Profil baru). Web hanya untuk login/pairing.\r\nSatu profil hanya bisa dibuka di satu window (TUI/GUI) - dijaga profile lock."
@@ -749,13 +728,23 @@ $lstStocks.Add_SelectedIndexChanged({
 $stockTimer = New-Object System.Windows.Forms.Timer
 $stockTimer.Interval = 1000
 $stockTimer.Add_Tick({
-    try { if ($null -ne $pageSaham -and $tabs.SelectedTab -eq $pageSaham) { Update-StockVotesUI } } catch { }
+    try { if ($null -ne $pageSaham -and $pageSaham.Visible) { Update-StockVotesUI } } catch { }
 })
 $stockTimer.Start()
 
-$tabs.Add_SelectedIndexChanged({
-    try { if ($null -ne $pageProfil -and $tabs.SelectedTab -eq $pageProfil) { Update-ProfilTabUI } } catch { }
+$lstNav.Add_SelectedIndexChanged({
+    try {
+        $idx = $lstNav.SelectedIndex
+        if ($idx -lt 0 -or $idx -ge @($script:AdminPages).Count) { return }
+        for ($i = 0; $i -lt @($script:AdminPages).Count; $i++) { $script:AdminPages[$i].Visible = ($i -eq $idx) }
+        $selNama = [string]$lstNav.Items[$idx]
+        if ($null -ne $pageProfil -and $selNama -eq "Profil") { Update-ProfilTabUI }
+        if ($null -ne $pageSaham -and $selNama -eq "Saham") { Update-StockVotesUI }
+    } catch { }
 })
+
+# Pilihan awal: kategori pertama (memunculkan panel kanan pertama)
+try { $lstNav.SelectedIndex = 0 } catch { }
 
 $btnReload = Create-AdminButton "Muat Ulang" 0 120 $ColorAccent
 $btnReload.Add_Click({ Reload-Config; Update-StockTabUI; Update-ProfilTabUI })
