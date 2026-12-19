@@ -579,14 +579,16 @@ foreach ($q in @(1, 10, 50, 100, 200, 400)) {
     })
 }
 
-# Format rupiah: 1234567 -> "Rp 1.234.567" (manual, tidak tergantung culture)
-function Format-Rupiah([double]$amount) {
+# Format rupiah: 1234567 -> "Rp 1.234.567" (manual, tidak tergantung culture).
+# $murni = $true -> tanpa awalan "Rp" (mis. "1.234.567")
+function Format-Rupiah([double]$amount, [bool]$murni = $false) {
     $s = [string][long][Math]::Round($amount, 0)
     $neg = $s.StartsWith("-")
     if ($neg) { $s = $s.Substring(1) }
     $out = ""
     while ($s.Length -gt 3) { $out = "." + $s.Substring($s.Length - 3) + $out; $s = $s.Substring(0, $s.Length - 3) }
     if ($neg) { return "-Rp $s$out" }
+    if ($murni) { return "$s$out" }
     return "Rp $s$out"
 }
 
@@ -1346,7 +1348,7 @@ $lblMatHebel.Font = New-Object System.Drawing.Font("Segoe UI", 9)
 $lblMatHebel.Location = New-Object System.Drawing.Point(20, 294)
 $lblMatHebel.AutoSize = $true
 $panelBuild.Controls.Add($lblMatHebel)
-$btnBuyHebel = Create-ActionButton "Beli" 410 292 80 28 $ColorAccent
+$btnBuyHebel = Create-ActionButton "Beli" 410 292 260 28 $ColorAccent
 $btnBuyHebel.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
 $panelBuild.Controls.Add($btnBuyHebel)
 
@@ -1356,7 +1358,7 @@ $lblMatSemen.Font = New-Object System.Drawing.Font("Segoe UI", 9)
 $lblMatSemen.Location = New-Object System.Drawing.Point(20, 322)
 $lblMatSemen.AutoSize = $true
 $panelBuild.Controls.Add($lblMatSemen)
-$btnBuySemen = Create-ActionButton "Beli" 410 320 80 28 $ColorAccent
+$btnBuySemen = Create-ActionButton "Beli" 410 320 260 28 $ColorAccent
 $btnBuySemen.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
 $panelBuild.Controls.Add($btnBuySemen)
 
@@ -1366,7 +1368,7 @@ $lblMatPasir.Font = New-Object System.Drawing.Font("Segoe UI", 9)
 $lblMatPasir.Location = New-Object System.Drawing.Point(20, 350)
 $lblMatPasir.AutoSize = $true
 $panelBuild.Controls.Add($lblMatPasir)
-$btnBuyPasir = Create-ActionButton "Beli" 410 348 80 28 $ColorAccent
+$btnBuyPasir = Create-ActionButton "Beli" 410 348 260 28 $ColorAccent
 $btnBuyPasir.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
 $panelBuild.Controls.Add($btnBuyPasir)
 
@@ -2922,6 +2924,23 @@ function Update-BuildUI {
     $lblMatSemen.Text = "Semen: stok {0:N0} (Rp {1:N0}/sak)" -f ([double]$m.Semen), (Get-Cfg 'SemenPrice' 2000.0)
     $lblMatPasir.Text = "Pasir: stok {0:N0} m3 (Rp {1:N0}/m3)" -f ([double]$m.Pasir), (Get-Cfg 'PasirPrice' 15000.0)
 
+    # Tombol beli bahan: [Beli {qty} = {harga}x{qty} = {total}] - hijau bila uang cukup, merah bila tidak
+    $qtyBeli = 100
+    if ($rbQty500.Checked) { $qtyBeli = 500 }
+    elseif ($rbQty1000.Checked) { $qtyBeli = 1000 }
+    $moneyNow = [double]$Global:GameState.Player.Money
+    foreach ($matBtn in @(
+            @($btnBuyHebel, (Get-Cfg 'HebelPrice' 300.0)),
+            @($btnBuySemen, (Get-Cfg 'SemenPrice' 2000.0)),
+            @($btnBuyPasir, (Get-Cfg 'PasirPrice' 15000.0)))) {
+        $b = $matBtn[0]
+        $p = [double]$matBtn[1]
+        $total = $qtyBeli * $p
+        $b.Text = ("Beli {0} = {1}x{0} = {2}" -f $qtyBeli, (Format-Rupiah $p $true), (Format-Rupiah $total))
+        if ($moneyNow -ge $total) { $b.BackColor = $ColorSuccess }
+        else { $b.BackColor = $ColorDanger }
+    }
+
     foreach ($pair in @(@($btnBuildT21, 21), @($btnBuildT45, 45), @($btnBuildT90, 90), @($btnBuildT120, 120))) {
         $t = Get-TypeNeeds ("Type {0}" -f $pair[1])
         $ok = ($free -ge $t.Min)
@@ -3144,6 +3163,11 @@ $btnBuyPasir.Add_Click({
     Update-BuildUI
     Update-AllUI
 })
+
+# Ganti jumlah beli (radio 100/500/1000) -> perbarui teks & warna tombol beli seketika
+foreach ($rb in @($rbQty100, $rbQty500, $rbQty1000)) {
+    $rb.Add_CheckedChanged({ try { Update-BuildUI } catch { } })
+}
 
 $btnBuildSell.Add_Click({
     $h = Get-SelBuildHouse
