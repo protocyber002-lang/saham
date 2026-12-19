@@ -391,6 +391,8 @@ while ($true) {
     $script:MeTick++
     if (($script:MeTick % 60) -eq 0) {
         Write-Log ("[ME] Heartbeat: {0} tick - {1} saham terpantau" -f $script:MeTick, @($stocks).Count)
+        # Pemeliharaan WAL SQLite: peringatan di log bila game.db-wal membengkak (checkpoint gagal karena pembaca aktif)
+        try { $walWarn = Invoke-DbWalMaintenance; if ($walWarn) { Write-Log ("[ME] DB: " + $walWarn) } } catch { }
     }
     Start-Sleep -Seconds 1
 }

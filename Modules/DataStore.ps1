@@ -98,9 +98,32 @@ function Mirror-SeCandles {
     } catch { }
 }
 
+# Pemeliharaan WAL: kalau game.db-wal melewati batas, coba checkpoint TRUNCATE (memotong WAL ke 0
+# bila tidak ada pembaca aktif). Return: string peringatan bila WAL tetap besar setelah checkpoint,
+# $null bila sehat/belum ada koneksi. Silent-fail - tidak pernah melempar error.
+function Invoke-DbWalMaintenance {
+    param([long]$WarnBytes = 67108864)  # 64 MB
+    try {
+        if ($null -eq $script:GameDb) { return $null }
+        $walPath = $Global:GameDbPath + "-wal"
+        if (-not (Test-Path -LiteralPath $walPath)) { return $null }
+        $walBytes = (Get-Item -LiteralPath $walPath -ErrorAction Stop).Length
+        if ($walBytes -lt $WarnBytes) { return $null }
+        # Coba potong WAL (gagal dengan tenang bila pembaca lain aktif - PASSIVE berarti)
+        $null = Invoke-DbExec -Connection $script:GameDb -Sql "PRAGMA wal_checkpoint(TRUNCATE);"
+        $afterBytes = 0L
+        if (Test-Path -LiteralPath $walPath) { $afterBytes = (Get-Item -LiteralPath $walPath).Length }
+        if ($afterBytes -ge $WarnBytes) {
+            return ("WAL game.db tetap {0:N1} MB setelah checkpoint (kemungkinan ada pembaca aktif, mis. DB Browser terbuka)" -f ($afterBytes / 1MB))
+        }
+        return $null
+    } catch { return $null }
+}
+
 # Dipakai smoke test / admin: tutup koneksi DB cermin proses ini.
 function Close-GameDb {
     if ($null -ne $script:GameDb) {
+        try { $null = Invoke-DbExec -Connection $script:GameDb -Sql "PRAGMA wal_checkpoint(TRUNCATE);" } catch { }
         Close-Db -Connection $script:GameDb
         $script:GameDb = $null
     }
