@@ -1380,7 +1380,7 @@ $flowIpoTop.Controls.Add($btnIpoTab)
 $btnIpoTab.Add_Click({ Start-IpoDialog })
 
 $lblIpoHint = New-Object System.Windows.Forms.Label
-$lblIpoHint.Text = "Pilih saham di tabel untuk melihat detail keadaan saham."
+$lblIpoHint.Text = "Hanya menampilkan saham IPO milik profil yang login."
 $lblIpoHint.ForeColor = [System.Drawing.Color]::Gray
 $lblIpoHint.AutoSize = $true
 $lblIpoHint.Margin = New-Object System.Windows.Forms.Padding(10, 14, 4, 2)
@@ -1443,7 +1443,14 @@ function Get-IpoTrades {
 # Tabel IPO: sinkron baris dengan daftar saham + update nilai
 function Sync-IpoRows {
     try {
-        $stocks = Load-StocksData
+        # Hanya saham IPO milik profil yang login (1 IPO per profil -> maks 1 baris)
+        $prof = ""
+        try { $prof = [string]$Global:ActiveProfileName } catch { }
+        $all = @(Load-StocksData)
+        $stocks = @($all | Where-Object {
+            $op2 = $_.PSObject.Properties['Owner']
+            ($null -ne $op2) -and ([string]$op2.Value -ne "") -and ([string]$op2.Value -ieq $prof)
+        })
         $owned = Get-OwnedTickerSet
         $live = @{}
         foreach ($s in @($stocks)) { $live[[string]$s.Ticker] = $s }
@@ -1518,6 +1525,7 @@ function Sync-IpoRows {
             $row.Cells["Milik"].Value = $milik
             $no++
         }
+        if ($dgvIpo.Rows.Count -gt 0 -and $dgvIpo.SelectedRows.Count -eq 0) { $dgvIpo.Rows[0].Selected = $true }
     } catch {
         Write-Host "[IPO][ERROR] Sync-IpoRows: $($_.Exception.Message)" -ForegroundColor Yellow
     }
@@ -1624,6 +1632,10 @@ function Update-IpoDetail {
     try {
         $tk = ""
         if ($dgvIpo.SelectedRows.Count -gt 0) { $tk = [string]$dgvIpo.SelectedRows[0].Tag }
+        if ($dgvIpo.Rows.Count -eq 0) {
+            $lblIpoDetail.Text = "(profil ini belum punya saham IPO - daftarkan lewat tombol IPO Perusahaan)"
+            return
+        }
         if ($tk -eq "") {
             $lblIpoDetail.Text = "(pilih saham di tabel untuk melihat detail keadaan saham)"
             return
