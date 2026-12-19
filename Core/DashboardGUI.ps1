@@ -213,8 +213,18 @@ function Set-MetaValue([string]$k, $v) {
 # Mode grafik kartu saham: "live" (default) | "manual" | "off"
 function Get-PrefCardGraph {
     $v = Get-MetaValue "PrefCardGraph"
-    if ($v -eq "manual" -or $v -eq "off") { return [string]$v }
+    if ($v -eq "manual" -or $v -eq "off" -or $v -eq "auto") { return [string]$v }
     return "live"
+}
+
+# Interval reload otomatis grafik kartu (detik), dipakai mode "auto" (default 10, min 3)
+# Tidak ada/tidak valid -> 10; angka valid tapi < 3 -> clamp 3
+function Get-PrefCardAutoSec {
+    $raw = Get-MetaValue "PrefCardAutoSec"
+    if ($null -eq $raw) { return 10 }
+    try { $v = [int]$raw } catch { return 10 }
+    if ($v -lt 3) { return 3 }
+    return $v
 }
 
 # Mode grafik besar: "line" (default) | "candle"
@@ -277,6 +287,25 @@ function Show-PrefStockDialog {
     $rbOff.Font = New-Object System.Drawing.Font("Segoe UI", 9.5)
     $pnlCard.Controls.Add($rbOff)
 
+    $rbAuto = New-Object System.Windows.Forms.RadioButton
+    $rbAuto.Text = "Reload otomatis setiap"
+    $rbAuto.Location = New-Object System.Drawing.Point(10, 125)
+    $rbAuto.Size = New-Object System.Drawing.Size(200, 24)
+    $rbAuto.Font = New-Object System.Drawing.Font("Segoe UI", 9.5)
+    $pnlCard.Controls.Add($rbAuto)
+
+    $txtAutoSec = New-Object System.Windows.Forms.TextBox
+    $txtAutoSec.Location = New-Object System.Drawing.Point(212, 126)
+    $txtAutoSec.Size = New-Object System.Drawing.Size(45, 23)
+    $pnlCard.Controls.Add($txtAutoSec)
+
+    $lblAutoSec = New-Object System.Windows.Forms.Label
+    $lblAutoSec.Text = "detik (min 3)"
+    $lblAutoSec.Location = New-Object System.Drawing.Point(262, 130)
+    $lblAutoSec.Size = New-Object System.Drawing.Size(90, 18)
+    $lblAutoSec.ForeColor = [System.Drawing.Color]::Gray
+    $pnlCard.Controls.Add($lblAutoSec)
+
     # Panel kanan 2: mode grafik besar (gantinya tombol Candle di atas grafik)
     $pnlChart = New-Object System.Windows.Forms.Panel
     $pnlChart.Location = New-Object System.Drawing.Point(190, 10)
@@ -300,7 +329,8 @@ function Show-PrefStockDialog {
 
     # Isi awal dari preferensi tersimpan (per-profil)
     $curCard = Get-PrefCardGraph
-    if ($curCard -eq "manual") { $rbManual.Checked = $true } elseif ($curCard -eq "off") { $rbOff.Checked = $true } else { $rbLive.Checked = $true }
+    if ($curCard -eq "manual") { $rbManual.Checked = $true } elseif ($curCard -eq "off") { $rbOff.Checked = $true } elseif ($curCard -eq "auto") { $rbAuto.Checked = $true } else { $rbLive.Checked = $true }
+    $txtAutoSec.Text = [string](Get-PrefCardAutoSec)
     if ((Get-PrefChartStyle) -eq "candle") { $rbCandle.Checked = $true } else { $rbLine.Checked = $true }
 
     $lst.Add_SelectedIndexChanged({
@@ -325,11 +355,18 @@ function Show-PrefStockDialog {
     $btnOk.Add_Click({
         try {
             $mode = "live"
-            if ($rbManual.Checked) { $mode = "manual" } elseif ($rbOff.Checked) { $mode = "off" }
+            if ($rbManual.Checked) { $mode = "manual" } elseif ($rbOff.Checked) { $mode = "off" } elseif ($rbAuto.Checked) { $mode = "auto" }
             $style = "line"
             if ($rbCandle.Checked) { $style = "candle" }
             Set-MetaValue "PrefCardGraph" $mode
             Set-MetaValue "PrefChartStyle" $style
+            if ($mode -eq "auto") {
+                $nSec = 10
+                try { $nSec = [int]$txtAutoSec.Text.Trim() } catch { $nSec = 10 }
+                if ($nSec -lt 3) { $nSec = 3 }
+                Set-MetaValue "PrefCardAutoSec" $nSec
+                $Global:CardAutoLast = [DateTime]::Now
+            }
             Save-GameData
             $Global:ChartCandles = ($style -eq "candle")
             Apply-CardGraphModeAll
@@ -742,6 +779,7 @@ $dgvStocks.Columns.Add("Sinyal", "Sinyal") | Out-Null
 $Global:StockCards = @{}
 $Global:CardSelTicker = ""
 $Global:CardChartTick = 0
+$Global:CardAutoLast = $null
 
 $panelCards = New-Object System.Windows.Forms.Panel
 $panelCards.Dock = [System.Windows.Forms.DockStyle]::Fill
@@ -780,7 +818,23 @@ $btnCardsMax.ForeColor = [System.Drawing.Color]::White
 $btnCardsMax.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
 $btnCardsMax.Cursor = [System.Windows.Forms.Cursors]::Hand
 $btnCardsMax.Add_Click({ Set-CardsMaximized (-not $Global:CardsMaximized) })
-$cardsHeader.Controls.Add($btnCardsMax)
+
+# Host sisi kanan header: countdown reload grafik kartu (di kiri tombol Layar Penuh)
+$cntHost = New-Object System.Windows.Forms.Panel
+$cntHost.Dock = [System.Windows.Forms.DockStyle]::Right
+$cntHost.Width = 300
+$cntHost.BackColor = $ColorBg
+$cardsHeader.Controls.Add($cntHost)
+$cntHost.Controls.Add($btnCardsMax)
+
+$lblCardCountdown = New-Object System.Windows.Forms.Label
+$lblCardCountdown.Text = ""
+$lblCardCountdown.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
+$lblCardCountdown.ForeColor = [System.Drawing.Color]::Orange
+$lblCardCountdown.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
+$lblCardCountdown.Dock = [System.Windows.Forms.DockStyle]::Fill
+$lblCardCountdown.Visible = $false
+$cntHost.Controls.Add($lblCardCountdown)
 
 $Global:CardsMaximized = $false
 function Set-CardsMaximized([bool]$on) {
@@ -4650,6 +4704,20 @@ function Update-StockCards([object[]]$stocks = $null) {
     $cutoff = $now.AddMinutes(-60.0)
     $cardMode = Get-PrefCardGraph
     $chartRefresh = (($cardMode -eq "live") -and (($Global:CardChartTick % 5) -eq 0))
+    if ($cardMode -eq "auto") {
+        $autoSec = Get-PrefCardAutoSec
+        $elapsed = 999999.0
+        if ($null -ne $Global:CardAutoLast) { try { $elapsed = ([DateTime]::Now - $Global:CardAutoLast).TotalSeconds } catch { } }
+        if ($elapsed -ge $autoSec) { $chartRefresh = $true; $Global:CardAutoLast = [DateTime]::Now }
+        try {
+            $remain = $autoSec - $elapsed
+            if ($remain -lt 0) { $remain = 0 }
+            $lblCardCountdown.Visible = $true
+            $lblCardCountdown.Text = ("reload grafik dalam {0:N0} dtk" -f [Math]::Ceiling($remain))
+        } catch { }
+    } else {
+        try { $lblCardCountdown.Visible = $false } catch { }
+    }
     $Global:CardChartTick++
     foreach ($s in @($stocks)) {
         $tk = [string]$s.Ticker
