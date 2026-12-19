@@ -579,6 +579,146 @@ foreach ($q in @(1, 10, 50, 100, 200, 400)) {
     })
 }
 
+# Format rupiah: 1234567 -> "Rp 1.234.567" (manual, tidak tergantung culture)
+function Format-Rupiah([double]$amount) {
+    $s = [string][long][Math]::Round($amount, 0)
+    $neg = $s.StartsWith("-")
+    if ($neg) { $s = $s.Substring(1) }
+    $out = ""
+    while ($s.Length -gt 3) { $out = "." + $s.Substring($s.Length - 3) + $out; $s = $s.Substring(0, $s.Length - 3) }
+    if ($neg) { return "-Rp $s$out" }
+    return "Rp $s$out"
+}
+
+# Total beli = harga x qty + fee bila saham pemain (rumus sama dengan Do-Buy)
+function Get-StockBuyTotal($stock, [int]$qty) {
+    $cost = $stock.Price * $qty
+    $ipP = $stock.PSObject.Properties['IsPlayer']
+    if ($null -ne $ipP -and $ipP.Value) {
+        $cost = $cost + [Math]::Round($cost * ((Get-Cfg 'Saham_DividenPct' 5.0) / 100.0), 2)
+    }
+    return $cost
+}
+
+# Saat menu kartu dibuka: perbarui nominal Rp sesuai harga terkini
+$Global:menuCardBuy.Add_Opening({
+    param($sender, $e)
+    $tk = $Global:CardSelTicker
+    if ($tk -eq "") { $e.Cancel = $true; return }
+    $stock = Load-StocksData | Where-Object { $_.Ticker -eq $tk } | Select-Object -First 1
+    if (-not $stock) { $e.Cancel = $true; return }
+    foreach ($mi in $Global:menuCardBuy.Items) {
+        try { $mi.Text = ("Beli {0} - {1}" -f [int]$mi.Tag, (Format-Rupiah (Get-StockBuyTotal $stock ([int]$mi.Tag)))) } catch { }
+    }
+})
+
+# ===== Menu klik kanan tabel saham terbeli: Beli lagi / Jual =====
+$Global:OwnedMenuTicker = ""
+$Global:menuOwned = New-Object System.Windows.Forms.ContextMenuStrip
+$Global:menuOwned.BackColor = [System.Drawing.Color]::FromArgb(30, 34, 44)
+$Global:menuOwned.ForeColor = [System.Drawing.Color]::White
+$hdrBeli = $Global:menuOwned.Items.Add("Beli lagi:")
+$hdrBeli.Enabled = $false
+$hdrBeli.ForeColor = [System.Drawing.Color]::Gray
+foreach ($q in @(1, 50, 100, 200, 400)) {
+    $mi = $Global:menuOwned.Items.Add("Beli lagi $q")
+    $mi.Tag = @{ Side = "B"; Qty = $q }
+    $mi.ForeColor = [System.Drawing.Color]::White
+    $mi.Font = New-Object System.Drawing.Font("Segoe UI", 10, [System.Drawing.FontStyle]::Bold)
+    $mi.Add_Click({
+        $tk = $Global:OwnedMenuTicker
+        if ($tk -eq "") { return }
+        $t = $this.Tag
+        if (-not (Do-Buy ([int]$t.Qty) $tk)) {
+            [System.Windows.Forms.MessageBox]::Show(("Uang tidak cukup untuk Beli {0} lembar {1}." -f $t.Qty, $tk))
+        }
+    })
+}
+$null = $Global:menuOwned.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
+$hdrJual = $Global:menuOwned.Items.Add("Jual:")
+$hdrJual.Enabled = $false
+$hdrJual.ForeColor = [System.Drawing.Color]::Gray
+$miSell1 = $Global:menuOwned.Items.Add("Jual 1")
+$miSell1.Tag = @{ Side = "Q"; Qty = 1 }
+$miSellH = $Global:menuOwned.Items.Add("Jual 50%")
+$miSellH.Tag = @{ Side = "H" }
+$miSellA = $Global:menuOwned.Items.Add("Jual semua")
+$miSellA.Tag = @{ Side = "A" }
+foreach ($mi in @($miSell1, $miSellH, $miSellA)) {
+    $mi.ForeColor = [System.Drawing.Color]::White
+    $mi.Font = New-Object System.Drawing.Font("Segoe UI", 10, [System.Drawing.FontStyle]::Bold)
+    $mi.Add_Click({
+        $tk = $Global:OwnedMenuTicker
+        if ($tk -eq "") { return }
+        $t = $this.Tag
+        if ($t.Side -eq "H") {
+            # 50%: hitung eksplisit, jangan sampai jatuh ke "jual semua"
+            $half = 0
+            if ($null -ne $Global:GameState.PSObject.Properties['Portfolio']) {
+                $pp = $Global:GameState.Portfolio.PSObject.Properties[$tk]
+                if ($null -ne $pp) { $half = [Math]::Floor($pp.Value.Shares / 2) }
+            }
+            if ($half -lt 1) {
+                [System.Windows.Forms.MessageBox]::Show(("Tidak bisa jual 50% {0}: lembar kurang dari 2." -f $tk))
+                return
+            }
+            $prev = $Global:SelectedTicker
+            $Global:SelectedTicker = $tk
+            try { Do-Sell $half } finally { $Global:SelectedTicker = $prev }
+        } else {
+            # Side Q = 1 lembar; Side A = semua (Do-Sell 0)
+            $prev = $Global:SelectedTicker
+            $Global:SelectedTicker = $tk
+            try { Do-Sell ([int]$t.Qty) } finally { $Global:SelectedTicker = $prev }
+        }
+    })
+}
+
+# Saat menu tabel dibuka: perbarui nominal Rp (beli) & hasil jual sesuai harga terkini
+$Global:menuOwned.Add_Opening({
+    param($sender, $e)
+    $tk = $Global:OwnedMenuTicker
+    if ($tk -eq "") { $e.Cancel = $true; return }
+    $stock = Load-StocksData | Where-Object { $_.Ticker -eq $tk } | Select-Object -First 1
+    if (-not $stock) { $e.Cancel = $true; return }
+    $shares = 0.0
+    if ($null -ne $Global:GameState.PSObject.Properties['Portfolio']) {
+        $pp = $Global:GameState.Portfolio.PSObject.Properties[$tk]
+        if ($null -ne $pp) { $shares = $pp.Value.Shares }
+    }
+    foreach ($mi in $Global:menuOwned.Items) {
+        try {
+            $t = $mi.Tag
+            if ($null -eq $t) { continue }
+            if ($t.Side -eq "B") {
+                $mi.Text = ("Beli lagi {0} - {1}" -f [int]$t.Qty, (Format-Rupiah (Get-StockBuyTotal $stock ([int]$t.Qty))))
+            } elseif ($t.Side -eq "H") {
+                $half = [Math]::Floor($shares / 2)
+                if ($half -lt 1) { $mi.Text = "Jual 50% - (lembar kurang dari 2)"; $mi.Enabled = $false }
+                else { $mi.Enabled = $true; $mi.Text = ("Jual 50% ({0} lembar) - {1}" -f $half, (Format-Rupiah ($stock.Price * $half))) }
+            } elseif ($t.Side -eq "Q") {
+                $mi.Text = ("Jual 1 - {0}" -f (Format-Rupiah $stock.Price))
+            } else {
+                $mi.Text = ("Jual semua ({0} lembar) - {1}" -f $shares, (Format-Rupiah ($stock.Price * $shares)))
+            }
+        } catch { }
+    }
+})
+$dgvStocks.ContextMenuStrip = $Global:menuOwned
+$dgvStocks.Add_MouseUp({
+    param($sender, $e)
+    if ($e.Button -ne [System.Windows.Forms.MouseButtons]::Right) { return }
+    $Global:OwnedMenuTicker = ""
+    try {
+        $hit = $dgvStocks.HitTest($e.X, $e.Y)
+        if ($hit.RowIndex -ge 0) {
+            $dgvStocks.ClearSelection()
+            $dgvStocks.Rows[$hit.RowIndex].Selected = $true
+            $Global:OwnedMenuTicker = [string]$dgvStocks.Rows[$hit.RowIndex].Tag
+        }
+    } catch { }
+})
+
 # Toolbar
 $panelToolbar = New-Object System.Windows.Forms.Panel
 $panelToolbar.Dock = [System.Windows.Forms.DockStyle]::Fill
