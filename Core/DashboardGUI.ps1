@@ -2035,10 +2035,10 @@ function Generate-MathQuestion {
     }
     $arr = @($opts | Get-Random -Count 6)
     for ($oi = 0; $oi -lt 6; $oi++) {
-        $b = $Global:MathOptButtons[$oi]
-        $b.Text = ("{0}. {1}" -f ([char](65 + $oi)), $arr[$oi])
-        $b.Tag = [int]$arr[$oi]
-        $b.BackColor = $ColorAccent
+        $obtn = $Global:MathOptButtons[$oi]
+        $obtn.Text = ("{0}. {1}" -f ([char](65 + $oi)), $arr[$oi])
+        $obtn.Tag = [int]$arr[$oi]
+        $obtn.BackColor = $ColorAccent
     }
     $lblMathSoal.Text = "Soal: $a $sym $b = ?"
     $Global:MathStartTime = [DateTime]::UtcNow
