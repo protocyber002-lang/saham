@@ -232,7 +232,7 @@ function Fill-Boxes {
             $box.BackColor = [System.Drawing.Color]::White
             if ($null -ne $lbl) {
                 $lbl.Text = $lbl.Text.TrimStart("* ")
-                $lbl.ForeColor = $ColorText
+                $lbl.ForeColor = [System.Windows.Forms.SystemColors]::ControlText
             }
         }
     }
@@ -269,8 +269,7 @@ function Save-FromBoxes {
 
 $form = New-Object System.Windows.Forms.Form
 $form.Text = "Admin ClickTycoonIdle - Tab Kerja & Saham"
-$form.Size = New-Object System.Drawing.Size(740, 640)
-$form.BackColor = $ColorBg
+$form.Size = New-Object System.Drawing.Size(860, 640)
 $form.StartPosition = "CenterScreen"
 $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedSingle
 $form.MaximizeBox = $false
@@ -285,15 +284,49 @@ $form.Controls.Add($lblHead)
 
 $tabs = New-Object System.Windows.Forms.TabControl
 $tabs.Location = New-Object System.Drawing.Point(12, 34)
-$tabs.Size = New-Object System.Drawing.Size(700, 500)
+$tabs.Size = New-Object System.Drawing.Size(820, 500)
 $form.Controls.Add($tabs)
+
+# Tab tersusun VERTIKAL di sisi KIRI (teks diputar 90 derajat, owner-draw).
+# Multiline agar 12 tab tetap muat (membungkus ke kolom berikutnya).
+$tabs.Alignment = [System.Windows.Forms.TabAlignment]::Left
+$tabs.Multiline = $true
+$tabs.SizeMode = [System.Windows.Forms.TabSizeMode]::Fixed
+$tabs.ItemSize = New-Object System.Drawing.Size(36, 110)
+$tabs.DrawMode = [System.Windows.Forms.TabDrawMode]::OwnerDrawFixed
+$tabs.Add_DrawItem({
+    param($sender, $e)
+    try {
+        $g = $e.Graphics
+        $pg = $sender.TabPages[$e.Index]
+        $sel = (($e.State -band [System.Windows.Forms.DrawItemState]::Selected) -ne 0)
+        $bgC = [System.Drawing.SystemColors]::Control
+        if ($sel) { $bgC = [System.Drawing.SystemColors]::ControlLightLight }
+        $bgB = New-Object System.Drawing.SolidBrush($bgC)
+        $g.FillRectangle($bgB, $e.Bounds)
+        $bgB.Dispose()
+        $sf = New-Object System.Drawing.StringFormat
+        $sf.Alignment = [System.Drawing.StringAlignment]::Center
+        $sf.LineAlignment = [System.Drawing.StringAlignment]::Center
+        $st = $g.Save()
+        $tcx = $e.Bounds.X + ($e.Bounds.Width / 2)
+        $tcy = $e.Bounds.Y + ($e.Bounds.Height / 2)
+        $g.TranslateTransform($tcx, $tcy)
+        $g.RotateTransform(-90)
+        if ($sel) { $txtB = New-Object System.Drawing.SolidBrush([System.Drawing.SystemColors]::Highlight) }
+        else { $txtB = New-Object System.Drawing.SolidBrush([System.Drawing.SystemColors]::ControlText) }
+        $g.DrawString($pg.Text, $sender.Font, $txtB, 0, 0, $sf)
+        $txtB.Dispose()
+        $g.Restore($st)
+        $sf.Dispose()
+    } catch { }
+})
 
 $pageSaham = $null
 
 foreach ($g in $GroupDefs) {
     $page = New-Object System.Windows.Forms.TabPage
     $page.Text = $g.Nama
-    $page.BackColor = $ColorPanel
     $tabs.TabPages.Add($page)
 
     if ($g.Nama -eq "Saham") {
@@ -308,6 +341,7 @@ foreach ($g in $GroupDefs) {
         $txtNewTicker.Location = New-Object System.Drawing.Point(70, 15)
         $txtNewTicker.Size = New-Object System.Drawing.Size(70, 24)
         $txtNewTicker.CharacterCasing = [System.Windows.Forms.CharacterCasing]::Upper
+        $txtNewTicker.MaxLength = 8
         $page.Controls.Add($txtNewTicker)
 
         $lblAn = New-Object System.Windows.Forms.Label
@@ -320,6 +354,16 @@ foreach ($g in $GroupDefs) {
         $txtNewName.Size = New-Object System.Drawing.Size(220, 24)
         $page.Controls.Add($txtNewName)
 
+        # Nama otomatis mengikuti ticker saat mengetik (hemat waktu).
+        # Kalau user mengedit Nama manual, mirror berhenti sampai field direset.
+        $Global:NewNameTouched = $false
+        $txtNewTicker.Add_TextChanged({
+            try { if (-not $Global:NewNameTouched) { $txtNewName.Text = $txtNewTicker.Text } } catch { }
+        })
+        $txtNewName.Add_TextChanged({
+            try { if ($txtNewName.Text -ne $txtNewTicker.Text) { $Global:NewNameTouched = $true } } catch { }
+        })
+
         $lblAp = New-Object System.Windows.Forms.Label
         $lblAp.Text = "Harga awal (Rp):"
         $lblAp.Location = New-Object System.Drawing.Point(445, 21)
@@ -328,6 +372,7 @@ foreach ($g in $GroupDefs) {
         $txtNewPrice = New-Object System.Windows.Forms.TextBox
         $txtNewPrice.Location = New-Object System.Drawing.Point(555, 15)
         $txtNewPrice.Size = New-Object System.Drawing.Size(90, 24)
+        $txtNewPrice.Text = "2000"
         $page.Controls.Add($txtNewPrice)
 
         $btnAddStock = New-Object System.Windows.Forms.Button
@@ -363,7 +408,7 @@ foreach ($g in $GroupDefs) {
         $lblRen = New-Object System.Windows.Forms.Label
         $lblRen.Text = "Saham yang sudah ada HANYA bisa edit NAMA:"
         $lblRen.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
-        $lblRen.ForeColor = $ColorText
+        $lblRen.ForeColor = [System.Windows.Forms.SystemColors]::ControlText
         $lblRen.Location = New-Object System.Drawing.Point(315, 121)
         $lblRen.AutoSize = $true
         $page.Controls.Add($lblRen)
@@ -417,7 +462,7 @@ foreach ($g in $GroupDefs) {
             $rl = New-Object System.Windows.Forms.Label
             $rl.Text = "Type $n"
             $rl.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
-            $rl.ForeColor = $ColorText
+            $rl.ForeColor = [System.Windows.Forms.SystemColors]::ControlText
             $rl.Location = New-Object System.Drawing.Point(15, $yy)
             $rl.AutoSize = $true
             $page.Controls.Add($rl)
@@ -442,7 +487,7 @@ foreach ($g in $GroupDefs) {
             $lbl = New-Object System.Windows.Forms.Label
             $lbl.Text = ("{0}  [{1}]" -f $b.D, $b.K)
             $lbl.Font = New-Object System.Drawing.Font("Segoe UI", 9)
-            $lbl.ForeColor = $ColorText
+            $lbl.ForeColor = [System.Windows.Forms.SystemColors]::ControlText
             $lbl.Location = New-Object System.Drawing.Point(15, $yy)
             $lbl.AutoSize = $true
             $page.Controls.Add($lbl)
@@ -459,7 +504,6 @@ foreach ($g in $GroupDefs) {
 
 $pageProfil = New-Object System.Windows.Forms.TabPage
 $pageProfil.Text = "Profil"
-$pageProfil.BackColor = $ColorPanel
 $tabs.TabPages.Add($pageProfil)
 
 $lblProfilNote = New-Object System.Windows.Forms.Label
@@ -658,7 +702,7 @@ $btnAddStock.Add_Click({
     }
     $applied = Wait-AdminStockApplied { param($s) $s.Ticker -eq $ticker }
     if ($applied) {
-        $txtNewTicker.Text = ""; $txtNewName.Text = ""; $txtNewPrice.Text = ""
+        $txtNewTicker.Text = ""; $txtNewName.Text = ""; $Global:NewNameTouched = $false; $txtNewPrice.Text = "2000"
         Update-StockTabUI
         [void][System.Windows.Forms.MessageBox]::Show("Saham $ticker ditambahkan & aktif. Pengumuman tampil di Dashboard Utama tiap profil.")
     } else {
