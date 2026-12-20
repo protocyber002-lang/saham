@@ -1,7 +1,7 @@
 # Smoke-DataStore.ps1 - Uji cermin SQLite Fase 1 (DataStore) di mesin nyata.
 # Jalankan di Windows PowerShell 5.1 (utama):
 #   powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Smoke-DataStore.ps1
-# Harus keluar: SMOKE RESULT: 17/17 PASS (exit code 0).
+# Harus keluar: SMOKE RESULT: 21/21 PASS (exit code 0).
 # Catatan: uji ini pakai Data\game.db yang ASLI (bukan menghapusnya) - hanya INSERT baris uji.
 
 $ErrorActionPreference = 'Stop'
@@ -153,6 +153,35 @@ try {
     if ($delFail -ne -1) { $safe = $false }
 } catch { $safe = $false }
 Check "13. Mirror kosong/null + retensi koneksi rusak silent-fail (return -1)" $safe
+
+# 14. Audit ledger (Opsi C): DB uji TERPISAH - baseline, net terproyeksi, drift terdeteksi, silent-fail
+$audDb = $null
+try {
+    $audPath = Join-Path $repoRoot "Data\sqlite_smoke_audit.db"
+    foreach ($extra in @("$audPath-wal", "$audPath-shm")) { if (Test-Path $extra) { Remove-Item $extra -Force -ErrorAction SilentlyContinue } }
+    if (Test-Path $audPath) { Remove-Item $audPath -Force -ErrorAction SilentlyContinue }
+    $audDb = Open-Db -Path $audPath
+    $null = Invoke-DbExec -Connection $audDb -Sql "CREATE TABLE ledger (Id INTEGER PRIMARY KEY AUTOINCREMENT, TimeIso TEXT NOT NULL, Category TEXT NOT NULL, Direction TEXT NOT NULL, Amount REAL NOT NULL, Detail TEXT);"
+    $null = Invoke-DbExec -Connection $audDb -Sql "CREATE TABLE audit_anchor (Id INTEGER PRIMARY KEY AUTOINCREMENT, TimeIso TEXT NOT NULL, LastLedgerId INTEGER NOT NULL, MoneySum REAL NOT NULL, Note TEXT);"
+    $isoA = [DateTime]::UtcNow.ToString("o")
+    $null = Invoke-DbExec -Connection $audDb -Sql "INSERT INTO ledger (TimeIso, Category, Direction, Amount, Detail) VALUES (@t, 'SMOKE_Audit', 'MASUK', 100.0, 'uji masuk');" -Params @{ t = $isoA }
+    $r1 = Invoke-LedgerAudit -MoneySum 100.0 -Connection $audDb
+    Check "14. Audit pertama = baseline (tanpa penilaian, drift 0)" ($null -ne $r1 -and $r1.IsBaseline -and [double]$r1.Drift -eq 0.0)
+    $null = Invoke-DbExec -Connection $audDb -Sql "INSERT INTO ledger (TimeIso, Category, Direction, Amount, Detail) VALUES (@t, 'SMOKE_Audit', 'MASUK', 50.0, 'uji masuk 2');" -Params @{ t = $isoA }
+    $r2 = Invoke-LedgerAudit -MoneySum 150.0 -Connection $audDb
+    Check "14b. Audit ke-2: net +50 terproyeksi, drift 0" ($null -ne $r2 -and (-not $r2.IsBaseline) -and [double]$r2.NetSince -eq 50.0 -and [double]$r2.Drift -eq 0.0)
+    $r3 = Invoke-LedgerAudit -MoneySum 120.0 -Connection $audDb
+    Check "14c. Uang hilang Rp 30 terdeteksi (drift -30)" ($null -ne $r3 -and [double]$r3.Drift -eq -30.0)
+    $r4 = Invoke-LedgerAudit -MoneySum 1.0 -Connection (New-Object PSObject)
+    Check "14d. Audit koneksi rusak silent-fail (return null)" ($null -eq $r4)
+    Close-Db -Connection $audDb
+    $audDb = $null
+    if (Test-Path $audPath) { Remove-Item $audPath -Force -ErrorAction SilentlyContinue }
+    foreach ($extra in @("$audPath-wal", "$audPath-shm")) { if (Test-Path $extra) { Remove-Item $extra -Force -ErrorAction SilentlyContinue } }
+} catch {
+    Check ("14. Audit - GAGAL: " + $_.Exception.Message) $false
+    if ($null -ne $audDb) { try { Close-Db -Connection $audDb } catch { } }
+}
 
 Close-GameDb
 Write-Host ""
