@@ -79,6 +79,11 @@ $Global:ReloadLogPath = Join-Path $Global:RootPath "Data\reload.log"
 $Global:MeLockPath = Join-Path $Global:RootPath "Data\market_engine.lock"
 $Global:ServerLockPath = Join-Path $Global:RootPath "Data\server.lock"
 
+# Stempel versi build - tampil di judul jendela & log "Restart Center dibuka".
+# Naikkan setiap kali ReloadGUI diubah, supaya jendela basi (dibuka sebelum git pull,
+# masih memuat kode lama di memori) mudah dikenali dari log.
+$script:RcVersion = "1.6"
+
 $script:Components = @(
     @{ Key = "MarketEngine"; Title = "Market Engine (Web API tergabung)"; Script = "Core\MarketEngine.ps1"; Window = "Hidden" }
     @{ Key = "ServerGUI";    Title = "Server Monitor";   Script = "Core\ServerGUI.ps1";    Window = "Hidden" }
@@ -511,7 +516,7 @@ function Schedule-StatusRefresh {
 }
 
 $form = New-Object System.Windows.Forms.Form
-$form.Text = "ClickTycoonIdle - Restart Center"
+$form.Text = "ClickTycoonIdle - Restart Center (v$script:RcVersion)"
 $form.Size = New-Object System.Drawing.Size(560, 690)
 $form.StartPosition = "CenterScreen"
 $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedSingle
@@ -813,5 +818,5 @@ $form.Add_Shown({
     }
 })
 
-Write-ReloadLog "Restart Center dibuka"
+Write-ReloadLog ("Restart Center dibuka (v" + $script:RcVersion + ")")
 $form.ShowDialog() | Out-Null
