@@ -96,5 +96,23 @@ if ([Math]::Abs($rep.Drift) -lt 0.01) {
     exit 0
 }
 Write-Host ("HASIL: DRIFT Rp {0:N2} - ada perubahan uang yang tidak tercatat di ledger (atau sebaliknya)" -f $rep.Drift) -ForegroundColor Yellow
-Write-Host "Catatan: drift bisa muncul dari fitur lama yang mengubah Money tanpa lewat Add-PlayerMoney." -ForegroundColor Yellow
+Write-Host "Catatan 1: drift kecil & bolak-balik biasanya JEDA SIMPAN - Money dibaca dari file save profil yang" -ForegroundColor Yellow
+Write-Host "  di-update berkala oleh GUI, sementara buffer ledger di-flush tiap 60 detik (fasa beda)." -ForegroundColor Yellow
+Write-Host "  Uji: tutup game (save final) lalu jalankan audit lagi - harap drift 0." -ForegroundColor Yellow
+Write-Host "Catatan 2: drift konsisten/lain setiap run = jalur uang yang belum lewat Add-PlayerMoney." -ForegroundColor Yellow
+# Rincian arus ledger sejak anchor sebelumnya - membantu melacak kategori sumber drift
+try {
+    $audConn = Get-GameDb
+    if ($null -ne $audConn -and $rep.LastAnchorId -gt 0) {
+        $aPrev = @(Invoke-DbQuery -Connection $audConn -Sql "SELECT LastLedgerId FROM audit_anchor WHERE Id = @id;" -Params @{ id = [int64]$rep.LastAnchorId })
+        if ($aPrev.Count -gt 0) {
+            $rows = @(Invoke-DbQuery -Connection $audConn -Sql "SELECT Category, Direction, COUNT(*) AS Jumlah, SUM(Amount) AS Total FROM ledger WHERE Id > @l GROUP BY Category, Direction ORDER BY Category, Direction;" -Params @{ l = [int64]$aPrev[0].LastLedgerId })
+            if ($rows.Count -gt 0) {
+                Write-Host ""
+                Write-Host "Arus ledger sejak anchor sebelumnya (pembanding drift):"
+                foreach ($r in $rows) { Write-Host ("  {0,-24} {1,-7} {2,6} x  Rp {3:N2}" -f $r.Category, $r.Direction, $r.Jumlah, $r.Total) }
+            }
+        }
+    }
+} catch { }
 exit 1
