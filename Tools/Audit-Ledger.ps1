@@ -1,7 +1,7 @@
 # Audit-Ledger.ps1 - Opsi C: validasi integritas ledger vs uang profil (read-only).
 # Jalankan di Windows PowerShell 5.1:
 #   powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Audit-Ledger.ps1
-#   Opsi: -ShowCategories (rincian kategori juga di file ringkasan), -Note "catatan utk anchor"
+#   Opsi: -ShowCategories (rincian kategori), -Note "catatan utk anchor", -ResetBaseline (hapus anchor lama)
 # Yang dilakukan:
 #   1. Baca SEMUA profil Data\profiles\*.json -> jumlah Money.
 #   2. Bandingkan dengan proyeksi ledger sejak audit terakhir (anchor di game.db).
@@ -10,13 +10,27 @@
 
 param(
     [switch]$ShowCategories,
+    [switch]$ResetBaseline,
     [string]$Note = ""
 )
 
 $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $PSScriptRoot
 . (Join-Path $repoRoot "Modules\Db.ps1")
+. (Join-Path $repoRoot "Modules\Storage.ps1")
 . (Join-Path $repoRoot "Modules\DataStore.ps1")
+
+# -ResetBaseline: hapus anchor audit lama -> audit ini jadi baseline baru
+# (dipakai juga setelah salah jalur data, agar drift palsu tidak terbawa)
+if ($ResetBaseline) {
+    try {
+        $db0 = Get-GameDb
+        if ($null -ne $db0) {
+            $null = Invoke-DbExec -Connection $db0 -Sql "DELETE FROM audit_anchor;"
+            Write-Host "Anchor audit lama dihapus - run ini jadi baseline baru." -ForegroundColor Cyan
+        }
+    } catch { }
+}
 
 # Baca nilai Money aman: angka atau teks, Invariant -> CurrentCulture, tak pernah melempar.
 function Read-MoneySafe($val) {
