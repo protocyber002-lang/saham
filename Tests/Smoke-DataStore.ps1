@@ -70,6 +70,8 @@ $cnt = [int](Invoke-DbScalar -Connection $db -Sql "SELECT COUNT(*) FROM stock_hi
 Check "8. Kirim ulang idempotent (tetap $cnt baris)" ($cnt -eq 2)
 
 # 9. Buku besar (ledger, v3): tulis masuk/keluar, baca balik, ringkasan neraca
+# Bersihkan baris uji dari run sebelumnya (tes ini boleh diulang) - hanya baris uji SMOKE_ yang disentuh
+$null = Invoke-DbExec -Connection $db -Sql "DELETE FROM ledger WHERE Category LIKE 'SMOKE_%';"
 Add-LedgerEntry -Category 'SMOKE_Masuk' -Direction 'MASUK' -Amount 500000.0 -Detail 'uji masuk'
 Add-LedgerEntry -Category 'SMOKE_Keluar' -Direction 'KELUAR' -Amount 150000.0 -Detail 'uji keluar'
 $led = @(Get-LedgerRecent -Limit 10)
