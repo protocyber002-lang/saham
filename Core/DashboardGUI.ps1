@@ -5189,12 +5189,20 @@ function Process-WebQueue {
 
         $executeIds = @()
         foreach ($o in $orders) {
-            if ($o.Action -ne "BUY") { continue }
+            if ($o.Action -ne "BUY" -and $o.Action -ne "SELL") { continue }
             $oid = Get-OrderId $o
             if ($Global:ProcessedOrderIds -contains $oid) { continue }
             if ($o.Profile -ieq $Global:ActiveProfileName) {
                 $qty = 0
                 try { $qty = [int]$o.Qty } catch { $qty = 0 }
+                if ($o.Action -eq "SELL") {
+                    # JUAL via web: langsung dieksekusi (hasil jual menambah uang,
+                    # tidak perlu cek cash). Validasi kepemilikan di Do-WebSell -
+                    # bila profil tidak punya saham, order dibatalkan dgn receipt Failed.
+                    $executeIds += $oid
+                    $toExecute += , @{ o = $o; qty = $qty }
+                    continue
+                }
                 $stock = $stocks | Where-Object { $_.Ticker -eq [string]$o.Ticker } | Select-Object -First 1
                 if (-not $stock -or $qty -lt 1 -or $qty -gt 1000) {
                     $Global:ProcessedOrderIds.Add($oid)
@@ -5232,6 +5240,21 @@ function Process-WebQueue {
     foreach ($x in $toExecute) {
         $o = $x.o
         $oid = Get-OrderId $o
+        if ($o.Action -eq "SELL") {
+            $resSell = Do-WebSell ([string]$o.Ticker) ([int]$x.qty)
+            if ($resSell -eq "OK") {
+                $Global:ProcessedOrderIds.Add($oid)
+                Add-Receipt $oid "Executed" "Jual tercatat di dashboard"
+                $qtyTxt = "$($x.qty)"
+                if ($x.qty -lt 1) { $qtyTxt = "SEMUA" }
+                Write-Host ("[WEB JUAL] Profil '{0}' menjual {1} lembar {2} (order {3})" -f $Global:ActiveProfileName, $qtyTxt, $o.Ticker, $oid.Substring(0, 8)) -ForegroundColor Green
+            } else {
+                $Global:ProcessedOrderIds.Add($oid)
+                Add-Receipt $oid "Failed" $resSell
+                Write-Host ("[WEB JUAL] Order jual {0} dibatalkan: {1}" -f $o.Ticker, $resSell) -ForegroundColor Yellow
+            }
+            continue
+        }
         if (Do-Buy $x.qty $o.Ticker) {
             $Global:ProcessedOrderIds.Add($oid)
             Add-Receipt $oid "Executed" "Beli tercatat di dashboard"
@@ -5280,6 +5303,50 @@ function Do-Sell($qty) {
         $port.Shares -= $qty
         if ($port.Shares -eq 0) { $port.AvgPrice = 0 }
         Update-AllUI
+    }
+}
+
+function Do-WebSell($ticker, $qtyReq) {
+    # Jual saham utk order dari web (/api/sell). Return "OK" atau pesan alasan gagal.
+    try {
+        $stocks = Load-StocksData
+        $stock = $stocks | Where-Object { $_.Ticker -eq [string]$ticker } | Select-Object -First 1
+        if (-not $stock) { return "Ticker tidak valid" }
+
+        $port = $null
+        if ($null -ne $Global:GameState) {
+            $pfObj = $null
+            $pfProp = $Global:GameState.PSObject.Properties['Portfolio']
+            if ($null -ne $pfProp) { $pfObj = $pfProp.Value }
+            elseif ($Global:GameState -is [System.Collections.IDictionary] -and $Global:GameState.Contains("Portfolio")) { $pfObj = $Global:GameState["Portfolio"] }
+            if ($null -ne $pfObj) {
+                if ($pfObj -is [System.Collections.IDictionary]) {
+                    if ($pfObj.Contains($ticker)) { $port = $pfObj[$ticker] }
+                } else {
+                    $pp = $pfObj.PSObject.Properties[$ticker]
+                    if ($null -ne $pp) { $port = $pp.Value }
+                }
+            }
+        }
+        if ($null -eq $port) { return "Tidak punya saham $ticker" }
+        $owned = 0
+        try { $owned = [int]$port.Shares } catch { $owned = 0 }
+        if ($owned -lt 1) { return "Tidak punya saham $ticker" }
+
+        $qty = [int]$qtyReq
+        if ($qty -lt 1 -or $qty -gt $owned) { $qty = $owned }   # -1 / lebih -> jual semua
+        if ($qty -lt 1) { return "Jumlah jual tidak valid" }
+
+        $earn = [double]$stock.Price * $qty
+        Add-PlayerMoney $earn "JualSaham" ("WEB JUAL $qty lembar $ticker @ Rp " + [Math]::Round($stock.Price, 2))
+        Send-TradeLog (@{ Ticker = [string]$ticker; Side = "JUAL"; Qty = [double]$qty; Price = [double]$stock.Price; Trader = [string]$Global:ActiveProfileName }) | Out-Null
+        $port.Shares = [double]$port.Shares - $qty
+        if ([double]$port.Shares -le 0) { $port.Shares = 0; $port.AvgPrice = 0 }
+        Update-AllUI
+        return "OK"
+    } catch {
+        Write-Host ("[WEB JUAL][ERROR] Do-WebSell: " + $_.Exception.Message) -ForegroundColor Red
+        return "Error internal dashboard"
     }
 }
 

@@ -513,6 +513,44 @@ while ($listener.IsListening) {
                     }
                 }
             }
+            elseif ($path -eq "/api/sell" -and $req.HttpMethod -eq "POST") {
+                if (-not $isValid) { $respJson = '{"status":"error","message":"Unauthorized"}'; $res.StatusCode = 401 }
+                else {
+                    $profName = Get-DeviceProfile $devs $auth.Substring(7)
+                    if ([string]::IsNullOrWhiteSpace($profName)) {
+                        $respJson = '{"status":"error","message":"Login profil dulu di web sebelum jual"}'
+                        $res.StatusCode = 403
+                    }
+                    else {
+                    $data = $body | ConvertFrom-Json
+                    $ticker = [string]$data.ticker
+                    try { $qty = [int]$data.qty } catch { $qty = 0 }
+
+                    # qty -1 = jual SEMUA lembar yang dimiliki (dicek ulang di dashboard)
+                    if (-not $ticker -or $ticker.Length -gt 10 -or ($qty -ne -1 -and ($qty -lt 1 -or $qty -gt 1000))) {
+                        $respJson = '{"status":"error","message":"Input tidak valid"}'
+                        $res.StatusCode = 400
+                    } else {
+                        $lockFs = Enter-QueueLock
+                        try {
+                            $queue = @()
+                            $qObj = Read-JsonSafe $queuePath $null
+                            if ($null -ne $qObj) { $queue = @(Find-JsonNodesDeep $qObj @('Action','Ticker')) }
+
+
+                            $orderId = [Guid]::NewGuid().ToString("N")
+                            $queue += @{ Id = $orderId; Action = "SELL"; Ticker = $ticker; Qty = $qty; Profile = $profName; Time = [DateTime]::UtcNow.ToString('o') }
+                            Write-JsonSafe $queuePath @($queue) 5 | Out-Null
+
+                            $qtyTxt = "$qty"
+                            if ($qty -eq -1) { $qtyTxt = "SEMUA" }
+                            Write-Log -Tag "JUAL" -Level "OK" -Color Green -Message ("Profil '{0}' menjual {1} lembar {2} (order {3})" -f $profName, $qtyTxt, $ticker, $orderId.Substring(0, 8))
+                            $respJson = @{ status = "ok"; message = "Perintah jual dikirim"; orderId = $orderId } | ConvertTo-Json -Compress
+                        } finally { Exit-QueueLock $lockFs }
+                    }
+                    }
+                }
+            }
             else { $respJson = '{"status":"error","message":"Not Found"}'; $res.StatusCode = 404 }
         }
 
