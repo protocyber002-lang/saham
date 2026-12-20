@@ -142,6 +142,56 @@ function Send-IpoRequest($req) {
     return ([bool]$res)
 }
 
+# Delisting saham IPO pemain: cari semua pemegang lembar dari file profil (read-only).
+function Get-StockHolders([string]$ticker) {
+    $dir = Join-Path $PSScriptRoot "..\Data\profiles"
+    $holders = @()
+    try {
+        if (-not (Test-Path $dir)) { return $holders }
+        foreach ($f in @(Get-ChildItem $dir -Filter "*.json" -File -ErrorAction SilentlyContinue)) {
+            try {
+                $gs = Read-JsonSafe $f.FullName $null
+                if ($null -eq $gs) { continue }
+                $port = Get-EntryField $gs "Portfolio"
+                if ($null -eq $port) { continue }
+                $entry = $null
+                if ($port -is [System.Collections.IDictionary]) {
+                    if ($port.Contains($ticker)) { $entry = $port[$ticker] }
+                } else {
+                    $pp = $port.PSObject.Properties[$ticker]
+                    if ($null -ne $pp) { $entry = $pp.Value }
+                }
+                if ($null -eq $entry) { continue }
+                $sh = Get-EntryField $entry "Shares"
+                $shares = 0.0
+                if ($null -ne $sh) { try { $shares = [double]$sh } catch { } }
+                if ($shares -gt 0) {
+                    $holders += [PSCustomObject]@{ Owner = [System.IO.Path]::GetFileNameWithoutExtension($f.Name); Shares = $shares }
+                }
+            } catch { }
+        }
+    } catch { }
+    return $holders
+}
+
+# Kirim permintaan delisting ke antrian stock_requests.json (ME satu-satunya eksekutor).
+function Send-DelistRequest($req) {
+    $entry = [PSCustomObject]@{
+        Action  = "DelistStock"
+        Ticker  = (([string]$req.Ticker).ToUpper())
+        Profile = [string]$req.Profile
+    }
+    $res = Invoke-WithFileLock -Path "$Global:StockRequestsPath.lock" -TimeoutMs 2000 -ScriptBlock {
+        $list = Read-JsonSafe $Global:StockRequestsPath @()
+        if ($null -eq $list) { $list = @() }
+        $list = @($list) + @($entry)
+        if ($list.Count -gt 50) { $list = @($list | Select-Object -Last 50) }
+        return (Write-JsonSafe $Global:StockRequestsPath @($list) 5)
+    }
+    if ($null -eq $res) { return $false }
+    return ([bool]$res)
+}
+
 function Send-DividendPool([string]$ticker, [double]$nominal) {
     $entry = [PSCustomObject]@{ Ticker = $ticker; Nominal = [Math]::Round($nominal, 2) }
     $res = Invoke-WithFileLock -Path "$Global:DivPoolPath.lock" -TimeoutMs 2000 -ScriptBlock {
@@ -290,7 +340,11 @@ function Process-IpoRequests($stocks) {
             $hasIpo = $false
             foreach ($c in $companies) {
                 $op = $c.PSObject.Properties['Owner']
-                if ($null -ne $op -and [string]$op.Value -ieq $prof) { $hasIpo = $true; break }
+                if ($null -eq $op -or [string]$op.Value -ine $prof) { continue }
+                # perusahaan yang sudah Delisted tidak menghalangi IPO baru
+                $stC = $c.PSObject.Properties['Status']
+                if ($null -ne $stC -and ([string]$stC.Value) -ne "AKTIF") { continue }
+                $hasIpo = $true; break
             }
             if ($hasIpo) { Write-SeLog ("[SAHAM][WARN] IPO {0} ditolak: {1} sudah punya perusahaan (1 IPO per profil)" -f $ticker, $prof); continue }
             $out += @{
@@ -378,8 +432,71 @@ function Process-AdminStockRequests($stocks) {
                     Add-SeAnnouncement ("Saham {0} berganti nama: {1} -> {2}" -f $ticker, $oldName, $newName)
                 }
             }
+            elseif ($act -eq "DelistStock") {
+                # Delisting saham IPO pemain: pemegang lembar dikompensasi di harga terakhir
+                # lewat antrian payout (Jenis=Delist), lalu saham ditarik dari pasar.
+                $profReq = ""
+                $prP = $r.PSObject.Properties['Profile']
+                if ($null -ne $prP) { $profReq = [string]$prP.Value }
+                if ($ticker -eq "") { continue }
+                $idxS = -1
+                for ($i = 0; $i -lt $out.Count; $i++) { if ([string]$out[$i].Ticker -eq $ticker) { $idxS = $i; break } }
+                if ($idxS -lt 0) { Write-SeLog ("[SAHAM][WARN] Delist {0} ditolak: saham tidak ada di pasar" -f $ticker); continue }
+                $sD = $out[$idxS]
+                if (-not $sD.ContainsKey('IsPlayer') -or -not $sD.IsPlayer) { Write-SeLog ("[SAHAM][WARN] Delist {0} ditolak: bukan saham IPO pemain (saham non-pemain dihapus via vote)" -f $ticker); continue }
+                $ownerD = ""
+                if ($sD.ContainsKey('Owner')) { $ownerD = [string]$sD.Owner }
+                if ($ownerD -eq "") { Write-SeLog ("[SAHAM][WARN] Delist {0} ditolak: saham pemain tanpa pemilik" -f $ticker); continue }
+                if ($profReq -ne "" -and $profReq -ine $ownerD) { Write-SeLog ("[SAHAM][WARN] Delist {0} ditolak: {1} bukan pemilik (pemilik = {2})" -f $ticker, $profReq, $ownerD); continue }
+                $lastPx = 0.0
+                try { $lastPx = [double]$sD.Price } catch { }
+                if ($lastPx -le 0) { Write-SeLog ("[SAHAM][WARN] Delist {0} ditolak: harga terakhir tidak valid" -f $ticker); continue }
+                $holders = @(Get-StockHolders $ticker)
+                $script:SeDelistHolders = $holders
+                $script:SeDelistTicker = $ticker
+                $script:SeDelistPrice = $lastPx
+                $paid = Invoke-WithFileLock -Path "$Global:DivPayoutsPath.lock" -TimeoutMs 2000 -ScriptBlock {
+                    $list = Read-JsonSafe $Global:DivPayoutsPath @()
+                    if ($null -eq $list) { $list = @() }
+                    foreach ($h in $script:SeDelistHolders) {
+                        $nomD = [Math]::Round([double]$h.Shares * $script:SeDelistPrice, 2)
+                        if ($nomD -le 0) { continue }
+                        $list += [PSCustomObject]@{
+                            Id = [Guid]::NewGuid().ToString("N")
+                            Owner = [string]$h.Owner; Ticker = [string]$script:SeDelistTicker
+                            Nominal = $nomD
+                            Time = [DateTime]::UtcNow.ToString('o'); Status = "Menunggu"
+                            Jenis = "Delist"
+                        }
+                    }
+                    if (@($list).Count -gt 200) { $list = @($list | Select-Object -Last 200) }
+                    if (Write-JsonSafe $Global:DivPayoutsPath @($list) 5) {
+                        Mirror-SeDivPayouts @($list)
+                        return $true
+                    }
+                    return $false
+                }
+                if (-not $paid) { Write-SeLog ("[SAHAM][WARN] Delist {0} ditunda: gagal menulis antrian payout kompensasi" -f $ticker); continue }
+                $newOut = @()
+                for ($i = 0; $i -lt $out.Count; $i++) { if ($i -ne $idxS) { $newOut += $out[$i] } }
+                $out = $newOut
+                $changed = $true
+                if ($companies.Count -eq 0) { $companies = @(Get-Companies) }
+                foreach ($c in $companies) {
+                    if ([string]$c.Ticker -eq $ticker) {
+                        $c | Add-Member -MemberType NoteProperty -Name Status -Value "Delisted" -Force
+                        break
+                    }
+                }
+                $totalComp = 0.0
+                foreach ($h in $holders) { $totalComp += [Math]::Round([double]$h.Shares * $lastPx, 2) }
+                $aktor = "Admin"
+                if ($profReq -ne "") { $aktor = $profReq }
+                Write-SeLog ("[SAHAM] Delisting {0} ({1}) oleh {2} - {3} pemegang dikompensasi Rp {4:N0} di harga terakhir" -f $ticker, [string]$sD.Name, $aktor, $holders.Count, $totalComp)
+                Add-SeAnnouncement ("Saham {0} ({1}) delisting oleh {2} - pemegang lembar dikompensasi otomatis di harga terakhir Rp {3:N0}" -f $ticker, [string]$sD.Name, $aktor, $totalComp)
+            }
         }
-        if ($changed) { Write-JsonSafe $Global:CompaniesPath @($companies) 5 | Out-Null }
+        if ($changed -and @($companies).Count -gt 0) { Write-JsonSafe $Global:CompaniesPath @($companies) 5 | Out-Null }
         Write-JsonSafe $Global:StockRequestsPath @() 5 | Out-Null
         return $out
     } catch { return $stocks }

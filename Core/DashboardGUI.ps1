@@ -1479,6 +1479,33 @@ $btnIpoTab.Margin = New-Object System.Windows.Forms.Padding(4, 6, 4, 2)
 $flowIpoTop.Controls.Add($btnIpoTab)
 $btnIpoTab.Add_Click({ Start-IpoDialog })
 
+$btnIpoDelist = Create-FlowButton "Delisting" $ColorDanger
+$btnIpoDelist.Size = New-Object System.Drawing.Size(120, 34)
+$btnIpoDelist.Margin = New-Object System.Windows.Forms.Padding(4, 6, 4, 2)
+$flowIpoTop.Controls.Add($btnIpoDelist)
+$btnIpoDelist.Add_Click({
+    try {
+        if ($Global:ActiveProfileName -eq "") { return }
+        $tkD = ""
+        foreach ($c in @(Get-Companies)) {
+            $opD = $c.PSObject.Properties['Owner']
+            if ($null -eq $opD -or ([string]$opD.Value) -ine $Global:ActiveProfileName) { continue }
+            $stD = $c.PSObject.Properties['Status']
+            if ($null -ne $stD -and ([string]$stD.Value) -ne "AKTIF") { continue }
+            $tkD = [string]$c.Ticker
+            break
+        }
+        if ($tkD -eq "") { [void][System.Windows.Forms.MessageBox]::Show("Profil ini tidak punya saham IPO aktif yang bisa di-delisting."); return }
+        $ansD = [System.Windows.Forms.MessageBox]::Show(("Delisting saham " + $tkD + "?" + [Environment]::NewLine + "Semua pemegang lembar dikompensasi otomatis di harga terakhir, saham hilang dari pasar, dan profil bisa IPO lagi (ticker lain)."), ("Konfirmasi Delisting " + $tkD), [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
+        if ($ansD -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+        if (Send-DelistRequest (@{ Profile = $Global:ActiveProfileName; Ticker = $tkD })) {
+            [void][System.Windows.Forms.MessageBox]::Show(("Permintaan delisting " + $tkD + " dikirim - MarketEngine memprosesnya dalam beberapa detik. Kompensasi pemegang lembar masuk ke profil masing-masing (kategori Delisting)."))
+        } else {
+            [void][System.Windows.Forms.MessageBox]::Show("Gagal menulis antrian permintaan (stock_requests.json). Coba lagi.")
+        }
+    } catch { }
+})
+
 $lblIpoHint = New-Object System.Windows.Forms.Label
 $lblIpoHint.Text = "Hanya menampilkan saham IPO milik profil yang login."
 $lblIpoHint.ForeColor = [System.Drawing.Color]::Gray
@@ -5406,14 +5433,29 @@ function Process-DividendPayout {
                 $nom = 0.0
                 $nP = $p.PSObject.Properties['Nominal']
                 if ($null -ne $nP) { try { $nom = [double]$nP.Value } catch { $nom = 0.0 } }
-                Add-PlayerMoney $nom "Dividen" ("payout dividen saham")
-                Add-WorkStat 'DividenIncome' $nom
-                $p | Add-Member -MemberType NoteProperty -Name Status -Value "Lunas" -Force
-                $changed = $true
                 $tk = ""
                 $tP = $p.PSObject.Properties['Ticker']
                 if ($null -ne $tP) { $tk = [string]$tP.Value }
-                Write-Host ("[SAHAM] Dividen Rp {0:N0} dari {1} masuk ke profil {2}" -f $nom, $tk, $Global:ActiveProfileName) -ForegroundColor Green
+                $jenis = ""
+                $jP = $p.PSObject.Properties['Jenis']
+                if ($null -ne $jP) { $jenis = [string]$jP.Value }
+                if ($jenis -eq "Delist") {
+                    # kompensasi delisting: bayar di harga terakhir + hapus lembar dari portfolio
+                    Add-PlayerMoney $nom "Delisting" ("kompensasi delisting saham " + $tk)
+                    try {
+                        if ($null -ne $Global:GameState.PSObject.Properties['Portfolio']) {
+                            $ppD = $Global:GameState.Portfolio.PSObject.Properties[$tk]
+                            if ($null -ne $ppD) { $Global:GameState.Portfolio.PSObject.Properties.Remove($tk) }
+                        }
+                    } catch { }
+                    Write-Host ("[SAHAM] Kompensasi delisting Rp {0:N0} dari {1} masuk ke profil {2}" -f $nom, $tk, $Global:ActiveProfileName) -ForegroundColor Green
+                } else {
+                    Add-PlayerMoney $nom "Dividen" ("payout dividen saham")
+                    Add-WorkStat 'DividenIncome' $nom
+                    Write-Host ("[SAHAM] Dividen Rp {0:N0} dari {1} masuk ke profil {2}" -f $nom, $tk, $Global:ActiveProfileName) -ForegroundColor Green
+                }
+                $p | Add-Member -MemberType NoteProperty -Name Status -Value "Lunas" -Force
+                $changed = $true
             }
             if ($changed) {
                 $saved = Save-DividendPayouts $fresh

@@ -402,8 +402,17 @@ foreach ($g in $GroupDefs) {
         $btnRenameStock.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
         $page.Controls.Add($btnRenameStock)
 
+        $btnDelistStock = New-Object System.Windows.Forms.Button
+        $btnDelistStock.Text = "Delist Terpilih"
+        $btnDelistStock.Location = New-Object System.Drawing.Point(465, 178)
+        $btnDelistStock.Size = New-Object System.Drawing.Size(140, 30)
+        $btnDelistStock.BackColor = $ColorWarn
+        $btnDelistStock.ForeColor = [System.Drawing.Color]::Black
+        $btnDelistStock.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+        $page.Controls.Add($btnDelistStock)
+
         $lblDelRule = New-Object System.Windows.Forms.Label
-        $lblDelRule.Text = "Saham dihapus otomatis jika 51% semua profil memintanya\r\n(tombol 'Minta Hapus' di web, wajib login profil)."
+        $lblDelRule.Text = "Saham dihapus otomatis jika 51% semua profil memintanya\r\n(tombol 'Minta Hapus' di web, wajib login profil).\r\nSaham IPO pemain imun vote - delisting lewat tombol Delisting\r\n(di sini / tab IPO Dashboard, kompensasi pemegang otomatis)."
         $lblDelRule.Font = New-Object System.Drawing.Font("Segoe UI", 8)
         $lblDelRule.ForeColor = [System.Drawing.Color]::Gray
         $lblDelRule.Location = New-Object System.Drawing.Point(315, 225)
@@ -715,6 +724,37 @@ $btnRenameStock.Add_Click({
     } else {
         Update-StockTabUI
         [void][System.Windows.Forms.MessageBox]::Show("Permintaan tercatat, menunggu MarketEngine memproses (pastikan MarketEngine berjalan). Buka lagi tab ini untuk cek.")
+    }
+})
+
+# Tunggu MarketEngine menghapus saham hasil delisting: polling sampai ticker tidak ada lagi
+function Wait-AdminStockGone([string]$ticker, [int]$maxTries = 20) {
+    for ($tryI = 0; $tryI -lt $maxTries; $tryI++) {
+        Start-Sleep -Milliseconds 500
+        $found = $false
+        foreach ($s in (Read-AdminStocksRaw)) { if ([string]$s.Ticker -eq $ticker) { $found = $true; break } }
+        if (-not $found) { return $true }
+    }
+    return $false
+}
+
+$btnDelistStock.Add_Click({
+    $sel = $lstStocks.SelectedItem
+    if (-not $sel) { [void][System.Windows.Forms.MessageBox]::Show("Pilih saham dulu di daftar."); return }
+    $ticker = ([string]$sel).Split(" ")[0]
+    $ans = [System.Windows.Forms.MessageBox]::Show(("Delisting saham " + $ticker + "?" + [Environment]::NewLine + "Semua pemegang lembar dikompensasi otomatis di harga terakhir via MarketEngine."), ("Konfirmasi Delisting " + $ticker), [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
+    if ($ans -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+    $req = @{ Action = "DelistStock"; Ticker = $ticker; Profile = ""; RequestedAt = [DateTime]::UtcNow.ToString("o") }
+    if (-not (Save-AdminStockRequest $req)) {
+        [void][System.Windows.Forms.MessageBox]::Show("Gagal menulis stock_requests.json (file mungkin terkunci; coba lagi).")
+        return
+    }
+    $applied = Wait-AdminStockGone $ticker
+    Update-StockTabUI
+    if ($applied) {
+        [void][System.Windows.Forms.MessageBox]::Show(("Saham " + $ticker + " sudah di-delisting. Kompensasi pemegang lembar masuk ke profil masing-masing (kategori Delisting)."))
+    } else {
+        [void][System.Windows.Forms.MessageBox]::Show(("Permintaan tercatat, menunggu MarketEngine memproses (pastikan MarketEngine berjalan). Saham non-pemain ditolak - gunakan vote hapus."))
     }
 })
 
