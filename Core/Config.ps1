@@ -102,6 +102,9 @@ $Global:Config = @{
     PasarRumah_PeluangBeliDiskon = 0.5    # peluang pembeli random per jam saat diskon maks
     PasarRumah_PeluangBeliPenuh  = 0.05   # peluang pembeli random per jam di harga penuh
     PasarRumah_PajakJualPersen   = 10.0   # pajak jual lewat pasar (%)
+    PasarRumah_NpcListingPerJam  = 1.0    # jumlah rumah baru yg dipasang NPC penjual per jam pasar
+    PasarRumah_NpcMaxListings    = 3.0    # maksimal listing NPC aktif (DIJUAL) di pasar
+    PasarRumah_NpcMarkupPersen   = 20.0   # markup harga NPC di atas nilai rumah (%)
 
     # --- EKONOMI SAHAM (Fase C-1) ---
     Saham_BiasWindowSec      = 900.0   # jendela trade utk bias tren (detik)
