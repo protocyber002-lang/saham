@@ -264,6 +264,7 @@ Write-Host " Log lengkap: $logPath" -ForegroundColor Cyan
 Write-Host " Hentikan dengan Ctrl+C atau tutup jendela ini." -ForegroundColor Cyan
 Write-Host "==============================================================" -ForegroundColor Cyan
 $script:MeTick = 0
+$script:MeHistRetentionLast = $null
 try {
 while ($true) {
     try {
@@ -393,6 +394,15 @@ while ($true) {
         Write-Log ("[ME] Heartbeat: {0} tick - {1} saham terpantau" -f $script:MeTick, @($stocks).Count)
         # Pemeliharaan WAL SQLite: peringatan di log bila game.db-wal membengkak (checkpoint gagal karena pembaca aktif)
         try { $walWarn = Invoke-DbWalMaintenance; if ($walWarn) { Write-Log ("[ME] DB: " + $walWarn) } } catch { }
+        # Fase 3b: retensi stock_history (hapus candle > 3 hari) - cek tiap heartbeat, jalan maks 1 jam sekali
+        try {
+            $nowR = [DateTime]::UtcNow
+            if (($null -eq $script:MeHistRetentionLast) -or (($nowR - $script:MeHistRetentionLast).TotalHours -ge 1.0)) {
+                $script:MeHistRetentionLast = $nowR
+                $del = Invoke-SeHistoryRetention -KeepDays 3
+                if ($del -gt 0) { Write-Log ("[ME] DB: retensi stock_history hapus {0} baris (> 3 hari)" -f $del) }
+            }
+        } catch { }
     }
     Start-Sleep -Seconds 1
 }

@@ -2,8 +2,20 @@
 # Prinsip: JSON tetap SUMBER KEBENARAN. SQLite = cermin/duplikat tulisan saja.
 #   - Semua fungsi mirror WAJIB silent-fail: DB bermasalah -> game lanjut JSON-only.
 #   - Meja uji: Tests\Smoke-Db.ps1 (fondasi) - tabel di sini dibuat otomatis saat koneksi pertama.
-# Cakupan Fase 1: announcements (ME + AdminGUI), trades (Send-TradeLog).
-#   dividends_payouts/receipts (antrean berstatus) = Fase 3.
+# Cakupan: Fase 1 announcements (ME + AdminGUI) + trades (Send-TradeLog); Fase 2 stock_history;
+#   Fase 3a ledger (native); Fase 3b cermin dividends_payouts + receipts (antrean berstatus).
+
+# Ambil nilai field dari entry JSON (hashtable ATAU PSCustomObject). $null bila tidak ada.
+function Get-EntryField {
+    param($Obj, [string]$Name)
+    if ($null -eq $Obj) { return $null }
+    try {
+        if ($Obj -is [System.Collections.IDictionary]) { return $Obj[$Name] }
+        $p = $Obj.PSObject.Properties[$Name]
+        if ($null -eq $p) { return $null }
+        return $p.Value
+    } catch { return $null }
+}
 
 $Global:GameDbPath = Join-Path $PSScriptRoot "..\Data\game.db"
 $script:GameDb = $null
@@ -36,6 +48,16 @@ function Get-GameDb {
         $existingV3 = Invoke-DbScalar -Connection $db -Sql "SELECT COUNT(*) FROM schema_migrations WHERE version = 3;"
         if ([int]$existingV3 -eq 0) {
             $null = Invoke-DbExec -Connection $db -Sql "INSERT INTO schema_migrations (version, AppliedAt) VALUES (3, @applied);" -Params @{ applied = [DateTime]::UtcNow.ToString("o") }
+        }
+        # Fase 3b: cermin antrean berstatus - dividend_payouts.json & receipts.json.
+        # PK Id -> INSERT OR REPLACE idempotent (status "Menunggu" -> "Lunas" tertimpa aman saat kirim ulang).
+        $null = Invoke-DbExec -Connection $db -Sql "CREATE TABLE IF NOT EXISTS dividend_payouts (Id TEXT PRIMARY KEY, Owner TEXT, Ticker TEXT, Nominal REAL, Time TEXT, Status TEXT);"
+        $null = Invoke-DbExec -Connection $db -Sql "CREATE INDEX IF NOT EXISTS idx_divpayouts_status ON dividend_payouts (Status, Time);"
+        $null = Invoke-DbExec -Connection $db -Sql "CREATE TABLE IF NOT EXISTS receipts (Id TEXT PRIMARY KEY, Status TEXT, Message TEXT, Time TEXT);"
+        $null = Invoke-DbExec -Connection $db -Sql "CREATE INDEX IF NOT EXISTS idx_receipts_time ON receipts (Time);"
+        $existingV4 = Invoke-DbScalar -Connection $db -Sql "SELECT COUNT(*) FROM schema_migrations WHERE version = 4;"
+        if ([int]$existingV4 -eq 0) {
+            $null = Invoke-DbExec -Connection $db -Sql "INSERT INTO schema_migrations (version, AppliedAt) VALUES (4, @applied);" -Params @{ applied = [DateTime]::UtcNow.ToString("o") }
         }
         $script:GameDb = $db
         return $db
@@ -104,6 +126,80 @@ function Mirror-SeCandles {
             }
         }
     } catch { }
+}
+
+# Fase 3b: cermin antrean dividen (dividend_payouts.json). Batch 1 transaksi, INSERT OR REPLACE per Id
+# (idempotent - status ter-update saat dikirim ulang). Silent-fail - JSON tetap sumber kebenaran.
+function Mirror-SeDivPayouts {
+    param($List)
+    try {
+        $db = Get-GameDb
+        if ($null -eq $db) { return }
+        if ($null -eq $List) { return }
+        $items = @($List)
+        if ($items.Count -eq 0) { return }
+        $null = Invoke-DbTransaction -Connection $db -Body {
+            param($txDb)
+            foreach ($p in $items) {
+                if ($null -eq $p) { continue }
+                $id = [string](Get-EntryField $p "Id")
+                if ($id -eq "") { continue }
+                $nom = 0.0
+                try { $nomVal = Get-EntryField $p "Nominal"; if ($null -ne $nomVal) { $nom = [double]$nomVal } } catch { $nom = 0.0 }
+                $null = Invoke-DbExec -Connection $txDb -Sql "INSERT OR REPLACE INTO dividend_payouts (Id, Owner, Ticker, Nominal, Time, Status) VALUES (@id, @owner, @tk, @nom, @tm, @st);" -Params @{
+                    id    = $id
+                    owner = [string](Get-EntryField $p "Owner")
+                    tk    = [string](Get-EntryField $p "Ticker")
+                    nom   = $nom
+                    tm    = [string](Get-EntryField $p "Time")
+                    st    = [string](Get-EntryField $p "Status")
+                }
+            }
+        }
+    } catch { }
+}
+
+# Fase 3b: cermin kuitansi beli web (receipts.json). Batch 1 transaksi, INSERT OR REPLACE per Id.
+# Silent-fail - JSON tetap sumber kebenaran.
+function Mirror-SeReceipts {
+    param($List)
+    try {
+        $db = Get-GameDb
+        if ($null -eq $db) { return }
+        if ($null -eq $List) { return }
+        $items = @($List)
+        if ($items.Count -eq 0) { return }
+        $null = Invoke-DbTransaction -Connection $db -Body {
+            param($txDb)
+            foreach ($r in $items) {
+                if ($null -eq $r) { continue }
+                $id = [string](Get-EntryField $r "Id")
+                if ($id -eq "") { continue }
+                $null = Invoke-DbExec -Connection $txDb -Sql "INSERT OR REPLACE INTO receipts (Id, Status, Message, Time) VALUES (@id, @st, @msg, @tm);" -Params @{
+                    id  = $id
+                    st  = [string](Get-EntryField $r "Status")
+                    msg = [string](Get-EntryField $r "Message")
+                    tm  = [string](Get-EntryField $r "Time")
+                }
+            }
+        }
+    } catch { }
+}
+
+# Fase 3b: retensi stock_history - hapus candle lebih tua dari KeepDays hari.
+# TimeIso berisi ISO dgn offset (+07:00); julianday() SQLite menormalkan offset -> perbandingan UTC aman.
+# Return: jumlah baris terhapus, atau -1 bila DB tidak tersedia/error. Silent-fail.
+function Invoke-SeHistoryRetention {
+    param([int]$KeepDays = 3, $Connection = $null)
+    try {
+        if ($KeepDays -lt 1) { $KeepDays = 1 }
+        $db = $Connection
+        if ($null -eq $db) { $db = Get-GameDb }
+        if ($null -eq $db) { return -1 }
+        $cut = [DateTime]::UtcNow.AddDays(-1.0 * $KeepDays).ToString("o")
+        $n = Invoke-DbExec -Connection $db -Sql "DELETE FROM stock_history WHERE julianday(TimeIso) < julianday(@cut);" -Params @{ cut = $cut }
+        return [int]$n
+    } catch { return -1 }
 }
 
 # ===== BUKU BESAR (ledger) - Fase 3a, native SQLite =====

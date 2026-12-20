@@ -1,7 +1,7 @@
 # Smoke-DataStore.ps1 - Uji cermin SQLite Fase 1 (DataStore) di mesin nyata.
 # Jalankan di Windows PowerShell 5.1 (utama):
 #   powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Smoke-DataStore.ps1
-# Harus keluar: SMOKE RESULT: 8/8 PASS (exit code 0).
+# Harus keluar: SMOKE RESULT: 17/17 PASS (exit code 0).
 # Catatan: uji ini pakai Data\game.db yang ASLI (bukan menghapusnya) - hanya INSERT baris uji.
 
 $ErrorActionPreference = 'Stop'
@@ -80,6 +80,77 @@ $sum = @(Get-LedgerSummary)
 $sumMasuk = @($sum | Where-Object { $_.Category -eq 'SMOKE_Masuk' -and $_.Direction -eq 'MASUK' })
 $sumKeluar = @($sum | Where-Object { $_.Category -eq 'SMOKE_Keluar' -and $_.Direction -eq 'KELUAR' })
 Check "9b. Neraca: ringkasan per kategori (masuk Rp 500rb, keluar Rp 150rb)" ($sumMasuk.Count -eq 1 -and [double]$sumMasuk[0].Total -eq 500000.0 -and $sumKeluar.Count -eq 1 -and [double]$sumKeluar[0].Total -eq 150000.0)
+
+# 10. Cermin antrean dividen (Fase 3b): 2 payout masuk + baca balik
+$stampD = [DateTime]::UtcNow.ToString("o")
+$idA = "smoke-div-aaa"
+$idB = "smoke-div-bbb"
+$pays = @(
+    [PSCustomObject]@{ Id = $idA; Owner = "smoke-profil"; Ticker = "SMOKE"; Nominal = 250000.0; Time = $stampD; Status = "Menunggu" },
+    [PSCustomObject]@{ Id = $idB; Owner = "smoke-profil"; Ticker = "SMOKE"; Nominal = 75000.0; Time = $stampD; Status = "Menunggu" }
+)
+Mirror-SeDivPayouts $pays
+$dp = @(Invoke-DbQuery -Connection $db -Sql "SELECT Id, Owner, Ticker, Nominal, Status FROM dividend_payouts WHERE Id LIKE 'smoke-div-%' ORDER BY Id;")
+Check "10. Mirror-SeDivPayouts: 2 payout masuk" ($dp.Count -eq 2 -and [double]$dp[0].Nominal -eq 250000.0)
+
+# 10b. Idempotent + update status: kirim ulang dgn Status Lunas -> tetap 2 baris, status berubah
+$pays[0].Status = "Lunas"
+Mirror-SeDivPayouts $pays
+$dp2 = @(Invoke-DbQuery -Connection $db -Sql "SELECT Id, Status FROM dividend_payouts WHERE Id = @id;" -Params @{ id = $idA })
+Check "10b. Kirim ulang payout idempotent + status Lunas tertimpa" ($dp2.Count -eq 1 -and [string]$dp2[0].Status -eq "Lunas")
+
+# 11. Cermin kuitansi (Fase 3b): 2 receipt masuk (entry bentuk hashtable, seperti Add-Receipt)
+$recs = @(
+    @{ Id = "smoke-rcp-1"; Status = "Executed"; Message = "uji kuitansi 1"; Time = $stampD },
+    @{ Id = "smoke-rcp-2"; Status = "Held"; Message = "uji kuitansi 2"; Time = $stampD }
+)
+Mirror-SeReceipts $recs
+$rc = @(Invoke-DbQuery -Connection $db -Sql "SELECT Id, Status FROM receipts WHERE Id LIKE 'smoke-rcp-%' ORDER BY Id;")
+Check "11. Mirror-SeReceipts (hashtable): 2 receipt masuk" ($rc.Count -eq 2)
+
+# 11b. Idempotent + update status receipt
+$recs[1].Status = "Executed"
+Mirror-SeReceipts $recs
+$rcN = [int](Invoke-DbScalar -Connection $db -Sql "SELECT COUNT(*) FROM receipts WHERE Id LIKE 'smoke-rcp-%';")
+$st2 = [string](Invoke-DbScalar -Connection $db -Sql "SELECT Status FROM receipts WHERE Id = 'smoke-rcp-2';")
+Check "11b. Kirim ulang receipt idempotent (tetap $rcN baris, status ter-update)" ($rcN -eq 2 -and $st2 -eq "Executed")
+
+# 12. Retensi stock_history (Fase 3b): DB uji TERPISAH - baris lama (>3 hari) terhapus, baru tetap
+$retDb = $null
+try {
+    $retPath = Join-Path $repoRoot "Data\sqlite_smoke_retention.db"
+    foreach ($extra in @("$retPath-wal", "$retPath-shm")) { if (Test-Path $extra) { Remove-Item $extra -Force -ErrorAction SilentlyContinue } }
+    if (Test-Path $retPath) { Remove-Item $retPath -Force -ErrorAction SilentlyContinue }
+    $retDb = Open-Db -Path $retPath
+    $null = Invoke-DbExec -Connection $retDb -Sql "CREATE TABLE stock_history (Ticker TEXT NOT NULL, MinuteKey TEXT NOT NULL, TimeIso TEXT NOT NULL, O REAL NOT NULL, H REAL NOT NULL, L REAL NOT NULL, C REAL NOT NULL, PRIMARY KEY (Ticker, MinuteKey));"
+    $oldIso = [DateTime]::UtcNow.AddDays(-5).ToString("o")
+    $newIso = [DateTime]::UtcNow.ToString("o")
+    $null = Invoke-DbExec -Connection $retDb -Sql "INSERT INTO stock_history (Ticker, MinuteKey, TimeIso, O, H, L, C) VALUES ('SMOKERET', 'old', @t, 1, 1, 1, 1);" -Params @{ t = $oldIso }
+    $null = Invoke-DbExec -Connection $retDb -Sql "INSERT INTO stock_history (Ticker, MinuteKey, TimeIso, O, H, L, C) VALUES ('SMOKERET', 'new', @t, 1, 1, 1, 1);" -Params @{ t = $newIso }
+    $del = Invoke-SeHistoryRetention -KeepDays 3 -Connection $retDb
+    $left = [int](Invoke-DbScalar -Connection $retDb -Sql "SELECT COUNT(*) FROM stock_history WHERE Ticker = 'SMOKERET';")
+    Check "12. Retensi: baris >3 hari terhapus ($del), baris baru tersisa ($left)" ($del -eq 1 -and $left -eq 1)
+    Close-Db -Connection $retDb
+    $retDb = $null
+    if (Test-Path $retPath) { Remove-Item $retPath -Force -ErrorAction SilentlyContinue }
+    foreach ($extra in @("$retPath-wal", "$retPath-shm")) { if (Test-Path $extra) { Remove-Item $extra -Force -ErrorAction SilentlyContinue } }
+} catch {
+    Check ("12. Retensi - GAGAL: " + $_.Exception.Message) $false
+    if ($null -ne $retDb) { try { Close-Db -Connection $retDb } catch { } }
+}
+
+# 13. Ketahanan: mirror list kosong / $null tidak melempar error (silent-fail)
+$safe = $true
+try {
+    Mirror-SeDivPayouts $null
+    Mirror-SeDivPayouts @()
+    Mirror-SeReceipts $null
+    Mirror-SeReceipts @()
+    # koneksi dummy -> Invoke-DbExec melempar -> tertangani -> return -1 (game.db asli TIDAK disentuh)
+    $delFail = Invoke-SeHistoryRetention -KeepDays 3 -Connection (New-Object PSObject)
+    if ($delFail -ne -1) { $safe = $false }
+} catch { $safe = $false }
+Check "13. Mirror kosong/null + retensi koneksi rusak silent-fail (return -1)" $safe
 
 Close-GameDb
 Write-Host ""
