@@ -154,8 +154,11 @@ function Load-MarketData {
             if ($null -ne $s.TrendTimeLeft) { $trendTime = [int]$s.TrendTimeLeft }
 
             $hist = @()
-            if ($null -ne $s.History) {
-                foreach ($h in $s.History) {
+            # StrictMode 2.0: akses properti yang tidak ada melempar error.
+            # stocks.json ringan (Fase 4) tidak punya History -> pakai PSObject.Properties.
+            $hProp = $s.PSObject.Properties['History']
+            if ($null -ne $hProp -and $null -ne $hProp.Value) {
+                foreach ($h in @($hProp.Value)) {
                     if ($h -is [string] -or $h -is [double] -or $h -is [int]) {
                         $v = [double]$h
                         $hist += @{ Time = [DateTime]::Now; O = $v; H = $v; L = $v; C = $v; Price = $v }
