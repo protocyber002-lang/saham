@@ -33,7 +33,24 @@ try {
     $listener.Prefixes.Add("http://+:$port/")
     $listener.Start()
 } catch {
-    Write-Log -Tag "SERVER" -Level "ERROR" -Message "Gagal membuka port 9000. Pastikan tidak ada aplikasi lain yang memakainya."
+    # Sejak PR #140 server web TERGABUNG di dalam proses MarketEngine (thread
+    # runspace). Port 9000 terpakai hampir selalu berarti ME sedang berjalan -
+    # Server.ps1 tidak perlu (dan tidak seharusnya) dijalankan terpisah lagi.
+    $hint = "Gagal membuka port 9000. Kemungkinan Market Engine (server web tergabung) sedang berjalan - cukup jalankan ME (Core\MarketEngine.ps1) atau Restart Center; Server.ps1 tidak perlu dijalankan terpisah lagi."
+    $meLock = Join-Path $root "Data\market_engine.lock"
+    if (Test-Path $meLock) {
+        $mePid = 0
+        $raw = ""
+        try { $raw = [System.IO.File]::ReadAllText($meLock, [System.Text.Encoding]::UTF8).Trim() } catch {}
+        if ($raw -and [int]::TryParse(($raw -split '\|')[0], [ref]$mePid) -and $mePid -gt 0) {
+            $alive = $null
+            try { $alive = Get-Process -Id $mePid -ErrorAction SilentlyContinue } catch {}
+            if ($null -ne $alive) {
+                $hint = "Gagal membuka port 9000: sudah dipakai Market Engine (server web tergabung, PID $mePid). Server.ps1 tidak perlu dijalankan terpisah lagi - cukup jalankan ME atau Restart Center."
+            }
+        }
+    }
+    Write-Log -Tag "SERVER" -Level "ERROR" -Message $hint
     return
 }
 
