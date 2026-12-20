@@ -247,10 +247,11 @@ function Get-InstancesFor([string]$key, [string]$scriptRel, [object[]]$procs = $
         }
         $valid.Add($p)
     }
-    return @($valid)
+    return $valid.ToArray()
 }
 
 function Start-ComponentScript([string]$scriptRel, [string[]]$extraArgs = @(), [string]$windowMode = "Normal") {
+    if ([string]::IsNullOrEmpty($scriptRel)) { Write-ReloadLog "START dilewati: nama script kosong"; return }
     $full = Join-Path $Global:RootPath $scriptRel
     $procArgs = @("-ExecutionPolicy", "Bypass", "-File", $full) + $extraArgs
     if ($windowMode -eq "Hidden") { $procArgs = @("-WindowStyle", "Hidden") + $procArgs }
@@ -359,7 +360,11 @@ function Wait-InstancesExit([int[]]$pids, [int]$timeoutSec) {
 }
 
 function Start-DashboardInstances {
-    $c = $script:Components[4]
+    # Cari berdasarkan KEY (bukan indeks) - urutan Components berubah saat "Server"
+    # digabung ke MarketEngine (PR #140) sehingga indeks lama [4] menunjuk TUI.
+    $c = $null
+    foreach ($cc in $script:Components) { if ($cc.Key -eq "DashboardGUI") { $c = $cc; break } }
+    if ($null -eq $c) { Write-ReloadLog "START DashboardGUI dilewati: definisi komponen tidak ditemukan"; return }
     $sel = @($clbProfiles.CheckedItems)
     if ($sel.Count -eq 0) {
         Start-ComponentScript $c.Script @() "Hidden"
@@ -561,7 +566,7 @@ foreach ($g in $script:DisplayGroups) {
         }
         Update-Status
         Schedule-StatusRefresh
-        } catch { Write-ReloadLog ("ERROR matikan grup: " + $_.Exception.Message) }
+        } catch { Write-ReloadLog ("ERROR matikan grup: " + $_.Exception.Message + " | " + $_.InvocationInfo.PositionMessage) }
     }.GetNewClosure())
     $form.Controls.Add($btnStop)
 
@@ -608,7 +613,7 @@ foreach ($g in $script:DisplayGroups) {
         }
         Update-Status
         Schedule-StatusRefresh
-        } catch { Write-ReloadLog ("ERROR restart grup: " + $_.Exception.Message) }
+        } catch { Write-ReloadLog ("ERROR restart grup: " + $_.Exception.Message + " | " + $_.InvocationInfo.PositionMessage) }
     }.GetNewClosure())
     $form.Controls.Add($btn)
 
@@ -697,7 +702,7 @@ $btnKillAll.Add_Click({
     Write-ReloadLog "=== MATIKAN SEMUA (aman) selesai ==="
     Update-Status
     Schedule-StatusRefresh
-    } catch { Write-ReloadLog ("ERROR MATIKAN SEMUA: " + $_.Exception.Message) }
+    } catch { Write-ReloadLog ("ERROR MATIKAN SEMUA: " + $_.Exception.Message + " | " + $_.InvocationInfo.PositionMessage) }
 })
 $form.Controls.Add($btnKillAll)
 
@@ -723,19 +728,24 @@ $btnRestartAll.Add_Click({
         Stop-InstancesForce $c.Key $c.Script
     }
     Start-Sleep -Seconds 3
-    for ($i = 0; $i -lt 4; $i++) {
-        $c = $script:Components[$i]
+    # Cari berdasarkan KEY (bukan indeks): "Server" dihapus di PR #140 sehingga
+    # indeks lama [4]/[5] bergeser - [5] kini $null dan melempar error saat start.
+    foreach ($c in $script:Components) {
+        if ($c.Key -eq "DashboardGUI" -or $c.Key -eq "TUI") { continue }
         Start-ComponentScript $c.Script @() $c.Window
         Write-ReloadLog ("START {0} ({1})" -f $c.Key, $c.Window)
     }
     Start-DashboardInstances
-    $cTui = $script:Components[5]
-    Start-ComponentScript $cTui.Script @() $cTui.Window
-    Write-ReloadLog ("START {0} (minimized - pilih profil di menu)" -f $cTui.Key)
+    $cTui = $null
+    foreach ($c in $script:Components) { if ($c.Key -eq "TUI") { $cTui = $c; break } }
+    if ($null -ne $cTui) {
+        Start-ComponentScript $cTui.Script @() $cTui.Window
+        Write-ReloadLog ("START {0} (minimized - pilih profil di menu)" -f $cTui.Key)
+    }
     Write-ReloadLog "=== RESTART SEMUA (paksa) selesai ==="
     Update-Status
     Schedule-StatusRefresh
-    } catch { Write-ReloadLog ("ERROR RESTART SEMUA: " + $_.Exception.Message) }
+    } catch { Write-ReloadLog ("ERROR RESTART SEMUA: " + $_.Exception.Message + " | " + $_.InvocationInfo.PositionMessage) }
 })
 $form.Controls.Add($btnRestartAll)
 $y += 137
