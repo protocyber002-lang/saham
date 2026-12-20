@@ -3,7 +3,8 @@
 #   - Semua fungsi mirror WAJIB silent-fail: DB bermasalah -> game lanjut JSON-only.
 #   - Meja uji: Tests\Smoke-Db.ps1 (fondasi) - tabel di sini dibuat otomatis saat koneksi pertama.
 # Cakupan: Fase 1 announcements (ME + AdminGUI) + trades (Send-TradeLog); Fase 2 stock_history;
-#   Fase 3a ledger (native); Fase 3b cermin dividends_payouts + receipts (antrean berstatus).
+#   Fase 3a ledger (native); Fase 3b cermin dividends_payouts + receipts (antrean berstatus);
+#   Opsi C: audit integritas ledger vs Money profil (anchor drift-detection, read-only).
 
 # Ambil nilai field dari entry JSON (hashtable ATAU PSCustomObject). $null bila tidak ada.
 function Get-EntryField {
@@ -58,6 +59,12 @@ function Get-GameDb {
         $existingV4 = Invoke-DbScalar -Connection $db -Sql "SELECT COUNT(*) FROM schema_migrations WHERE version = 4;"
         if ([int]$existingV4 -eq 0) {
             $null = Invoke-DbExec -Connection $db -Sql "INSERT INTO schema_migrations (version, AppliedAt) VALUES (4, @applied);" -Params @{ applied = [DateTime]::UtcNow.ToString("o") }
+        }
+        # Opsi C: anchor audit ledger - 1 baris per audit (checkpoint Money semua profil vs posisi ledger).
+        $null = Invoke-DbExec -Connection $db -Sql "CREATE TABLE IF NOT EXISTS audit_anchor (Id INTEGER PRIMARY KEY AUTOINCREMENT, TimeIso TEXT NOT NULL, LastLedgerId INTEGER NOT NULL, MoneySum REAL NOT NULL, Note TEXT);"
+        $existingV5 = Invoke-DbScalar -Connection $db -Sql "SELECT COUNT(*) FROM schema_migrations WHERE version = 5;"
+        if ([int]$existingV5 -eq 0) {
+            $null = Invoke-DbExec -Connection $db -Sql "INSERT INTO schema_migrations (version, AppliedAt) VALUES (5, @applied);" -Params @{ applied = [DateTime]::UtcNow.ToString("o") }
         }
         $script:GameDb = $db
         return $db
@@ -249,6 +256,68 @@ function Get-LedgerSummary {
         if ($null -eq $db) { return @() }
         return @(Invoke-DbQuery -Connection $db -Sql "SELECT Category, Direction, COUNT(*) AS Jumlah, SUM(Amount) AS Total FROM ledger GROUP BY Category, Direction ORDER BY Category, Direction;")
     } catch { return @() }
+}
+
+# ===== OPSI C: AUDIT INTEGRITAS LEDGER (read-only terhadap data game) =====
+# Id proyeksi uang: SUM(Money semua profil) seharusnya = MoneySum di anchor terakhir + net arus ledger
+# sejak anchor itu. Selisih (drift) != 0 berarti ada perubahan uang yang TIDAK tercatat di ledger
+# (atau pencatatan ganda). Satu-satunya penulisan = baris anchor baru di tabel audit_anchor.
+
+# Id ledger terakhir (0 bila tabel kosong). Return -1 bila DB tidak tersedia/error. Silent-fail.
+function Get-LedgerLastId {
+    param($Connection = $null)
+    try {
+        $db = $Connection
+        if ($null -eq $db) { $db = Get-GameDb }
+        if ($null -eq $db) { return -1 }
+        $v = Invoke-DbScalar -Connection $db -Sql "SELECT COALESCE(MAX(Id), 0) FROM ledger;"
+        if ($null -eq $v) { return 0 }
+        return [int64]$v
+    } catch { return -1 }
+}
+
+# Jalankan audit: bandingkan MoneySum (jumlah Money semua profil) dengan proyeksi dari anchor terakhir.
+# Audit pertama = baseline (tidak ada penilaian; anchor dibuat). Return PSCustomObject:
+#   IsBaseline, Drift, Expected, MoneySum, NetSince, LastAnchorId, NewAnchorId
+# $null bila DB tidak tersedia (silent-fail). Setiap pemanggilan menulis 1 baris anchor baru.
+function Invoke-LedgerAudit {
+    param([Parameter(Mandatory = $true)][double]$MoneySum, $Connection = $null, [string]$Note = "")
+    try {
+        $db = $Connection
+        if ($null -eq $db) { $db = Get-GameDb }
+        if ($null -eq $db) { return $null }
+        $lastId = Get-LedgerLastId -Connection $db
+        if ($lastId -lt 0) { return $null }
+        $rows = @(Invoke-DbQuery -Connection $db -Sql "SELECT Id, LastLedgerId, MoneySum FROM audit_anchor ORDER BY Id DESC LIMIT 1;")
+        $isBaseline = ($rows.Count -eq 0)
+        $drift = 0.0
+        $net = 0.0
+        $expected = $MoneySum
+        $lastAnchorId = 0
+        if (-not $isBaseline) {
+            $a = $rows[0]
+            try { $lastAnchorId = [int64]$a.Id } catch { $lastAnchorId = 0 }
+            $netVal = Invoke-DbScalar -Connection $db -Sql "SELECT COALESCE(SUM(CASE WHEN Direction = 'MASUK' THEN Amount ELSE -Amount END), 0) FROM ledger WHERE Id > @l;" -Params @{ l = [int64]$a.LastLedgerId }
+            try { $net = [double]$netVal } catch { $net = 0.0 }
+            try { $expected = [double]$a.MoneySum + $net } catch { $expected = $MoneySum }
+            try { $drift = [Math]::Round($MoneySum - $expected, 2) } catch { $drift = 0.0 }
+        }
+        $newId = Invoke-DbExec -Connection $db -Sql "INSERT INTO audit_anchor (TimeIso, LastLedgerId, MoneySum, Note) VALUES (@t, @l, @m, @n);" -Params @{
+            t = [DateTime]::UtcNow.ToString("o")
+            l = $lastId
+            m = [double]$MoneySum
+            n = [string]$Note
+        }
+        return [PSCustomObject]@{
+            IsBaseline   = $isBaseline
+            Drift        = $drift
+            Expected     = $expected
+            MoneySum     = $MoneySum
+            NetSince     = $net
+            LastAnchorId = $lastAnchorId
+            NewAnchorId  = $newId
+        }
+    } catch { return $null }
 }
 
 # Pemeliharaan WAL: kalau game.db-wal melewati batas, coba checkpoint TRUNCATE (memotong WAL ke 0
