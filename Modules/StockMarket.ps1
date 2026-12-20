@@ -30,8 +30,11 @@ function Load-StockData {
         foreach ($s in $arr) {
             # Ekstrak History murni sebagai angka
             $hist = @()
-            if ($null -ne $s.History) {
-                foreach ($h in $s.History) {
+            # StrictMode 2.0: stocks.json ringan (Fase 4) tidak punya History ->
+            # akses via PSObject.Properties agar tidak melempar error.
+            $hProp = $s.PSObject.Properties['History']
+            if ($null -ne $hProp -and $null -ne $hProp.Value) {
+                foreach ($h in @($hProp.Value)) {
                     if ($h -is [System.Collections.IDictionary]) {
                         if ($h.ContainsKey('Price')) { $hist += [double]$h.Price }
                     } elseif ($h -is [double] -or $h -is [int] -or $h -is [decimal]) {
