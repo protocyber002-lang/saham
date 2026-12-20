@@ -458,7 +458,7 @@ $lblTitle.AutoSize = $true
 $form.Controls.Add($lblTitle)
 
 $lblHint = New-Object System.Windows.Forms.Label
-$lblHint.Text = "Matikan aman = Ctrl+C / tutup jendela (cleanup jalan). Restart = tutup paksa lalu jalan ulang."
+$lblHint.Text = "Matikan aman = Ctrl+C / tutup jendela (cleanup jalan). Restart = tutup paksa lalu jalan ulang.`nTombol Matikan per grup = sinyal aman hanya ke instance grup itu (tidak di-restart)."
 $lblHint.Font = New-Object System.Drawing.Font("Segoe UI", 9)
 $lblHint.ForeColor = [System.Drawing.Color]::Gray
 $lblHint.Location = New-Object System.Drawing.Point(15, 42)
@@ -471,15 +471,60 @@ foreach ($g in $script:DisplayGroups) {
     $lbl.Text = ("{0}: ..." -f $g.Title)
     $lbl.Font = New-Object System.Drawing.Font("Consolas", 10)
     $lbl.Location = New-Object System.Drawing.Point(15, $y)
-    $lbl.Size = New-Object System.Drawing.Size(355, 22)
+    $lbl.Size = New-Object System.Drawing.Size(295, 22)
     $form.Controls.Add($lbl)
     $script:GroupLabels[$g.Key] = $lbl
 
+    $btnY = $y - 3
+
+    $btnStop = New-Object System.Windows.Forms.Button
+    $btnStop.Text = "Matikan"
+    $btnStop.Location = New-Object System.Drawing.Point(312, $btnY)
+    $btnStop.Size = New-Object System.Drawing.Size(100, 28)
+    $btnStop.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $btnStop.BackColor = [System.Drawing.Color]::FromArgb(170, 60, 20)
+    $btnStop.ForeColor = [System.Drawing.Color]::White
+    $btnStop.Add_Click({
+        try {
+        $confirm = [System.Windows.Forms.MessageBox]::Show(("Matikan (aman) semua instance " + $g.Title + "?`nSinyal aman dikirim (cleanup jalan) - TIDAK di-restart."), ("Matikan " + $g.Title), [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+        if ($confirm -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+        Write-ReloadLog ("=== MATIKAN GRUP: " + $g.Title + " ===")
+        $targets = @()
+        foreach ($mKey in $g.Members) {
+            $c2 = $null
+            foreach ($cc in $script:Components) { if ($cc.Key -eq $mKey) { $c2 = $cc; break } }
+            if ($null -eq $c2) { continue }
+            $instances = @(Get-InstancesFor $c2.Key $c2.Script)
+            foreach ($p in $instances) {
+                if ($null -eq $p -or $null -eq $p.ProcessId -or [int]$p.ProcessId -le 0) {
+                    Write-ReloadLog ("SKIP {0}: entri proses tanpa PID valid (tipe entri: {1})" -f $c2.Key, $(if ($null -ne $p) { $p.GetType().Name } else { "null" }))
+                    continue
+                }
+                Send-GracefulStop $c2.Key $p
+                $targets += [int]$p.ProcessId
+            }
+        }
+        if ($targets.Count -eq 0) {
+            Write-ReloadLog ("Tidak ada instance grup " + $g.Title + " yang berjalan.")
+        } else {
+            $uniqueTargets = @($targets | Sort-Object -Unique)
+            $survivors = @(Wait-InstancesExit $uniqueTargets 15)
+            if ($survivors.Count -eq 0) {
+                Write-ReloadLog ("Grup " + $g.Title + " berhenti dengan aman.")
+            } else {
+                Write-ReloadLog ("Grup {0}: MASIH JALAN (tidak dipaksa): PID {1} - coba Restart (paksa) atau tutup manual." -f $g.Title, ($survivors -join ", "))
+            }
+        }
+        Update-Status
+        Schedule-StatusRefresh
+        } catch { Write-ReloadLog ("ERROR matikan grup: " + $_.Exception.Message) }
+    }.GetNewClosure())
+    $form.Controls.Add($btnStop)
+
     $btn = New-Object System.Windows.Forms.Button
     $btn.Text = "Restart (paksa)"
-    $btnY = $y - 3
-    $btn.Location = New-Object System.Drawing.Point(375, $btnY)
-    $btn.Size = New-Object System.Drawing.Size(155, 28)
+    $btn.Location = New-Object System.Drawing.Point(416, $btnY)
+    $btn.Size = New-Object System.Drawing.Size(125, 28)
     $btn.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btn.BackColor = [System.Drawing.Color]::FromArgb(36, 36, 42)
     $btn.ForeColor = [System.Drawing.Color]::White
