@@ -235,6 +235,17 @@ try {
         $script:MeLock.Write($meBuf, 0, $meBuf.Length)
         $script:MeLock.Flush()
     } catch {}
+    # Sidecar PID (file BIASA, selalu bisa dibaca): kanal deteksi C2 bagi
+    # Restart Center. Lock file (FileShare.None) tidak bisa dibaca selama ME
+    # hidup, jadi PID di dalamnya tak terjangkau pembaca eksternal.
+    # Format: PID|StartTimeTicks - mencegah salah sasaran saat Windows
+    # mendaur-ulang PID untuk proses lain.
+    try {
+        $pidPath = Join-Path $dataDir "market_engine.pid"
+        $stTicks = 0
+        try { $stTicks = (Get-Process -Id $PID).StartTime.Ticks } catch { $stTicks = 0 }
+        [System.IO.File]::WriteAllText($pidPath, "$PID|$stTicks", [System.Text.Encoding]::UTF8)
+    } catch {}
     Write-Log "[ME] Singleton lock didapat (PID $PID)."
 } catch {
     $holder = ""
@@ -244,6 +255,8 @@ try {
     Write-Host ""
     Write-Host "[ME] GAGAL MULAI: sudah ada MarketEngine lain (PID $holder)." -ForegroundColor Red
     Write-Host "[ME] Cek Task Manager / jalankan: Get-Process powershell | Select Id" -ForegroundColor Red
+    Write-Host "[ME] Bila yakin TIDAK ada ME lain: hapus Data\market_engine.lock" -ForegroundColor Red
+    Write-Host "[ME] dan Data\market_engine.pid lalu jalankan lagi." -ForegroundColor Red
     Write-Host "[ME] Jendela ini ditutup otomatis dalam 10 detik..." -ForegroundColor Red
     Start-Sleep -Seconds 10
     exit 1
@@ -440,4 +453,8 @@ while ($true) {
     # saat proses keluar (tidak perlu Stop() manual yang bisa menggantung di GetContext).
     Write-Log "[ME] === MARKET ENGINE STOPPED === (PID $PID) - server web tergabung ikut berakhir"
     if ($null -ne $script:MeLock) { try { $script:MeLock.Dispose() } catch {} }
+    try {
+        $pidPath = Join-Path $PSScriptRoot "..\Data\market_engine.pid"
+        if (Test-Path $pidPath) { Remove-Item $pidPath -Force -ErrorAction SilentlyContinue }
+    } catch {}
 }

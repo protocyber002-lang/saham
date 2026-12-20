@@ -77,12 +77,13 @@ try {
 $Global:RootPath = Split-Path -Parent $PSScriptRoot
 $Global:ReloadLogPath = Join-Path $Global:RootPath "Data\reload.log"
 $Global:MeLockPath = Join-Path $Global:RootPath "Data\market_engine.lock"
+$Global:MePidPath = Join-Path $Global:RootPath "Data\market_engine.pid"
 $Global:ServerLockPath = Join-Path $Global:RootPath "Data\server.lock"
 
 # Stempel versi build - tampil di judul jendela & log "Restart Center dibuka".
 # Naikkan setiap kali ReloadGUI diubah, supaya jendela basi (dibuka sebelum git pull,
 # masih memuat kode lama di memori) mudah dikenali dari log.
-$script:RcVersion = "1.6"
+$script:RcVersion = "1.7"
 
 $script:Components = @(
     @{ Key = "MarketEngine"; Title = "Market Engine (Web API tergabung)"; Script = "Core\MarketEngine.ps1"; Window = "Hidden" }
@@ -230,6 +231,39 @@ function Get-InstancesFor([string]$key, [string]$scriptRel, [object[]]$procs = $
                     $alive = Get-Process -Id $lockPid -ErrorAction SilentlyContinue
                     if ($null -ne $alive -and ($alive.ProcessName -eq "powershell" -or $alive.ProcessName -eq "pwsh")) {
                         $found += (New-Object PSObject -Property @{ ProcessId = $lockPid })
+                    }
+                }
+            }
+        }
+    }
+    # Kanal C2: sidecar PID (Data\market_engine.pid) - file BIASA yang selalu
+    # bisa dibaca, ditulis ME saat lock didapat (format PID|StartTimeTicks).
+    # Lock file (FileShare.None) tidak bisa dibaca selama ME hidup, jadi kasus
+    # "HIDUP (lock terkunci) tapi PID tidak terbaca" kini teratasi tanpa WMI.
+    # StartTimeTicks divalidasi supaya PID yang sudah didaur-ulang Windows
+    # untuk proses lain tidak menjadi sasaran Stop yang salah.
+    if ($key -eq "MarketEngine" -and (Test-Path $Global:MePidPath)) {
+        $pidRaw = ""
+        try { $pidRaw = [System.IO.File]::ReadAllText($Global:MePidPath, [System.Text.Encoding]::UTF8).Trim() } catch { $pidRaw = "" }
+        $pidParts = $pidRaw -split '\|'
+        $sidePid = 0
+        if ([int]::TryParse($pidParts[0], [ref]$sidePid) -and $sidePid -gt 0 -and $sidePid -ne $PID) {
+            $dup = $false
+            foreach ($p in $found) { if ([int]$p.ProcessId -eq $sidePid) { $dup = $true; break } }
+            if (-not $dup) {
+                $alive = Get-Process -Id $sidePid -ErrorAction SilentlyContinue
+                if ($null -ne $alive -and ($alive.ProcessName -eq "powershell" -or $alive.ProcessName -eq "pwsh")) {
+                    $matchOk = $false
+                    if ($pidParts.Count -ge 2) {
+                        $stTicks = 0L
+                        if ([long]::TryParse($pidParts[1], [ref]$stTicks)) {
+                            try { $matchOk = ($alive.StartTime.Ticks -eq $stTicks) } catch { $matchOk = $false }
+                        }
+                    }
+                    if ($matchOk) {
+                        $found += (New-Object PSObject -Property @{ ProcessId = $sidePid; Profile = "" })
+                    } else {
+                        Write-ReloadLog ("DIAG: market_engine.pid berisi PID " + $sidePid + " tapi StartTime tidak cocok (PID daur-ulang?) - diabaikan")
                     }
                 }
             }
