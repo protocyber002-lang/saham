@@ -230,6 +230,28 @@ function Get-InstancesFor([string]$key, [string]$scriptRel, [object[]]$procs = $
             }
         }
     }
+    # Kanal D: pemilik port 9000 via Get-NetTCPConnection (TIDAK tergantung WMI).
+    # Sejak PR #140 server web (port 9000) hidup di dalam proses MarketEngine -
+    # siapa pun yang mendengarkan port 9000 itulah proses Core (ME, atau
+    # Server.ps1 standalone yang memakai port sama). Ini menyelamatkan deteksi
+    # saat WMI tidak sehat sehingga ME tetap bisa di-Matikan/Restart dengan PID nyata.
+    if ($key -eq "MarketEngine") {
+        try {
+            $conns = @(Get-NetTCPConnection -LocalPort 9000 -State Listen -ErrorAction Stop)
+            foreach ($cn in $conns) {
+                $ownPid = 0
+                try { $ownPid = [int]$cn.OwningProcess } catch { $ownPid = 0 }
+                if ($ownPid -le 0 -or $ownPid -eq $PID) { continue }
+                $dup = $false
+                foreach ($p in $found) { if ([int]$p.ProcessId -eq $ownPid) { $dup = $true; break } }
+                if ($dup) { continue }
+                $alive = Get-Process -Id $ownPid -ErrorAction SilentlyContinue
+                if ($null -ne $alive -and ($alive.ProcessName -eq "powershell" -or $alive.ProcessName -eq "pwsh")) {
+                    $found += (New-Object PSObject -Property @{ ProcessId = $ownPid; Profile = "" })
+                }
+            }
+        } catch {}
+    }
     # HARDENING: buang entri null/tanpa PID dari hasil deteksi. Tanpa ini, satu elemen
     # $null di array membuat Update-Status menampilkan JALAN (PID?) padahal handler
     # Matikan/MATIKAN SEMUA melewatinya - status layar vs aksi jadi kontradiktif.
@@ -246,6 +268,15 @@ function Get-InstancesFor([string]$key, [string]$scriptRel, [object[]]$procs = $
             continue
         }
         $valid.Add($p)
+    }
+    # Bila sudah ada entri dengan PID nyata (> 0), entri "lock terkunci" (PID -1)
+    # redundan - buang supaya handler tidak menulis SKIP noise padahal PID sebenarnya ada.
+    $hasReal = $false
+    foreach ($p in $valid) { if ([int]$p.ProcessId -gt 0) { $hasReal = $true; break } }
+    if ($hasReal) {
+        $out = New-Object System.Collections.Generic.List[object]
+        foreach ($p in $valid) { if ([int]$p.ProcessId -ne -1) { $out.Add($p) } }
+        return $out.ToArray()
     }
     return $valid.ToArray()
 }
