@@ -15,7 +15,13 @@
         #chartContainer { flex: 0 0 35vh; background: #1a1a1a; padding: 10px; border-bottom: 2px solid #333; display: none; position: relative; }
         #chartTitle { color:#00bfff; text-align:center; font-size: 1em; margin-bottom: 5px; }
         #chartCanvas { width: 100% !important; height: calc(35vh - 40px) !important; }
-        #stockList { flex: 1 1 auto; overflow-y: auto; padding: 15px; }
+        #pageHome, #pagePortfolio { flex: 1 1 auto; overflow-y: auto; display: none; }
+        #pageHome.active, #pagePortfolio.active { display: block; }
+        #stockList, #portList { padding: 15px; }
+        .pl-pos { color: #4caf50; }
+        .pl-neg { color: #ff6b6b; }
+        .pl-info { flex: 1 1 200px; font-size: 0.85em; color: #ccc; margin-top: 6px; }
+        .mi-active { outline: 2px solid #00bfff; }
         .card { background-color: #2a2a2a; padding: 15px; margin-bottom: 12px; border-radius: 8px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; cursor: pointer; }
         .stock-info { flex: 1 1 200px; }
         .stock-info strong { color: #00bfff; font-size: 1.1em; }
@@ -63,7 +69,12 @@
             <button id="btnChartReload" onclick="reloadChart()" style="position:absolute; top:6px; right:8px; padding:6px 10px; font-size:.8em;">&#8635; Reload</button>
             <canvas id="chartCanvas"></canvas>
         </div>
-        <div id="stockList"></div>
+        <div id="pageHome" class="active">
+            <div id="stockList"></div>
+        </div>
+        <div id="pagePortfolio">
+            <div id="portList"></div>
+        </div>
     </div>
 
     <div id="menuOverlay" onclick="toggleMenu(false)"></div>
@@ -73,7 +84,11 @@
             <div id="menuProfileText" style="color:#00ff00; font-weight:bold; word-break:break-all; margin-top:4px;">-</div>
         </div>
         <hr style="border:none; border-top:1px solid #333; width:100%;">
-        <button onclick="toggleMenu(false); loadStocks();">Muat Ulang Data</button>
+        <div class="menu-title">Halaman</div>
+        <button id="miHome" class="mi-active" onclick="showPage('home')">Halaman Utama</button>
+        <button id="miPort" onclick="showPage('port')">Saham Saya</button>
+        <hr style="border:none; border-top:1px solid #333; width:100%;">
+        <button onclick="toggleMenu(false); refreshNow();">Muat Ulang Data</button>
         <button onclick="toggleMenu(false); doLogout();" style="background:#dc3545; color:#fff;">Logout</button>
     </div>
 
@@ -82,6 +97,8 @@
         let myChart = null;
         let curTicker = '';
         let curName = '';
+        let curPage = 'home';
+        window.portfolio = {};
 
         function esc(s) {
             const d = document.createElement('div');
@@ -104,8 +121,8 @@
                 document.getElementById('app').classList.add('flex');
                 document.getElementById('menuProfileText').textContent = profile;
                 document.getElementById('btnMenu').style.display = 'block';
-                loadStocks();
-                if (!window._stocksTimer) { window._stocksTimer = setInterval(loadStocks, 3000); }
+                refreshNow();
+                if (!window._stocksTimer) { window._stocksTimer = setInterval(() => { if (curPage === 'port') { loadPortfolio(); } else { loadStocks(); } }, 3000); }
             } else {
                 document.getElementById('app').classList.add('hidden');
                 document.getElementById('app').classList.remove('flex');
@@ -168,6 +185,31 @@
             window.location.reload();
         }
 
+        function showPage(p) {
+            curPage = p;
+            document.getElementById('pageHome').classList.toggle('active', p === 'home');
+            document.getElementById('pagePortfolio').classList.toggle('active', p === 'port');
+            document.getElementById('miHome').classList.toggle('mi-active', p === 'home');
+            document.getElementById('miPort').classList.toggle('mi-active', p === 'port');
+            toggleMenu(false);
+            if (p === 'port') { loadPortfolio(); } else { loadStocks(); }
+        }
+
+        async function fetchPortfolio() {
+            const token = localStorage.getItem('ct_token');
+            if (!token) return;
+            try {
+                const res = await fetch(API_BASE + 'portfolio', { headers: { 'Authorization': 'Bearer ' + token } });
+                const d = await res.json();
+                window.portfolio = {};
+                if (d.status === 'ok') { (d.items || []).forEach(it => { window.portfolio[it.Ticker] = it; }); }
+            } catch (e) {}
+        }
+
+        function refreshNow() {
+            if (curPage === 'port') { loadPortfolio(); } else { loadStocks(); }
+        }
+
         function toggleMenu(open) {
             document.getElementById('sideMenu').classList.toggle('open', open);
             document.getElementById('menuOverlay').classList.toggle('open', open);
@@ -188,11 +230,14 @@
                 });
                 if (res.status === 401 || res.status === 403) { localStorage.removeItem('ct_token'); localStorage.removeItem('ct_profile'); localStorage.removeItem('ct_logged_in'); checkAuth(); return; }
                 const stocks = await res.json();
+                await fetchPortfolio();
+                const owned = window.portfolio || {};
                 const container = document.getElementById('stockList');
                 container.innerHTML = '';
                 window.stockNames = {};
                 stocks.forEach(s => {
                     const t = safeTicker(s.Ticker);
+                    if (owned[t] && Number(owned[t].Shares || 0) > 0) { return; }  // sudah dibeli -> di halaman "Saham Saya"
                     const div = document.createElement('div');
                     div.className = 'card';
                     window.stockNames[t] = s.Name;
@@ -206,9 +251,6 @@
                             <button class="btn-chart" title="Reload grafik" onclick="event.stopPropagation(); openChart('${t}')">&#8635;</button>
                             <button onclick="event.stopPropagation(); buy('${t}', 1)">Beli 1</button>
                             <button onclick="event.stopPropagation(); buy('${t}', 10)">Beli 10</button>
-                            <button class="btn-sell" onclick="event.stopPropagation(); promptSell('${t}')">Jual</button>
-                            <button class="btn-sell" onclick="event.stopPropagation(); sell('${t}', -1)">Jual Semua</button>
-                            <button class="btn-del" onclick="event.stopPropagation(); voteDelete('${t}')">Minta Hapus</button>
                         </div>
                     `;
                     div.onclick = () => openChart(t);
@@ -256,7 +298,7 @@
                     else { alert('Belum ada konfirmasi dari dashboard (GUI/TUI untuk profil ini mungkin tidak terbuka, atau masih ada proses lama berjalan). Order tetap menunggu di antrian.'); }
                 }
                 else { alert('Gagal: ' + data.message); }
-                loadStocks();
+                refreshNow();
             } catch (e) { alert('Gagal terhubung.'); }
         }
 
@@ -286,7 +328,7 @@
                     else { alert('Status order: ' + st.status); }
                 }
                 else { alert('Gagal: ' + data.message); }
-                loadStocks();
+                refreshNow();
             } catch (e) { alert('Gagal terhubung.'); }
         }
 
@@ -305,6 +347,52 @@
                 else if (data.status === 'already') { alert('Anda sudah meminta hapus ' + ticker + ': ' + data.votes + '/' + data.threshold + ' profil.'); }
                 else { alert('Gagal: ' + (data.message || 'tidak diketahui')); }
             } catch (e) { alert('Gagal terhubung.'); }
+        }
+
+        async function loadPortfolio() {
+            const token = localStorage.getItem('ct_token');
+            if (!token) return;
+            await fetchPortfolio();
+            const list = Object.keys(window.portfolio).map(k => window.portfolio[k]).filter(it => Number(it.Shares || 0) > 0);
+            const container = document.getElementById('portList');
+            container.innerHTML = '';
+            window.stockNames = window.stockNames || {};
+            if (list.length === 0) {
+                container.innerHTML = '<p style="color:#888; text-align:center; padding:20px;">Belum punya saham. Beli lewat Halaman Utama.</p>';
+                return;
+            }
+            list.forEach(it => {
+                const t = safeTicker(it.Ticker);
+                window.stockNames[t] = it.Name || t;
+                const price = Number(it.Price || 0), avg = Number(it.AvgPrice || 0), sh = Number(it.Shares || 0);
+                const nilai = price * sh, modal = avg * sh;
+                const pl = nilai - modal;
+                const plPct = modal > 0 ? (pl / modal * 100) : 0;
+                const cls = pl >= 0 ? 'pl-pos' : 'pl-neg';
+                const sign = pl >= 0 ? '+' : '';
+                const div = document.createElement('div');
+                div.className = 'card';
+                div.innerHTML = `
+                    <div class="stock-info">
+                        <strong>${esc(t)}</strong><br>
+                        <span class="name">${esc(it.Name || t)} | ${sh} lembar</span><br>
+                        <span class="price">Rp ${price.toFixed(2)}</span>
+                    </div>
+                    <div class="pl-info">
+                        Modal: Rp ${modal.toFixed(2)}<br>
+                        Nilai: Rp ${nilai.toFixed(2)}<br>
+                        <span class="${cls}">P/L: ${sign}Rp ${pl.toFixed(2)} (${sign}${plPct.toFixed(1)}%)</span>
+                    </div>
+                    <div class="controls">
+                        <button class="btn-chart" title="Reload grafik" onclick="event.stopPropagation(); openChart('${t}')">&#8635;</button>
+                        <button onclick="event.stopPropagation(); buy('${t}', 10)">Beli Lagi 10</button>
+                        <button onclick="event.stopPropagation(); buy('${t}', 100)">Beli Lagi 100</button>
+                        <button class="btn-sell" onclick="event.stopPropagation(); sell('${t}', -1)">Jual Semua</button>
+                    </div>
+                `;
+                div.onclick = () => openChart(t);
+                container.appendChild(div);
+            });
         }
 
         async function loadChart(ticker, name) {
