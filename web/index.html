@@ -21,7 +21,14 @@
         .stock-info strong { color: #00bfff; font-size: 1.1em; }
         .stock-info .price { font-size: 1.2em; color: #fff; font-weight: bold; }
         .stock-info .name { font-size: 0.85em; color: #aaa; }
-        .controls { display: flex; gap: 8px; }
+        .controls { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+        .btn-sell { background: #28a745 !important; color: #fff !important; }
+        .btn-chart { background: #333 !important; color: #00bfff !important; padding: 6px 10px; }
+        #sideMenu { position: fixed; top: 0; right: 0; width: 260px; max-width: 82vw; height: 100vh; background: #151515; border-left: 1px solid #333; z-index: 100000; transform: translateX(105%); transition: transform .25s ease; padding: 20px 15px; display: flex; flex-direction: column; gap: 12px; }
+        #sideMenu.open { transform: translateX(0); }
+        #menuOverlay { position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.55); z-index: 99998; opacity: 0; pointer-events: none; transition: opacity .25s ease; }
+        #menuOverlay.open { opacity: 1; pointer-events: auto; }
+        .menu-title { color: #888; font-size: 0.75em; text-transform: uppercase; letter-spacing: 1px; }
         .btn-del { background: #dc3545 !important; color: #fff !important; padding: 6px 8px; font-size: 0.8em; }
         button { padding: 10px 15px; border: none; border-radius: 5px; background: #00bfff; color: #000; font-weight: bold; cursor: pointer; }
         button:active { background: #0099cc; }
@@ -33,11 +40,6 @@
     </style>
 </head>
 <body>
-    <div id="userStatusPanel" style="position: fixed; top: 15px; left: 15px; z-index: 99999; background: rgba(0,0,0,0.9); padding: 10px; border-radius: 8px; border: 1px solid #444; display: none; gap: 10px; align-items: center; box-shadow: 0 4px 10px rgba(0,0,0,0.5);">
-        <span id="userProfileText" style="color: #00ff00; font-weight: bold; font-family: sans-serif;"></span>
-        <button id="btnLogoutGlobal" onclick="doLogout()" style="background-color: #dc3545; color: white; border: none; padding: 8px 15px; border-radius: 4px; font-weight: bold; cursor: pointer;">Logout</button>
-    </div>
-
     <div id="loginScreen">
         <h2 style="color:#00bfff; text-align:center; margin-bottom:5px;">ClickTycoon</h2>
         <p style="color:#888; text-align:center; margin-bottom:25px; font-size:0.9em;">Masuk untuk melihat pasar saham</p>
@@ -52,17 +54,34 @@
     </div>
 
     <div id="app" class="hidden">
-        <div class="header"><h2>Pasar Saham</h2></div>
+        <div class="header" style="position:relative;">
+            <h2>Pasar Saham</h2>
+            <button id="btnMenu" onclick="toggleMenu(true)" style="display:none; position:absolute; right:10px; top:50%; transform:translateY(-50%); background:transparent; color:#00bfff; font-size:1.4em; padding:4px 10px;">&#9776;</button>
+        </div>
         <div id="chartContainer">
-            <h3 id="chartTitle">Pilih Saham</h3>
+            <h3 id="chartTitle" style="padding-right:95px;">Pilih Saham</h3>
+            <button id="btnChartReload" onclick="reloadChart()" style="position:absolute; top:6px; right:8px; padding:6px 10px; font-size:.8em;">&#8635; Reload</button>
             <canvas id="chartCanvas"></canvas>
         </div>
         <div id="stockList"></div>
     </div>
 
+    <div id="menuOverlay" onclick="toggleMenu(false)"></div>
+    <div id="sideMenu">
+        <div>
+            <div class="menu-title">Masuk sebagai</div>
+            <div id="menuProfileText" style="color:#00ff00; font-weight:bold; word-break:break-all; margin-top:4px;">-</div>
+        </div>
+        <hr style="border:none; border-top:1px solid #333; width:100%;">
+        <button onclick="toggleMenu(false); loadStocks();">Muat Ulang Data</button>
+        <button onclick="toggleMenu(false); doLogout();" style="background:#dc3545; color:#fff;">Logout</button>
+    </div>
+
     <script>
         const API_BASE = window.location.origin + '/api/';
         let myChart = null;
+        let curTicker = '';
+        let curName = '';
 
         function esc(s) {
             const d = document.createElement('div');
@@ -83,14 +102,15 @@
                 document.getElementById('loginScreen').classList.remove('flex');
                 document.getElementById('app').classList.remove('hidden');
                 document.getElementById('app').classList.add('flex');
-                document.getElementById('userProfileText').textContent = 'Login: ' + profile;
-                document.getElementById('userStatusPanel').style.display = 'flex';
+                document.getElementById('menuProfileText').textContent = profile;
+                document.getElementById('btnMenu').style.display = 'block';
                 loadStocks();
                 if (!window._stocksTimer) { window._stocksTimer = setInterval(loadStocks, 3000); }
             } else {
                 document.getElementById('app').classList.add('hidden');
                 document.getElementById('app').classList.remove('flex');
-                document.getElementById('userStatusPanel').style.display = 'none';
+                document.getElementById('btnMenu').style.display = 'none';
+                toggleMenu(false);
                 document.getElementById('pairSection').style.display = token ? 'none' : 'block';
                 document.getElementById('loginScreen').classList.remove('hidden');
                 document.getElementById('loginScreen').classList.add('flex');
@@ -148,6 +168,17 @@
             window.location.reload();
         }
 
+        function toggleMenu(open) {
+            document.getElementById('sideMenu').classList.toggle('open', open);
+            document.getElementById('menuOverlay').classList.toggle('open', open);
+        }
+
+        function reloadChart() {
+            if (curTicker) { loadChart(curTicker, curName); }
+        }
+
+        function openChart(t) { loadChart(t, (window.stockNames && window.stockNames[t]) || t); }
+
         async function loadStocks() {
             const token = localStorage.getItem('ct_token');
             if (!token) return;
@@ -159,10 +190,12 @@
                 const stocks = await res.json();
                 const container = document.getElementById('stockList');
                 container.innerHTML = '';
+                window.stockNames = {};
                 stocks.forEach(s => {
                     const t = safeTicker(s.Ticker);
                     const div = document.createElement('div');
                     div.className = 'card';
+                    window.stockNames[t] = s.Name;
                     div.innerHTML = `
                         <div class="stock-info">
                             <strong>${esc(t)}</strong><br>
@@ -170,12 +203,15 @@
                             <span class="price">Rp ${Number(s.Price || 0).toFixed(2)}</span>
                         </div>
                         <div class="controls">
+                            <button class="btn-chart" title="Reload grafik" onclick="event.stopPropagation(); openChart('${t}')">&#8635;</button>
                             <button onclick="event.stopPropagation(); buy('${t}', 1)">Beli 1</button>
                             <button onclick="event.stopPropagation(); buy('${t}', 10)">Beli 10</button>
+                            <button class="btn-sell" onclick="event.stopPropagation(); promptSell('${t}')">Jual</button>
+                            <button class="btn-sell" onclick="event.stopPropagation(); sell('${t}', -1)">Jual Semua</button>
                             <button class="btn-del" onclick="event.stopPropagation(); voteDelete('${t}')">Minta Hapus</button>
                         </div>
                     `;
-                    div.onclick = () => loadChart(t, s.Name);
+                    div.onclick = () => openChart(t);
                     container.appendChild(div);
                 });
             } catch (e) { console.error(e); }
@@ -224,6 +260,36 @@
             } catch (e) { alert('Gagal terhubung.'); }
         }
 
+        function promptSell(t) {
+            const v = prompt('Jual berapa lembar ' + t + '? (kosongkan / 0 = semua)');
+            if (v === null) return;
+            const q = parseInt(v, 10);
+            if (isNaN(q) || q < 1) { sell(t, -1); } else { sell(t, q); }
+        }
+
+        async function sell(ticker, qty) {
+            const token = localStorage.getItem('ct_token');
+            if (!token) { alert('Login dulu sebelum jual.'); return; }
+            try {
+                const res = await fetch(API_BASE + 'sell', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+                    body: JSON.stringify({ ticker: ticker, qty: qty })
+                });
+                const data = await res.json();
+                if (data.status === 'ok') {
+                    alert('Perintah jual dikirim. Menunggu tercatat di dashboard...');
+                    const st = await pollBuyStatus(data.orderId);
+                    if (st.status === 'Executed') { alert('Aksi jual tercatat di DashboardGUI \u2714 (' + (qty === -1 ? 'semua' : qty) + ' ' + ticker + ')'); }
+                    else if (st.status === 'Failed') { alert('Aksi jual gagal: ' + (st.message || 'tidak valid')); }
+                    else if (st.status === 'timeout') { alert('Belum ada konfirmasi dari dashboard (GUI/TUI untuk profil ini mungkin tidak terbuka). Order tetap menunggu di antrian.'); }
+                    else { alert('Status order: ' + st.status); }
+                }
+                else { alert('Gagal: ' + data.message); }
+                loadStocks();
+            } catch (e) { alert('Gagal terhubung.'); }
+        }
+
         async function voteDelete(ticker) {
             const token = localStorage.getItem('ct_token');
             if (!token) { alert('Login dulu.'); return; }
@@ -243,6 +309,7 @@
 
         async function loadChart(ticker, name) {
             const token = localStorage.getItem('ct_token');
+            curTicker = ticker; curName = name;
             document.getElementById('chartContainer').style.display = 'block';
             document.getElementById('chartTitle').innerText = ticker + ' - ' + name;
             try {
