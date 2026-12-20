@@ -578,6 +578,25 @@ $tabControl.Dock = [System.Windows.Forms.DockStyle]::Fill
 $tabControl.Font = New-Object System.Drawing.Font("Segoe UI", 10, [System.Drawing.FontStyle]::Bold)
 $form.Controls.Add($tabControl)
 
+# Menubar atas: tempat SATU-SATUNYA tombol Logout (tombol Logout lama di tab dihapus).
+# MenuStrip di-add SETELAH tabControl (Dock Fill): kontrol terakhir di-add di-layout
+# lebih dulu, jadi menubar mengklaim strip atas dan tabControl mengisi sisanya.
+$menuMain = New-Object System.Windows.Forms.MenuStrip
+$menuMain.Dock = [System.Windows.Forms.DockStyle]::Top
+$menuMain.BackColor = [System.Drawing.Color]::FromArgb(36, 36, 42)
+$menuMain.ShowItemToolTips = $false
+$miLogout = New-Object System.Windows.Forms.ToolStripMenuItem
+$miLogout.Text = "Logout"
+$miLogout.ForeColor = [System.Drawing.Color]::FromArgb(255, 130, 130)
+$miLogout.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
+$miLogout.Add_Click({
+    $Global:ActiveProfileName = ""
+    $Global:ProfilePath = ""
+    $form.Close()
+})
+[void]$menuMain.Items.Add($miLogout)
+$form.Controls.Add($menuMain)
+
 # =====================================================================
 # TAB 1: DASHBOARD UTAMA
 # =====================================================================
@@ -1275,28 +1294,12 @@ $btn12H = Create-TfButton "12 Jam" 330 720
 $btn1D = Create-TfButton "1 Hari" 410 1440
 
 
-$btnLogout = New-Object System.Windows.Forms.Button
-$btnLogout.Text = "Logout"
-$btnLogout.Location = New-Object System.Drawing.Point(1080, 5)
-$btnLogout.Size = New-Object System.Drawing.Size(80, 30)
-$btnLogout.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$btnLogout.BackColor = [System.Drawing.Color]::FromArgb(150, 50, 50)
-$btnLogout.ForeColor = [System.Drawing.Color]::White
-$btnLogout.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
-$btnLogout.Add_Click({
-    $Global:ActiveProfileName = ""
-    $Global:ProfilePath = ""
-    $form.Close()
-})
-
 $panelToolbar.Controls.Add($btn1M)
 $panelToolbar.Controls.Add($btn5M)
 $panelToolbar.Controls.Add($btn15M)
 $panelToolbar.Controls.Add($btn1H)
 $panelToolbar.Controls.Add($btn12H)
 $panelToolbar.Controls.Add($btn1D)
-$tabMain.Controls.Add($btnLogout)
-
 $btnStockPref = New-Object System.Windows.Forms.Button
 $btnStockPref.Text = "Preferensi..."
 $btnStockPref.Location = New-Object System.Drawing.Point(490, 5)
