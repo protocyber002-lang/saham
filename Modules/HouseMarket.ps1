@@ -20,6 +20,11 @@ $script:PsrCfg = @{
     PBeliDiskon = 0.5    # peluang pembeli random per jam saat diskon maksimal
     PBeliPenuh  = 0.05   # peluang pembeli random per jam di harga penuh
     PajakJual   = 10.0   # % pajak jual (dipotong dari payout)
+
+    # NPC penjual (listing-ulang otomatis)
+    NpcListingPerJam = 1.0  # jumlah rumah baru yg dipasang NPC per jam pasar
+    NpcMaxListings   = 3.0  # maksimal listing NPC aktif (DIJUAL) di pasar
+    NpcMarkupPersen  = 20.0 # markup harga NPC di atas nilai rumah (jitter -5..+5)
 }
 $script:WorkCfgStamp  = 0
 $script:HouseClockSec = 0.0
@@ -28,6 +33,14 @@ $script:NpcBuyerNames = @(
     'Bpk. Rahmat', 'Bu Sari', 'Keluarga Wijaya', 'PT Nusantara Propertindo',
     'Bpk. Gunawan', 'Bu Ratna', 'Keluarga Santoso', 'PT Cahaya Abadi',
     'Bpk. Hendra', 'Ibu Mayang'
+)
+
+# Pool NPC penjual (listing-ulang rumah) - terpisah dari pool pembeli agar
+# tidak ada NPC yang tampak membeli sekaligus menjual rumahnya sendiri.
+$script:NpcSellerNames = @(
+    'Bpk. Dermawan', 'Bu Kartini', 'Keluarga Mahendra', 'PT Griya Bangun Sejahta',
+    'Bpk. Yusuf', 'Bu Lestari', 'Keluarga Halim', 'CV Karya Mandiri',
+    'Bpk. Bagas', 'Ibu Farida'
 )
 
 function Get-PsrCfg([string]$key, [double]$def) {
@@ -56,7 +69,10 @@ function Reload-PasarConfig {
                         @('PasarRumah_DecayLantaiPersen', 'Lantai'),
                         @('PasarRumah_PeluangBeliDiskon', 'PBeliDiskon'),
                         @('PasarRumah_PeluangBeliPenuh', 'PBeliPenuh'),
-                        @('PasarRumah_PajakJualPersen', 'PajakJual'))) {
+                        @('PasarRumah_PajakJualPersen', 'PajakJual'),
+                        @('PasarRumah_NpcListingPerJam', 'NpcListingPerJam'),
+                        @('PasarRumah_NpcMaxListings', 'NpcMaxListings'),
+                        @('PasarRumah_NpcMarkupPersen', 'NpcMarkupPersen'))) {
                         $p = $wc.PSObject.Properties[$pair[0]]
                         if ($null -ne $p) { try { $script:PsrCfg[$pair[1]] = [double]$p.Value } catch { } }
                     }
@@ -145,9 +161,18 @@ function Invoke-HouseHourTick($list) {
             $e | Add-Member -MemberType NoteProperty -Name Status -Value "TERJUAL" -Force
             $e | Add-Member -MemberType NoteProperty -Name Pembeli -Value ([PSCustomObject]@{ Jenis = "random"; Nama = $nama; Waktu = ([DateTime]::UtcNow.ToString('o')) }) -Force
             $e | Add-Member -MemberType NoteProperty -Name HargaJual -Value $harga -Force
-            $pajak = Get-PsrCfg 'PajakJual' 10.0
-            $e | Add-Member -MemberType NoteProperty -Name PayoutNominal -Value ([Math]::Round($harga * (1.0 - ($pajak / 100.0)), 2)) -Force
-            $e | Add-Member -MemberType NoteProperty -Name PayoutStatus -Value "Menunggu" -Force
+            $lbName = ""
+            $lbPr = $e.PSObject.Properties['ListedBy']
+            if ($null -ne $lbPr -and $null -ne $lbPr.Value) { $lbName = [string]$lbPr.Value }
+            if (Test-NpcSeller $lbName) {
+                # penjual NPC: uang antar-NPC tidak masuk ledger - langsung lunas
+                $e | Add-Member -MemberType NoteProperty -Name PayoutNominal -Value 0.0 -Force
+                $e | Add-Member -MemberType NoteProperty -Name PayoutStatus -Value "Lunas" -Force
+            } else {
+                $pajak = Get-PsrCfg 'PajakJual' 10.0
+                $e | Add-Member -MemberType NoteProperty -Name PayoutNominal -Value ([Math]::Round($harga * (1.0 - ($pajak / 100.0)), 2)) -Force
+                $e | Add-Member -MemberType NoteProperty -Name PayoutStatus -Value "Menunggu" -Force
+            }
             $out += $e
             continue
         }
@@ -160,6 +185,73 @@ function Invoke-HouseHourTick($list) {
         }
         $e | Add-Member -MemberType NoteProperty -Name JamPasar -Value $jam -Force
         $out += $e
+    }
+    return $out
+}
+
+# Baca satu kunci angka dari work_config.json (dipakai utk nilai rumah wajar).
+function Get-PsrWorkValue([string]$key) {
+    try {
+        $wc = Read-JsonSafe $Global:WorkCfgPath $null
+        if ($null -ne $wc) {
+            $p = $wc.PSObject.Properties[$key]
+            if ($null -ne $p) { return [double]$p.Value }
+        }
+    } catch { }
+    return 0.0
+}
+
+function Test-NpcSeller([string]$name) {
+    if ($name -eq "") { return $false }
+    return ($script:NpcSellerNames -icontains $name)
+}
+
+# Buat satu listing rumah milik NPC penjual: tipe acak (bobot kecil lebih sering),
+# harga sekitar nilai wajar (HouseType*_Cost + markup + jitter), 0-1 fasilitas.
+function New-NpcListing {
+    $roll = Get-Random -Minimum 0 -Maximum 100
+    if ($roll -lt 50) { $typeName = 'Rumah 21'; $defCost = 500000.0 }
+    elseif ($roll -lt 80) { $typeName = 'Rumah 45'; $defCost = 1000000.0 }
+    else { $typeName = 'Rumah 90'; $defCost = 2500000.0 }
+    $n = 0
+    if ($typeName -match '(\d+)') { $n = [int]$matches[1] }
+    $cost = 0.0
+    if ($n -gt 0) { $cost = Get-PsrWorkValue ("HouseType{0}_Cost" -f $n) }
+    if ($cost -le 0) { $cost = $defCost }
+    $markup = (Get-PsrCfg 'NpcMarkupPersen' 20.0) + (Get-Random -Minimum -5 -Maximum 6)
+    if ($markup -lt 0.0) { $markup = 0.0 }
+    $harga = [Math]::Round($cost * (1.0 + ($markup / 100.0)), 0)
+    $fac = @()
+    if ((Get-Random -Minimum 0 -Maximum 100) -lt 40) { $fac = @('Carport') }
+    $nama = $script:NpcSellerNames[(Get-Random -Minimum 0 -Maximum $script:NpcSellerNames.Count)]
+    $hid = [Guid]::NewGuid().ToString("N")
+    Write-PasarLog ("[PASAR] NPC {0} memasang rumah baru {1} ({2}) - Rp {3:N0}" -f $nama, (Get-PasarShortId $hid), $typeName, $harga)
+    return (New-HouseListing $hid $nama $typeName $cost $fac $harga)
+}
+
+# NPC penjual mengisi stok pasar tiap jam pasar: tambah listing sampai batas
+# NpcMaxListings, maksimal NpcListingPerJam rumah per jam. Dipanggil dari
+# Tick-PasarRumah setelah Invoke-HouseHourTick (di dalam file lock).
+function Invoke-NpcRelist($list) {
+    $perJam = [int](Get-PsrCfg 'NpcListingPerJam' 1.0)
+    $maxList = [int](Get-PsrCfg 'NpcMaxListings' 3.0)
+    if ($perJam -le 0 -or $maxList -le 0) { return $list }
+    $npcAktif = 0
+    foreach ($e in @($list)) {
+        $st = ""
+        $stP = $e.PSObject.Properties['Status']
+        if ($null -ne $stP) { $st = [string]$stP.Value }
+        if ($st -ne "DIJUAL") { continue }
+        $lb = ""
+        $lbP = $e.PSObject.Properties['ListedBy']
+        if ($null -ne $lbP -and $null -ne $lbP.Value) { $lb = [string]$lbP.Value }
+        if (Test-NpcSeller $lb) { $npcAktif++ }
+    }
+    $out = @($list)
+    $added = 0
+    while ((($npcAktif + $added) -lt $maxList) -and ($added -lt $perJam)) {
+        $out += (New-NpcListing)
+        $added++
     }
     return $out
 }
@@ -219,15 +311,24 @@ function Process-HouseRequests($list, $reqs) {
             $hsp = $e.PSObject.Properties['HargaSekarang']
             if ($null -ne $hsp) { try { $harga = [double]$hsp.Value } catch { } }
             if ($harga -le 0) { Write-PasarLog ("[PASAR][WARN] Rumah {0} tanpa harga valid - permintaan Beli dibuang" -f (Get-PasarShortId $lid)); continue }
-            $pajak = Get-PsrCfg 'PajakJual' 10.0
-            $payout = [Math]::Round($harga * (1.0 - ($pajak / 100.0)), 2)
-            $e | Add-Member -MemberType NoteProperty -Name Status -Value "MenungguPayout" -Force
             $e | Add-Member -MemberType NoteProperty -Name Pembeli -Value ([PSCustomObject]@{ Jenis = "profil"; Nama = $prof; Waktu = ([DateTime]::UtcNow.ToString('o')) }) -Force
             $e | Add-Member -MemberType NoteProperty -Name HargaJual -Value $harga -Force
-            $e | Add-Member -MemberType NoteProperty -Name PayoutNominal -Value $payout -Force
-            $e | Add-Member -MemberType NoteProperty -Name PayoutStatus -Value "Menunggu" -Force
-            $out[$idx] = $e
-            Write-PasarLog ("[PASAR] Rumah {0} dibeli {1} (profil) - MenungguPayout utk {2}" -f (Get-PasarShortId $lid), $prof, $seller)
+            if (Test-NpcSeller $seller) {
+                # penjual NPC: tidak ada payout - rumah langsung lunas, pemain tinggal mengambil
+                $e | Add-Member -MemberType NoteProperty -Name Status -Value "TERJUAL" -Force
+                $e | Add-Member -MemberType NoteProperty -Name PayoutNominal -Value 0.0 -Force
+                $e | Add-Member -MemberType NoteProperty -Name PayoutStatus -Value "Lunas" -Force
+                $out[$idx] = $e
+                Write-PasarLog ("[PASAR] Rumah {0} dibeli {1} (profil) dari NPC {2} - tanpa payout, lunas" -f (Get-PasarShortId $lid), $prof, $seller)
+            } else {
+                $pajak = Get-PsrCfg 'PajakJual' 10.0
+                $payout = [Math]::Round($harga * (1.0 - ($pajak / 100.0)), 2)
+                $e | Add-Member -MemberType NoteProperty -Name Status -Value "MenungguPayout" -Force
+                $e | Add-Member -MemberType NoteProperty -Name PayoutNominal -Value $payout -Force
+                $e | Add-Member -MemberType NoteProperty -Name PayoutStatus -Value "Menunggu" -Force
+                $out[$idx] = $e
+                Write-PasarLog ("[PASAR] Rumah {0} dibeli {1} (profil) - MenungguPayout utk {2}" -f (Get-PasarShortId $lid), $prof, $seller)
+            }
         }
         elseif ($act -eq "Tarik") {
             $lid = ""
@@ -286,7 +387,10 @@ function Tick-PasarRumah {
             $hadReqs = $true
             $list = @(Process-HouseRequests $list $reqs)
         }
-        if ($hourTick) { $list = @(Invoke-HouseHourTick $list) }
+        if ($hourTick) {
+            $list = @(Invoke-HouseHourTick $list)
+            $list = @(Invoke-NpcRelist $list)
+        }
         $clean = @()
         $removedLunas = $false
         foreach ($e in $list) {
