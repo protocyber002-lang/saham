@@ -265,6 +265,35 @@ Write-Host " Hentikan dengan Ctrl+C atau tutup jendela ini." -ForegroundColor Cy
 Write-Host "==============================================================" -ForegroundColor Cyan
 $script:MeTick = 0
 $script:MeHistRetentionLast = $null
+
+# --- SERVER WEB TERGABUNG (gabung proses ME + Server) ---
+# Server HTTP (Core\Server.ps1, port 9000) berjalan sebagai thread runspace di
+# DALAM proses ME ini - satu proses powershell untuk ME + Web API. State dua
+# thread terpisah (seperti dua proses); semua tulis file tetap lewat pola
+# retry/lock Write-JsonSafe yang sama sehingga aman. Server.ps1 standalone
+# masih bisa dipakai - yang start kedua akan gagal bind port dan keluar.
+# Thread runspace = background thread: proses berakhir -> thread ikut berakhir.
+$script:MeWebPs = $null
+$script:MeWebRs = $null
+try {
+    $webScriptPath = Join-Path $PSScriptRoot "Server.ps1"
+    if (Test-Path $webScriptPath) {
+        $script:MeWebRs = [runspacefactory]::CreateRunspace()
+        $script:MeWebRs.Open()
+        $script:MeWebPs = [powershell]::Create()
+        $script:MeWebPs.Runspace = $script:MeWebRs
+        [void]$script:MeWebPs.AddScript((". '" + $webScriptPath + "'"))
+        $script:MeWebHandle = $script:MeWebPs.BeginInvoke()
+        Write-Log "[ME] Server web (port 9000) tergabung dalam proses ini (thread runspace)."
+    } else {
+        Write-Log "[ME][WARN] Core\Server.ps1 tidak ditemukan - web API tidak ikut berjalan."
+    }
+} catch {
+    Write-Log ("[ME][WARN] Server web tergabung gagal start (jalankan Core\Server.ps1 manual bila perlu): " + $_.Exception.Message)
+    $script:MeWebPs = $null
+    $script:MeWebRs = $null
+}
+
 try {
 while ($true) {
     try {
@@ -407,6 +436,8 @@ while ($true) {
     Start-Sleep -Seconds 1
 }
 } finally {
-    Write-Log "[ME] === MARKET ENGINE STOPPED === (PID $PID)"
+    # Server web tergabung adalah thread background proses ini - ikut berakhir
+    # saat proses keluar (tidak perlu Stop() manual yang bisa menggantung di GetContext).
+    Write-Log "[ME] === MARKET ENGINE STOPPED === (PID $PID) - server web tergabung ikut berakhir"
     if ($null -ne $script:MeLock) { try { $script:MeLock.Dispose() } catch {} }
 }
