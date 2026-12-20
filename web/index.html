@@ -202,8 +202,9 @@
                 const res = await fetch(API_BASE + 'portfolio', { headers: { 'Authorization': 'Bearer ' + token } });
                 const d = await res.json();
                 window.portfolio = {};
+                window.portfolioOk = (d.status === 'ok');
                 if (d.status === 'ok') { (d.items || []).forEach(it => { window.portfolio[it.Ticker] = it; }); }
-            } catch (e) {}
+            } catch (e) { window.portfolioOk = false; }
         }
 
         function refreshNow() {
@@ -358,7 +359,11 @@
             container.innerHTML = '';
             window.stockNames = window.stockNames || {};
             if (list.length === 0) {
-                container.innerHTML = '<p style="color:#888; text-align:center; padding:20px;">Belum punya saham. Beli lewat Halaman Utama.</p>';
+                if (window.portfolioOk === false) {
+                    container.innerHTML = '<p style="color:#ff6b6b; text-align:center; padding:20px;">Gagal memuat data portfolio.<br>Kemungkinan server game masih proses lama (belum di-restart setelah update).<br>Restart game/ME lalu refresh halaman ini.</p>';
+                } else {
+                    container.innerHTML = '<p style="color:#888; text-align:center; padding:20px;">Belum punya saham. Beli lewat Halaman Utama.</p>';
+                }
                 return;
             }
             list.forEach(it => {
