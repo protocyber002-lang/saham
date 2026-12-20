@@ -820,12 +820,15 @@ $btnCardsMax.Cursor = [System.Windows.Forms.Cursors]::Hand
 $btnCardsMax.Add_Click({ Set-CardsMaximized (-not $Global:CardsMaximized) })
 
 # Host sisi kanan header: countdown reload grafik kartu (di kiri tombol Layar Penuh)
+# PENTING urutan Add di WinForms: kontrol yang ditambahkan PERTAMA di-layout TERAKHIR
+# (mengambil sisa ruang). Jadi kontrol Dock Fill WAJIB di-add sebelum kontrol edge,
+# bila tidak label Fill memenuhi seluruh host dan ujungnya tertutup tombol edge
+# (teks "reload grafik dalam N dtk" tersembunyi di bawah tombol Layar Penuh).
 $cntHost = New-Object System.Windows.Forms.Panel
 $cntHost.Dock = [System.Windows.Forms.DockStyle]::Right
 $cntHost.Width = 300
 $cntHost.BackColor = $ColorBg
 $cardsHeader.Controls.Add($cntHost)
-$cntHost.Controls.Add($btnCardsMax)
 
 $lblCardCountdown = New-Object System.Windows.Forms.Label
 $lblCardCountdown.Text = ""
@@ -835,6 +838,7 @@ $lblCardCountdown.TextAlign = [System.Drawing.ContentAlignment]::MiddleRight
 $lblCardCountdown.Dock = [System.Windows.Forms.DockStyle]::Fill
 $lblCardCountdown.Visible = $false
 $cntHost.Controls.Add($lblCardCountdown)
+$cntHost.Controls.Add($btnCardsMax)
 
 $Global:CardsMaximized = $false
 function Set-CardsMaximized([bool]$on) {
