@@ -204,8 +204,16 @@ function Load-MarketData {
     }
 
     if ($parsed.Count -eq 0) {
-        Write-Log "File kosong/baru. Melakukan Backfill 1 Jam (720 candle)..."
         $parsed = $defaults
+        if (-not $script:HistInJson) {
+            # Fase 4 mode DB: History tidak diperlukan di memori ME (GUI/web baca
+            # langsung dari stock_history). Candle baru terkumpul via CandleMap.
+            Write-Log "[ME] File kosong/baru (mode DB) - tanpa backfill sintetis; candle menit baru terkumpul otomatis."
+            foreach ($s in $parsed) { $s.History = @() }
+            Save-MarketData $parsed | Out-Null
+            return $parsed
+        }
+        Write-Log "File kosong/baru. Melakukan Backfill 1 Jam (720 candle)..."
         $now = [DateTime]::Now
         foreach ($s in $parsed) {
             $s.History = @()
@@ -229,6 +237,14 @@ function Load-MarketData {
         Save-MarketData $parsed | Out-Null
     }
     elseif ($needsBackfill) {
+        if (-not $script:HistInJson) {
+            # Fase 4 mode DB: JANGAN restore/backfill. stocks.json ringan memang
+            # tanpa History -> tanpa guard ini ME me-query + mem-parse 1000 candle
+            # x semua ticker SETIAP TICK (Load-MarketData dipanggil per detik) dan
+            # membanjiri log 'dipulihkan dari DB'. GUI/web membaca dari DB langsung.
+            foreach ($s in $parsed) { $s.History = @() }
+            return $parsed
+        }
         Write-Log "[ME] Ada saham dgn history <5 candle. Backfill HANYA saham tsb; saham lain (termasuk saham baru admin) DIPERTAHANKAN."
         $now = [DateTime]::Now
         foreach ($s in $parsed) {
