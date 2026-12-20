@@ -11,6 +11,17 @@ function Write-Log {
     }
     $prefix = "[{0}] [{1}]" -f $ts, $Tag
     if ($Level -ne "INFO") { $prefix = "$prefix[$Level]" }
+    # Log juga ke file (server web bisa berjalan sebagai thread di proses ME -
+    # output konsol thread tidak terlihat bila ME berjalan tanpa jendela).
+    # Rotasi sederhana: file > 2 MB dikosongkan.
+    try {
+        $logRoot = Split-Path -Parent $PSScriptRoot
+        if ($logRoot) {
+            $slog = Join-Path $logRoot "Data\server.log"
+            if ((Test-Path $slog) -and ((Get-Item $slog -ErrorAction Stop).Length -gt 2MB)) { Set-Content -Path $slog -Value "" -Encoding UTF8 }
+            [System.IO.File]::AppendAllText($slog, "$prefix $Message`r`n")
+        }
+    } catch {}
     Write-Host ($prefix + " " + $Message) -ForegroundColor $color
 }
 

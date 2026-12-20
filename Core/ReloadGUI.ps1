@@ -80,18 +80,17 @@ $Global:MeLockPath = Join-Path $Global:RootPath "Data\market_engine.lock"
 $Global:ServerLockPath = Join-Path $Global:RootPath "Data\server.lock"
 
 $script:Components = @(
-    @{ Key = "MarketEngine"; Title = "Market Engine";    Script = "Core\MarketEngine.ps1"; Window = "Hidden" }
-    @{ Key = "Server";       Title = "Server (Web API)"; Script = "Core\Server.ps1";       Window = "Hidden" }
+    @{ Key = "MarketEngine"; Title = "Market Engine (Web API tergabung)"; Script = "Core\MarketEngine.ps1"; Window = "Hidden" }
     @{ Key = "ServerGUI";    Title = "Server Monitor";   Script = "Core\ServerGUI.ps1";    Window = "Hidden" }
     @{ Key = "AdminGUI";     Title = "Admin GUI";        Script = "Core\AdminGUI.ps1";     Window = "Hidden" }
     @{ Key = "DashboardGUI"; Title = "Dashboard GUI";    Script = "Core\DashboardGUI.ps1"; Window = "Hidden" }
     @{ Key = "TUI";          Title = "TUI (Start-Game)"; Script = "Start-Game.ps1";        Window = "Minimized" }
 )
 
-# Tampilan dikelompokkan: Core (Market Engine + Server) tetap 2 proses terpisah,
-# tapi tampil sebagai SATU baris + satu tombol restart grup (Opsi 3, kosmetik saja).
+# Server web TERGABUNG dalam proses Market Engine (thread runspace, port 9000) -
+# tidak ada lagi proses Server terpisah; Core = 1 proses.
 $script:DisplayGroups = @(
-    @{ Key = "Core";         Title = "Core (ME + Server)"; Members = @("MarketEngine", "Server") }
+    @{ Key = "Core";         Title = "Core (ME + Web API)"; Members = @("MarketEngine") }
     @{ Key = "ServerGUI";    Title = "Server Monitor";     Members = @("ServerGUI") }
     @{ Key = "AdminGUI";     Title = "Admin GUI";          Members = @("AdminGUI") }
     @{ Key = "DashboardGUI"; Title = "Dashboard GUI";      Members = @("DashboardGUI") }
