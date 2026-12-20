@@ -5534,9 +5534,14 @@ $timer.Start()
 
 $form.Add_FormClosing({
     [SleepPreventer]::AllowSleep()
+    # Flush buffer ledger SEBELUM save terakhir & proses keluar. Tanpa ini, arus uang
+    # <=60 detik terakhir (Klik/AutoKlik/SewaRumah) masuk file save tapi hilang dari
+    # ledger -> drift positif permanen setiap game ditutup (terdeteksi audit Opsi C).
+    try { Flush-LedgerBuffers } catch { }
     Save-GameData
     Unlock-GuiProfile
     $timer.Stop()
+    try { Close-GameDb } catch { }
 })
 
 [void]$form.ShowDialog()
