@@ -551,6 +551,52 @@ while ($listener.IsListening) {
                     }
                 }
             }
+            elseif ($path -eq "/api/portfolio") {
+                if (-not $isValid) { $respJson = '{"status":"error","message":"Unauthorized"}'; $res.StatusCode = 401 }
+                else {
+                    $profName = Get-DeviceProfile $devs $auth.Substring(7)
+                    if ([string]::IsNullOrWhiteSpace($profName)) {
+                        $respJson = '{"status":"error","message":"Login profil dulu"}'
+                        $res.StatusCode = 403
+                    }
+                    else {
+                        # Baca portfolio profil dari save file (Data\profiles\<nama>.json)
+                        # lalu gabungkan harga terkini dari stocks.json utk P/L.
+                        $safeName = ($profName -replace '[^A-Za-z0-9._-]', '')
+                        $profPath = Join-Path (Join-Path $root "Data\profiles") ($safeName + ".json")
+                        $items = @()
+                        $stObj = Read-JsonSafe $profPath $null
+                        $stocksObj = Read-JsonSafe $stocksPath $null
+                        if ($null -ne $stObj) {
+                            $pfObj = $null
+                            $pfProp = $stObj.PSObject.Properties['Portfolio']
+                            if ($null -ne $pfProp) { $pfObj = $pfProp.Value }
+                            if ($null -ne $pfObj) {
+                                foreach ($p in $pfObj.PSObject.Properties) {
+                                    $tk = [string]$p.Name
+                                    $sh = 0.0; $avg = 0.0
+                                    try { $sh = [double]$p.Value.Shares } catch { $sh = 0.0 }
+                                    try { $avg = [double]$p.Value.AvgPrice } catch { $avg = 0.0 }
+                                    if ($sh -le 0) { continue }
+                                    $nm = $tk; $pr = 0.0
+                                    if ($null -ne $stocksObj) {
+                                        foreach ($sx in @($stocksObj)) {
+                                            if ([string]$sx.Ticker -eq $tk) {
+                                                try { $pr = [double]$sx.Price } catch { $pr = 0.0 }
+                                                $nmProp = $sx.PSObject.Properties['Name']
+                                                if ($null -ne $nmProp) { $nm = [string]$nmProp.Value }
+                                                break
+                                            }
+                                        }
+                                    }
+                                    $items += @{ Ticker = $tk; Name = $nm; Shares = $sh; AvgPrice = $avg; Price = $pr }
+                                }
+                            }
+                        }
+                        $respJson = @{ status = "ok"; profile = $profName; items = $items } | ConvertTo-Json -Depth 5 -Compress
+                    }
+                }
+            }
             else { $respJson = '{"status":"error","message":"Not Found"}'; $res.StatusCode = 404 }
         }
 
