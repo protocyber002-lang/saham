@@ -74,6 +74,11 @@ function Enter-QueueLock {
 function Exit-QueueLock($fs) { if ($fs) { try { $fs.Close() } catch {} } }
 $webRoot     = Join-Path $root "web"
 . (Join-Path $root "Modules\Storage.ps1")
+# Fase 4: /api/history baca candle dari SQLite (stock_history) dulu.
+try {
+    . (Join-Path $root "Modules\Db.ps1")
+    . (Join-Path $root "Modules\DataStore.ps1")
+} catch { Write-Host ("[SERVER][WARN] Modul DB gagal dimuat - /api/history fallback JSON: " + $_.Exception.Message) }
 
 if (-not (Test-Path (Join-Path $root "Data"))) { New-Item -ItemType Directory -Path (Join-Path $root "Data") -Force | Out-Null }
 $Global:PairingCode | Set-Content (Join-Path $root "Data\pairing.txt") -Encoding UTF8
@@ -342,13 +347,19 @@ while ($listener.IsListening) {
                     $ticker = $req.QueryString["ticker"]
                     if (-not $ticker) { $ticker = "AAPL" }
                     
-                    $histData = @()
-                    $stocks = Read-JsonSafe $stocksPath $null
-                    if ($null -ne $stocks) {
-                        foreach ($s in $stocks) {
-                            if ($s.Ticker -eq $ticker) {
-                                if ($s.History) { $histData = $s.History }
-                                break
+                    # Fase 4: DB dulu (stock_history); fallback History JSON bila
+                    # DB gagal/kosong (kompatibel mode lama).
+                    $histData = $null
+                    try { $histData = Get-StockHistoryDB -Ticker ([string]$ticker) -Limit 1000 } catch { $histData = $null }
+                    if ($null -eq $histData -or @($histData).Count -eq 0) {
+                        $histData = @()
+                        $stocks = Read-JsonSafe $stocksPath $null
+                        if ($null -ne $stocks) {
+                            foreach ($s in $stocks) {
+                                if ($s.Ticker -eq $ticker) {
+                                    if ($s.History) { $histData = $s.History }
+                                    break
+                                }
                             }
                         }
                     }

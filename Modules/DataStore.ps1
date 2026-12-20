@@ -135,6 +135,34 @@ function Mirror-SeCandles {
     } catch { }
 }
 
+# Fase 4: History grafik bersumber stock_history. Baca candle terakhir per ticker
+# (DESC lalu di-reverse -> urut waktu naik) dalam format titik History lama:
+# @{Time=TimeIso; O; H; L; C; Price=C} - kompatibel semua pembaca lama. Silent-fail (return $null).
+function Get-StockHistoryDB {
+    param([string]$Ticker, [int]$Limit = 1000)
+    try {
+        if ([string]::IsNullOrWhiteSpace($Ticker)) { return $null }
+        $db = Get-GameDb
+        if ($null -eq $db) { return $null }
+        if ($Limit -lt 1) { $Limit = 1 }
+        $rows = @(Invoke-DbQuery -Connection $db -Sql "SELECT TimeIso, O, H, L, C FROM stock_history WHERE Ticker = @t ORDER BY TimeIso DESC LIMIT @n;" -Params @{ t = [string]$Ticker; n = $Limit })
+        $out = @()
+        for ($i = $rows.Count - 1; $i -ge 0; $i--) {
+            $r = $rows[$i]
+            if ($null -eq $r) { continue }
+            $out += @{
+                Time  = [string]$r.TimeIso
+                O     = [double]$r.O
+                H     = [double]$r.H
+                L     = [double]$r.L
+                C     = [double]$r.C
+                Price = [double]$r.C
+            }
+        }
+        return $out
+    } catch { return $null }
+}
+
 # Fase 3b: cermin antrean dividen (dividend_payouts.json). Batch 1 transaksi, INSERT OR REPLACE per Id
 # (idempotent - status ter-update saat dikirim ulang). Silent-fail - JSON tetap sumber kebenaran.
 function Mirror-SeDivPayouts {

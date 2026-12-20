@@ -262,6 +262,36 @@ if (-not $ok) {
     exit 1
 }
 
+# Fase 4: mirror history ke SQLite (stock_history) supaya pembaca DB-first
+# tidak menampilkan candle lama. -Replace menghapus candle lama ticker ini dulu.
+# Silent-fail: bila DB tidak tersedia, JSON tetap ditulis (mode lama tetap jalan).
+try {
+    . (Join-Path $PSScriptRoot "..\Modules\Db.ps1")
+    . (Join-Path $PSScriptRoot "..\Modules\DataStore.ps1")
+    if ($null -ne (Get-GameDb)) {
+        if ($Replace) {
+            $null = Invoke-DbExec -Connection (Get-GameDb) -Sql "DELETE FROM stock_history WHERE Ticker = @t;" -Params @{ t = [string]$Ticker }
+        }
+        $candles = @()
+        foreach ($p in @($newHist)) {
+            $dt = [DateTime]::MinValue
+            if (-not [DateTime]::TryParse([string]$p.Time, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind, [ref]$dt)) {
+                if (-not [DateTime]::TryParse([string]$p.Time, [ref]$dt)) { continue }
+            }
+            $oV = [double]$p.O; $hV = [double]$p.H; $lV = [double]$p.L; $cV = [double]$p.C
+            $candles += @{ Ticker = [string]$Ticker; MinuteKey = $dt.ToString("yyyyMMddHHmm"); TimeIso = $dt.ToString("o"); O = $oV; H = $hV; L = $lV; C = $cV }
+        }
+        if (@($candles).Count -gt 0) {
+            Mirror-SeCandles $candles
+            Write-Host ("DB mirror  : {0} candle -> stock_history{1}" -f @($candles).Count, $(if ($Replace) { " (candle lama dihapus)" } else { "" }))
+        }
+    } else {
+        Write-Host "DB mirror   : dilewati (game.db tidak tersedia)"
+    }
+} catch {
+    Write-Host ("DB mirror   : gagal (dibiarkan) - " + $_.Exception.Message) -ForegroundColor DarkGray
+}
+
 Write-Host ""
 Write-Host ("SUKSES: {0} -> History {1} titik (dari {2} titik asli Yahoo)." -f $Ticker, $newHist.Count, @($realPts).Count) -ForegroundColor Green
 if ($Replace) { Write-Host ("Price saham diset ke last close asli: {0}" -f $target.Price) }
