@@ -183,6 +183,22 @@ try {
     if ($null -ne $audDb) { try { Close-Db -Connection $audDb } catch { } }
 }
 
+# 15. Fase 4: roundtrip Get-StockHistoryDB - tulis 2 candle, baca balik urut waktu naik
+try {
+    $isoH1 = [DateTime]::UtcNow.AddMinutes(-2).ToString("o")
+    $isoH2 = [DateTime]::UtcNow.AddMinutes(-1).ToString("o")
+    Mirror-SeCandles @(
+        @{ Ticker = "SMOKEHIST"; MinuteKey = "smokeh-1"; TimeIso = $isoH1; O = 10.0; H = 12.0; L = 9.0; C = 11.0 }
+        @{ Ticker = "SMOKEHIST"; MinuteKey = "smokeh-2"; TimeIso = $isoH2; O = 11.0; H = 13.0; L = 10.5; C = 12.5 }
+    )
+    $hist = Get-StockHistoryDB -Ticker "SMOKEHIST" -Limit 10
+    $histArr = @($hist)
+    $okHist = ($histArr.Count -eq 2 -and [double]$histArr[0].C -eq 11.0 -and [double]$histArr[1].C -eq 12.5 -and [double]$histArr[1].Price -eq 12.5)
+    Check "15. Get-StockHistoryDB roundtrip (2 candle urut waktu, Price=C)" $okHist
+} catch {
+    Check ("15. Get-StockHistoryDB - GAGAL: " + $_.Exception.Message) $false
+}
+
 Close-GameDb
 Write-Host ""
 Write-Host ("SMOKE RESULT: $pass/$($pass + $fail) PASS") -ForegroundColor $(if ($fail -eq 0) { "Green" } else { "Red" })

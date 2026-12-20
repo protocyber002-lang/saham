@@ -978,10 +978,10 @@ function Get-MomentumStocks([bool]$rising) {
         if ($win -lt 2) { $win = 2 }
         $cutoff = [DateTime]::Now.AddSeconds(-$win).AddSeconds(-2)
         foreach ($s in (Load-StocksData)) {
-            $hP = $s.PSObject.Properties['History']
-            if ($null -eq $hP -or $null -eq $hP.Value) { continue }
+            $histPts = @(Get-HistoryFor $s)
+            if ($histPts.Count -eq 0) { continue }
             $pts = @()
-            foreach ($pt in @($hP.Value)) {
+            foreach ($pt in $histPts) {
                 $t = $null
                 try {
                     $tP = $pt.PSObject.Properties['Time']
@@ -1603,9 +1603,8 @@ function Sync-IpoRows {
             $chg = 0.0
             $haveChg = $false
             try {
-                $hP = $s.PSObject.Properties['History']
-                if ($null -ne $hP -and $null -ne $hP.Value) {
-                    $hist = @($hP.Value)
+                $hist = @(Get-HistoryFor $s)
+                if ($hist.Count -gt 0) {
                     $base = 0.0
                     $haveBase = $false
                     $cutoff = [DateTime]::Now.AddMinutes(-60.0)
@@ -1673,9 +1672,9 @@ function Get-IpoStockDetail([string]$tk) {
         $trough = [double]::MaxValue
         $troughAt = $null
         $earliest = $null
-        $hP = $s.PSObject.Properties['History']
-        if ($null -ne $hP -and $null -ne $hP.Value) {
-            foreach ($pt in @($hP.Value)) {
+        $selHist = @(Get-HistoryFor $s)
+        if ($selHist.Count -gt 0) {
+            foreach ($pt in $selHist) {
                 $p = Get-HistPricePt $pt
                 $t = $null
                 try {
@@ -4385,7 +4384,12 @@ function Update-AllUI {
         }
         
         $trendPct = 0.0
-        if ($s.History -and $s.History.Count -gt 1) { $trendPct = (($s.Price - $s.History[0].Price) / $s.History[0].Price) * 100 }
+        $histTrend = @(Get-HistoryFor $s)
+        if ($histTrend.Count -gt 1) {
+            $baseP = 0.0
+            try { $baseP = [double](Get-HistPricePt $histTrend[0]) } catch { $baseP = 0.0 }
+            if ($baseP -gt 0) { $trendPct = (($s.Price - $baseP) / $baseP) * 100 }
+        }
         $trendStr = "{0:F2}%" -f $trendPct
         if ($trendPct -gt 0) { $trendStr = "+$trendStr" }
         
@@ -4752,11 +4756,47 @@ function Get-CardDirection($hist) {
     return $res
 }
 
+# Fase 4: History grafik utk satu saham - DB dulu (stock_history via
+# Get-StockHistoryDB), fallback ke History di JSON (mode lama / DB mati).
+# Cache ~2 dtk per ticker agar timer GUI tidak membanjiri DB tiap tick.
+# Titik berformat PSCustomObject {Time,O,H,L,C,Price} - kompatibel pembaca lama.
+function Get-HistoryFor($s) {
+    if ($null -eq $s) { return @() }
+    $tk = ""
+    try { $tk = [string]$s.Ticker } catch { }
+    if ([string]::IsNullOrWhiteSpace($tk)) { return @() }
+    try {
+        $now = [DateTime]::Now
+        if ($null -eq $script:HistCache) { $script:HistCache = @{} }
+        if ($script:HistCache.ContainsKey($tk)) {
+            $ce = $script:HistCache[$tk]
+            if ($null -ne $ce -and ($now - [DateTime]$ce.At).TotalSeconds -lt 2.0) { return $ce.Data }
+        }
+        $pts = $null
+        try {
+            $rows = Get-StockHistoryDB -Ticker $tk -Limit 1000
+            if ($null -ne $rows -and @($rows).Count -gt 0) {
+                $pts = @()
+                foreach ($r in @($rows)) {
+                    $pts += [PSCustomObject]@{ Time = [string]$r.Time; O = [double]$r.O; H = [double]$r.H; L = [double]$r.L; C = [double]$r.C; Price = [double]$r.Price }
+                }
+            }
+        } catch { $pts = $null }
+        if ($null -eq $pts) {
+            $pts = @()
+            try {
+                $hP = $s.PSObject.Properties['History']
+                if ($null -ne $hP -and $null -ne $hP.Value) { $pts = @($hP.Value) }
+            } catch { $pts = @() }
+        }
+        $script:HistCache[$tk] = @{ At = $now; Data = $pts }
+        return $pts
+    } catch { return @() }
+}
+
 function Update-CardDirLabel($info, $s) {
     try {
-        $hP = $s.PSObject.Properties['History']
-        $hist = @()
-        if ($null -ne $hP -and $null -ne $hP.Value) { $hist = @($hP.Value) }
+        $hist = @(Get-HistoryFor $s)
         $di = Get-CardDirection $hist
         if ($di.Dir -eq "naik") {
             $info.Dir.Text = ("+ NAIK ({0} dtk)" -f $di.Sec)
@@ -4815,8 +4855,8 @@ function Update-StockCards([object[]]$stocks = $null) {
             $basePrice = 0.0
             $haveBase = $false
             try {
-                if ($null -ne $s.PSObject.Properties['History'] -and $null -ne $s.History) {
-                    $hist = @($s.History)
+                $hist = @(Get-HistoryFor $s)
+                if ($hist.Count -gt 0) {
                     $total = $hist.Count
                     if ($total -gt 0) {
                         $stride = [Math]::Max(1, [int][Math]::Ceiling($total / 240.0))
@@ -4923,7 +4963,9 @@ function Update-Chart {
     $stocks = Load-StocksData
     $selData = $stocks | Where-Object { $_.Ticker -eq $Global:SelectedTicker } | Select-Object -First 1
 
-    if ($selData -and $selData.History) {
+    $selHist = @()
+    if ($selData) { $selHist = @(Get-HistoryFor $selData) }
+    if ($selHist.Count -gt 0) {
         $chart.Series[0].Points.Clear()
 
         # Mode candlestick vs garis
@@ -4945,7 +4987,7 @@ function Update-Chart {
         # buffer candle utk agregasi (digambar setelah loop)
         $cBuf = @()
 
-        foreach ($pt in $selData.History) {
+        foreach ($pt in $selHist) {
             try {
                 $price = 0.0
                 $oV = 0.0; $hV = 0.0; $lV = 0.0
@@ -4957,7 +4999,7 @@ function Update-Chart {
                 $hPr = $pt.PSObject.Properties['H']; if ($null -ne $hPr -and $null -ne $hPr.Value) { $hV = [double]$hPr.Value } else { $hV = $price }
                 $lPr = $pt.PSObject.Properties['L']; if ($null -ne $lPr -and $null -ne $lPr.Value) { $lV = [double]$lPr.Value } else { $lV = $price }
                 
-                $dt = [DateTime]::Now.AddSeconds($idx - $selData.History.Count)
+                $dt = [DateTime]::Now.AddSeconds($idx - $selHist.Count)
                 if ($null -ne $pt.Time) {
                     $timeStr = [string]$pt.Time
                     if ($timeStr -match '^\d{10,13}$') {

@@ -25,6 +25,26 @@ function Write-Log($msg) {
 
 function Save-MarketData($stocks) {
     try {
+        # Fase 4: bila History bersumber DB (DB sehat saat startup), stocks.json
+        # ditulis RINGAN tanpa History (candle menit sudah masuk stock_history
+        # via Mirror-SeCandles). File jauh lebih kecil - tulis cepat & jarang korup.
+        if (-not $script:HistInJson) {
+            $light = @()
+            foreach ($s in $stocks) {
+                if ($null -eq $s) { continue }
+                if ($s -is [System.Collections.IDictionary]) {
+                    $clone = [hashtable]$s.Clone()
+                    $clone.Remove('History') | Out-Null
+                } else {
+                    $clone = $s.PSObject.Copy()
+                    try { $clone.PSObject.Properties.Remove('History') } catch { }
+                }
+                $light += $clone
+            }
+            $ok = Write-JsonSafe $Global:StockDataPath $light 5
+            if (-not $ok) { Write-Log "SAVE ERROR: tulis stocks.json gagal setelah 10x retry" }
+            return $ok
+        }
         # Konversi Time ke string ISO agar aman saat diserialisasi
         foreach ($s in $stocks) {
             $newHist = @()
@@ -87,6 +107,26 @@ function Add-Announcement($msg) {
         while (@($items).Count -gt 50) { $items = @($items[1..(@($items).Count - 1)]) }
         Write-JsonSafe $annPath $items 4 | Out-Null
     } catch { }
+}
+
+# Fase 4: pulihkan History grafik saham dari stock_history (DB) sebelum
+# backfill sintetis dipakai. Return $true bila cukup data (>=5 titik).
+function Restore-HistoryFromDb($s) {
+    try {
+        if ($null -eq $s) { return $false }
+        if ($null -eq (Get-GameDb)) { return $false }
+        $rows = Get-StockHistoryDB -Ticker ([string]$s.Ticker) -Limit 1000
+        if ($null -eq $rows -or @($rows).Count -lt 5) { return $false }
+        $hist = @()
+        foreach ($r in @($rows)) {
+            $t = [DateTime]::Now
+            if (-not [DateTime]::TryParse([string]$r.Time, [ref]$t)) { continue }
+            $hist += @{ Time = $t; O = [double]$r.O; H = [double]$r.H; L = [double]$r.L; C = [double]$r.C; Price = [double]$r.Price }
+        }
+        if (@($hist).Count -lt 5) { return $false }
+        $s.History = $hist
+        return $true
+    } catch { return $false }
 }
 
 function Load-MarketData {
@@ -190,6 +230,12 @@ function Load-MarketData {
         $now = [DateTime]::Now
         foreach ($s in $parsed) {
             if (@($s.History).Count -lt 5) {
+                # Fase 4: coba pulihkan dari DB dulu - backfill sintetis hanya
+                # bila DB juga tidak punya data utk saham ini.
+                if (Restore-HistoryFromDb $s) {
+                    Write-Log ("[ME] History saham {0} dipulihkan dari DB ({1} candle)." -f $s.Ticker, @($s.History).Count)
+                    continue
+                }
                 Write-Log ("[ME] Backfill saham: {0} (history cuma {1})" -f $s.Ticker, @($s.History).Count)
                 $s.History = @()
                 $currentPrice = $s.Price
@@ -305,6 +351,21 @@ try {
     Write-Log ("[ME][WARN] Server web tergabung gagal start (jalankan Core\Server.ps1 manual bila perlu): " + $_.Exception.Message)
     $script:MeWebPs = $null
     $script:MeWebRs = $null
+}
+
+# --- Fase 4: sumber kebenaran History grafik ---
+# DB sehat -> candle disimpan di stock_history & stocks.json RINGAN (tanpa
+# History). DB tidak tersedia -> mode lama (History tetap di stocks.json).
+$script:HistInJson = $true
+try {
+    if ($null -ne (Get-GameDb)) {
+        $script:HistInJson = $false
+        Write-Log "[ME] Fase 4: History grafik disimpan ke SQLite (stock_history) - stocks.json jadi ringan."
+    } else {
+        Write-Log "[ME][WARN] DB tidak tersedia - History tetap di stocks.json (mode lama)."
+    }
+} catch {
+    Write-Log "[ME][WARN] Cek DB gagal - History tetap di stocks.json (mode lama)."
 }
 
 try {
