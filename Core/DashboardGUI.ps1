@@ -1111,7 +1111,17 @@ function Flush-LedgerBuffers {
 # Saat menu kartu dibuka: perbarui nominal Rp sesuai harga terkini
 $Global:menuCardBuy.Add_Opening({
     param($sender, $e)
+    # Sinkron isi menu dengan kartu yang diklik: SourceControl = kontrol tempat menu dibuka
+    # (di-set oleh menuCardBuy.Show($sender, $e.Location)). Tanpa ini, CardSelTicker bisa
+    # basi dari pembukaan sebelumnya -> menu menampilkan ticker/harga kartu yang salah.
     $tk = $Global:CardSelTicker
+    try {
+        $src = $sender.SourceControl
+        if ($null -ne $src -and $null -ne $src.Tag -and ([string]$src.Tag) -ne "") {
+            $tk = [string]$src.Tag
+            $Global:CardSelTicker = $tk
+        }
+    } catch { }
     if ($tk -eq "") { $e.Cancel = $true; return }
     $stock = Load-StocksData | Where-Object { $_.Ticker -eq $tk } | Select-Object -First 1
     if (-not $stock) { $e.Cancel = $true; return }
