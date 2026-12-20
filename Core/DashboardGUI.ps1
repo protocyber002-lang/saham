@@ -890,6 +890,28 @@ function Format-Rupiah([double]$amount, [bool]$murni = $false) {
     return "Rp $s$out"
 }
 
+# Cash profil yang aman dibaca: Money umumnya angka, tapi bila suatu saat tersimpan
+# sebagai teks (round-trip data), cast [double] langsung bisa melempar exception ->
+# handler menu mati dan label "(cash kurang)" lama tidak pernah diperbarui (stale).
+function Get-PlayerMoney {
+    try {
+        $m = $null
+        if ($null -ne $Global:GameState -and $null -ne $Global:GameState.PSObject.Properties['Player']) {
+            $pp = $Global:GameState.Player.PSObject.Properties['Money']
+            if ($null -ne $pp) { $m = $pp.Value }
+        }
+        if ($null -eq $m) { return 0.0 }
+        if ($m -is [double] -or $m -is [int] -or $m -is [long] -or $m -is [single] -or $m -is [decimal]) { return [double]$m }
+        $v = 0.0
+        $sv = ([string]$m).Trim()
+        if ($sv -ne "") {
+            if ([double]::TryParse($sv, [System.Globalization.NumberStyles]::Any, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$v)) { return $v }
+            if ([double]::TryParse($sv, [System.Globalization.NumberStyles]::Any, [System.Globalization.CultureInfo]::CurrentCulture, [ref]$v)) { return $v }
+        }
+    } catch {}
+    return 0.0
+}
+
 # Total beli = harga x qty + fee bila saham pemain (rumus sama dengan Do-Buy)
 function Get-StockBuyTotal($stock, [int]$qty) {
     $cost = $stock.Price * $qty
@@ -1074,7 +1096,7 @@ $Global:menuCardBuy.Add_Opening({
     if ($tk -eq "") { $e.Cancel = $true; return }
     $stock = Load-StocksData | Where-Object { $_.Ticker -eq $tk } | Select-Object -First 1
     if (-not $stock) { $e.Cancel = $true; return }
-    $money = [double]$Global:GameState.Player.Money
+    $money = Get-PlayerMoney
     foreach ($mi in $Global:menuCardBuy.Items) {
         try {
             $total = Get-StockBuyTotal $stock ([int]$mi.Tag)
@@ -1086,7 +1108,14 @@ $Global:menuCardBuy.Add_Opening({
                 $mi.ForeColor = [System.Windows.Forms.SystemColors]::ControlText
                 $mi.Text = ("Beli {0} lembar {1} - {2}" -f [int]$mi.Tag, $tk, (Format-Rupiah $total))
             }
-        } catch { }
+        } catch {
+            # Gagal hitung item ini -> label NETRAL (tanpa "(cash kurang)") supaya
+            # label kurang dari pembukaan menu sebelumnya tidak ikut stale.
+            try {
+                $mi.ForeColor = [System.Windows.Forms.SystemColors]::ControlText
+                $mi.Text = ("Beli {0} lembar" -f [int]$mi.Tag)
+            } catch { }
+        }
     }
 })
 
@@ -1171,7 +1200,7 @@ $Global:menuOwned.Add_Opening({
             if ($null -eq $t) { continue }
             if ($t.Side -eq "B") {
                 $total = Get-StockBuyTotal $stock ([int]$t.Qty)
-                if ([double]$Global:GameState.Player.Money -lt $total) {
+                if ((Get-PlayerMoney) -lt $total) {
                     # Cash tidak cukup -> label merah + tanda "(cash kurang)"
                     $mi.ForeColor = $ColorDanger
                     $mi.Text = ("Beli +{0} lembar - {1} (cash kurang)" -f [int]$t.Qty, (Format-Rupiah $total))
@@ -5012,7 +5041,7 @@ function Do-Buy([int]$qty, [string]$tickerOverride = "") {
     $fee = 0.0
     if ($isPlayer) { $fee = [Math]::Round($cost * ((Get-Cfg 'Saham_DividenPct' 5.0) / 100.0), 2) }
     $total = $cost + $fee
-    if ($Global:GameState.Player.Money -ge $total) {
+    if ((Get-PlayerMoney) -ge $total) {
         Add-PlayerMoney (-$total) "BeliSaham" ("$qty lembar $target @ Rp " + (Format-Rupiah $stock.Price $true) + $(if ($fee -gt 0) { " (termasuk fee Rp $fee)" } else { "" }))
         if ($fee -gt 0) { Send-DividendPool $target $fee | Out-Null }
         Send-TradeLog (@{ Ticker = $target; Side = "BELI"; Qty = [double]$qty; Price = [double]$stock.Price; Trader = [string]$Global:ActiveProfileName }) | Out-Null
