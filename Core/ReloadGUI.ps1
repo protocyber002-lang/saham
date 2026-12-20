@@ -230,7 +230,24 @@ function Get-InstancesFor([string]$key, [string]$scriptRel, [object[]]$procs = $
             }
         }
     }
-    return $found
+    # HARDENING: buang entri null/tanpa PID dari hasil deteksi. Tanpa ini, satu elemen
+    # $null di array membuat Update-Status menampilkan JALAN (PID?) padahal handler
+    # Matikan/MATIKAN SEMUA melewatinya - status layar vs aksi jadi kontradiktif.
+    $valid = New-Object System.Collections.Generic.List[object]
+    foreach ($p in $found) {
+        if ($null -eq $p) {
+            Write-ReloadLog ("DIAG {0}: entri null dibuang dari hasil deteksi" -f $key)
+            continue
+        }
+        $vPid = 0
+        try { $vPid = [int]$p.ProcessId } catch { $vPid = 0 }
+        if ($vPid -eq 0) {
+            Write-ReloadLog ("DIAG {0}: entri tanpa PID valid dibuang (tipe: {1})" -f $key, $p.GetType().Name)
+            continue
+        }
+        $valid.Add($p)
+    }
+    return @($valid)
 }
 
 function Start-ComponentScript([string]$scriptRel, [string[]]$extraArgs = @(), [string]$windowMode = "Normal") {
@@ -366,54 +383,71 @@ function Update-Status {
     $profMap = Get-ProfileOwnerMap
     foreach ($g in $script:DisplayGroups) {
         $lbl = $script:GroupLabels[$g.Key]
-        $aliveCount = 0
+        # Semantik status per anggota:
+        #   JALAN      = ada entri dengan PID valid (> 0) dan proses terdeteksi
+        #   JALAN?     = hanya entri lock terkunci (PID -1) - proses kemungkinan hidup,
+        #                tapi PID tidak terbaca -> TIDAK boleh hijau (menyesatkan)
+        #   MATI       = tidak ada entri sama sekali
+        $jalanMembers = 0
+        $lockMembers = 0
         $alivePids = @()
         $profTags = @()
         foreach ($mKey in $g.Members) {
-            $inst = $instBy[$mKey]
-            if ($inst.Count -gt 0) {
-                $aliveCount++
-                foreach ($p in $inst) {
-                    if ([int]$p.ProcessId -gt 0) { $alivePids += $p.ProcessId }
-                    else { $alivePids += "PID?" }
-                    $tag = Get-InstProfileTag $profMap $p
-                    if ($tag -ne "" -and $profTags -notcontains $tag) { $profTags += $tag }
-                }
+            $hasPid = $false
+            $hasLock = $false
+            foreach ($p in $instBy[$mKey]) {
+                $vPid = 0
+                try { $vPid = [int]$p.ProcessId } catch { $vPid = 0 }
+                if ($vPid -gt 0) { $hasPid = $true; $alivePids += $vPid }
+                elseif ($vPid -eq -1) { $hasLock = $true }
+                $tag = Get-InstProfileTag $profMap $p
+                if ($tag -ne "" -and $profTags -notcontains $tag) { $profTags += $tag }
             }
+            if ($hasPid) { $jalanMembers++ } elseif ($hasLock) { $lockMembers++ }
         }
         $profSuffix = ""
         if ($profTags.Count -gt 0) { $profSuffix = " [" + ($profTags -join ", ") + "]" }
-        if ($aliveCount -eq 0) {
+        if ($jalanMembers -eq 0 -and $lockMembers -eq 0) {
             $lbl.Text = ("{0}: MATI" -f $g.Title)
             $lbl.ForeColor = [System.Drawing.Color]::FromArgb(255, 60, 60)
-        } elseif ($aliveCount -eq $g.Members.Count) {
+        } elseif ($jalanMembers -eq $g.Members.Count) {
             $lbl.Text = ("{0}: JALAN ({1}){2}" -f $g.Title, ($alivePids -join ", "), $profSuffix)
             $lbl.ForeColor = [System.Drawing.Color]::FromArgb(0, 200, 100)
-        } else {
-            # Rinci per anggota: mana yang hidup (dengan PID) dan mana yang tidak terdeteksi
+        } elseif ($jalanMembers -gt 0) {
+            # Rinci per anggota: mana yang hidup (PID valid), mana lock terkunci, mana mati
             $detail = @()
             foreach ($mKey in $g.Members) {
-                if ($instBy[$mKey].Count -gt 0) {
-                    $mPids = @()
-                    $mTags = @()
-                    foreach ($p in $instBy[$mKey]) {
-                        if ([int]$p.ProcessId -gt 0) { $mPids += $p.ProcessId }
-                        else { $mPids += "PID?" }
-                        $tag = Get-InstProfileTag $profMap $p
-                        if ($tag -ne "" -and $mTags -notcontains $tag) { $mTags += $tag }
-                    }
-                    $mSuffix = ""
-                    if ($mTags.Count -gt 0) { $mSuffix = " [" + ($mTags -join ", ") + "]" }
-                    $detail += ("{0} JALAN ({1}){2}" -f $mKey, ($mPids -join ","), $mSuffix)
-                } else {
-                    $detail += ("{0} MATI" -f $mKey)
+                $mPids = @()
+                $mLock = $false
+                $mTags = @()
+                foreach ($p in $instBy[$mKey]) {
+                    $vPid = 0
+                    try { $vPid = [int]$p.ProcessId } catch { $vPid = 0 }
+                    if ($vPid -gt 0) { $mPids += $vPid }
+                    elseif ($vPid -eq -1) { $mLock = $true }
+                    $tag = Get-InstProfileTag $profMap $p
+                    if ($tag -ne "" -and $mTags -notcontains $tag) { $mTags += $tag }
                 }
+                $mSuffix = ""
+                if ($mTags.Count -gt 0) { $mSuffix = " [" + ($mTags -join ", ") + "]" }
+                if ($mPids.Count -gt 0) { $detail += ("{0} JALAN ({1}){2}" -f $mKey, ($mPids -join ","), $mSuffix) }
+                elseif ($mLock) { $detail += ("{0} JALAN? (lock){1}" -f $mKey, $mSuffix) }
+                else { $detail += ("{0} MATI" -f $mKey) }
             }
             $prevPartial = $lbl.Text -like "*SEBAGIAN JALAN*"
             $lbl.Text = ("{0}: SEBAGIAN JALAN ({1}) [{2}]" -f $g.Title, ($alivePids -join ", "), ($detail -join " | "))
             $lbl.ForeColor = [System.Drawing.Color]::FromArgb(255, 180, 0)
             if (-not $prevPartial) {
                 Write-ReloadLog ("DIAG: {0} SEBAGIAN - {1}" -f $g.Key, ($detail -join " | "))
+            }
+        } else {
+            # Tidak ada PID valid, tapi lock file terkunci - proses kemungkinan hidup.
+            # Oranye + saran aksi, BUKAN hijau "JALAN (PID?)" yang kontradiktif dgn aksi.
+            $prevLock = $lbl.Text -like "*PID terkunci*"
+            $lbl.Text = ("{0}: JALAN? (PID terkunci - lock terkunci){1}" -f $g.Title, $profSuffix)
+            $lbl.ForeColor = [System.Drawing.Color]::FromArgb(255, 180, 0)
+            if (-not $prevLock) {
+                Write-ReloadLog ("DIAG: {0} diduga hidup via lock file terkunci tapi PID tidak terbaca - matikan manual via Task Manager bila perlu" -f $g.Key)
             }
         }
     }
@@ -490,6 +524,7 @@ foreach ($g in $script:DisplayGroups) {
         if ($confirm -ne [System.Windows.Forms.DialogResult]::Yes) { return }
         Write-ReloadLog ("=== MATIKAN GRUP: " + $g.Title + " ===")
         $targets = @()
+        $lockSkipped = 0
         foreach ($mKey in $g.Members) {
             $c2 = $null
             foreach ($cc in $script:Components) { if ($cc.Key -eq $mKey) { $c2 = $cc; break } }
@@ -497,7 +532,12 @@ foreach ($g in $script:DisplayGroups) {
             $instances = @(Get-InstancesFor $c2.Key $c2.Script)
             foreach ($p in $instances) {
                 if ($null -eq $p -or $null -eq $p.ProcessId -or [int]$p.ProcessId -le 0) {
-                    Write-ReloadLog ("SKIP {0}: entri proses tanpa PID valid (tipe entri: {1})" -f $c2.Key, $(if ($null -ne $p) { $p.GetType().Name } else { "null" }))
+                    if ($null -ne $p -and [int]$p.ProcessId -eq -1) {
+                        Write-ReloadLog ("SKIP {0}: komponen diduga HIDUP (lock file terkunci) tapi PID tidak terbaca - tutup manual via Task Manager, atau pakai Restart (paksa)" -f $c2.Key)
+                        $lockSkipped++
+                    } else {
+                        Write-ReloadLog ("SKIP {0}: entri proses tanpa PID valid (tipe entri: {1})" -f $c2.Key, $(if ($null -ne $p) { $p.GetType().Name } else { "null" }))
+                    }
                     continue
                 }
                 Send-GracefulStop $c2.Key $p
@@ -505,7 +545,11 @@ foreach ($g in $script:DisplayGroups) {
             }
         }
         if ($targets.Count -eq 0) {
-            Write-ReloadLog ("Tidak ada instance grup " + $g.Title + " yang berjalan.")
+            if ($lockSkipped -gt 0) {
+                Write-ReloadLog ("Grup {0}: tidak ada PID valid untuk dihentikan ({1} komponen diduga hidup via lock tanpa PID) - tutup manual via Task Manager, atau pakai Restart (paksa)." -f $g.Title, $lockSkipped)
+            } else {
+                Write-ReloadLog ("Tidak ada instance grup " + $g.Title + " yang berjalan.")
+            }
         } else {
             $uniqueTargets = @($targets | Sort-Object -Unique)
             $survivors = @(Wait-InstancesExit $uniqueTargets 15)
@@ -538,7 +582,11 @@ foreach ($g in $script:DisplayGroups) {
             $instances = @(Get-InstancesFor $c2.Key $c2.Script)
             foreach ($p in $instances) {
                 if ($null -eq $p -or $null -eq $p.ProcessId -or [int]$p.ProcessId -le 0) {
-                    Write-ReloadLog ("SKIP {0}: entri proses tanpa PID valid (tipe entri: {1})" -f $c2.Key, $(if ($null -ne $p) { $p.GetType().Name } else { "null" }))
+                    if ($null -ne $p -and [int]$p.ProcessId -eq -1) {
+                        Write-ReloadLog ("SKIP {0}: komponen diduga HIDUP (lock file terkunci) tapi PID tidak terbaca - tutup manual via Task Manager, atau pakai Restart (paksa)" -f $c2.Key)
+                    } else {
+                        Write-ReloadLog ("SKIP {0}: entri proses tanpa PID valid (tipe entri: {1})" -f $c2.Key, $(if ($null -ne $p) { $p.GetType().Name } else { "null" }))
+                    }
                     continue
                 }
                 Write-ReloadLog ("STOP (paksa) {0} PID {1}" -f $c2.Key, $p.ProcessId)
@@ -611,7 +659,11 @@ $btnKillAll.Add_Click({
         $instances = @(Get-InstancesFor $c.Key $c.Script)
         foreach ($p in $instances) {
             if ($null -eq $p -or $null -eq $p.ProcessId -or [int]$p.ProcessId -le 0) {
-                Write-ReloadLog ("SKIP {0}: entri proses tanpa PID valid (tipe entri: {1})" -f $c.Key, $(if ($null -ne $p) { $p.GetType().Name } else { "null" }))
+                if ($null -ne $p -and [int]$p.ProcessId -eq -1) {
+                    Write-ReloadLog ("SKIP {0}: komponen diduga HIDUP (lock file terkunci) tapi PID tidak terbaca - tutup manual via Task Manager, atau pakai Restart (paksa)" -f $c.Key)
+                } else {
+                    Write-ReloadLog ("SKIP {0}: entri proses tanpa PID valid (tipe entri: {1})" -f $c.Key, $(if ($null -ne $p) { $p.GetType().Name } else { "null" }))
+                }
                 $skipCount++
                 continue
             }
@@ -621,7 +673,7 @@ $btnKillAll.Add_Click({
     }
     if ($targets.Count -eq 0) {
         if ($skipCount -gt 0) {
-            Write-ReloadLog ("Tidak ada instance valid yang bisa dihentikan ({0} entri tidak valid dilewati). Tutup manual jendela yang tersisa, lalu buka ulang Restart Center." -f $skipCount)
+            Write-ReloadLog ("Tidak ada PID valid yang bisa dihentikan ({0} entri dilewati: komponen terdeteksi hidup via lock tanpa PID, atau entri tidak valid). Tutup manual via Task Manager / jendela yang tersisa, atau pakai Restart (paksa)." -f $skipCount)
         } else {
             Write-ReloadLog "Tidak ada instance yang berjalan."
             try {
