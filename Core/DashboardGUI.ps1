@@ -5107,6 +5107,8 @@ function Add-Receipt($id, $status, $message) {
         if (-not (Write-JsonSafe $Global:ReceiptsPath @($receipts) 5)) {
             Write-Host ("[WEB BELI][ERROR] GAGAL menulis kuitansi " + $id + " setelah 10 percobaan") -ForegroundColor Red
         }
+        # Fase 3b: cermin kuitansi ke SQLite (silent-fail - JSON tetap sumber kebenaran)
+        Mirror-SeReceipts @($receipts)
     } catch {
         Write-Host ("[WEB BELI][ERROR] Add-Receipt exception: " + $_.Exception.Message) -ForegroundColor Red
     }
@@ -5403,7 +5405,11 @@ function Process-DividendPayout {
                 if ($null -ne $tP) { $tk = [string]$tP.Value }
                 Write-Host ("[SAHAM] Dividen Rp {0:N0} dari {1} masuk ke profil {2}" -f $nom, $tk, $Global:ActiveProfileName) -ForegroundColor Green
             }
-            if ($changed) { return (Save-DividendPayouts $fresh) }
+            if ($changed) {
+                $saved = Save-DividendPayouts $fresh
+                if ($saved) { Mirror-SeDivPayouts $fresh }
+                return $saved
+            }
             return $true
         }
         if ($ok) { Update-AllUI }

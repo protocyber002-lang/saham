@@ -447,7 +447,11 @@ function Tick-Dividend($stocks) {
                 }
                 if ($kept.Count -gt 200) { $kept = @($kept | Select-Object -Last 200) }
                 if ($kept.Count -ne $origCount -or $script:SeDueList.Count -gt 0) {
-                    if (Write-JsonSafe $Global:DivPayoutsPath @($kept) 5) { return $true }
+                    if (Write-JsonSafe $Global:DivPayoutsPath @($kept) 5) {
+                        # Fase 3b: cermin antrean payout ke SQLite (silent-fail)
+                        Mirror-SeDivPayouts @($kept)
+                        return $true
+                    }
                     return $false
                 }
                 return $true

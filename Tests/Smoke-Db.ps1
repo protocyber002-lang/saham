@@ -1,7 +1,7 @@
 # Smoke-Db.ps1 - Uji fondasi SQLite (Fase 0) di mesin nyata.
 # Jalankan di Windows PowerShell 5.1 (utama) dan boleh juga pwsh 7:
 #   powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Smoke-Db.ps1
-# Harus keluar: SMOKE RESULT: 12/12 PASS (exit code 0).
+# Harus keluar: SMOKE RESULT: 14/14 PASS (exit code 0).
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
@@ -105,6 +105,21 @@ try {
     if (Test-Path $dbPath) { Remove-Item $dbPath -Force -ErrorAction SilentlyContinue }
     foreach ($extra in @("$dbPath-wal", "$dbPath-shm")) { if (Test-Path $extra) { Remove-Item $extra -Force -ErrorAction SilentlyContinue } }
 }
+
+# 12. Ketahanan: file DB korup -> Open-Db melempar error (tertangani, tidak crash proses)
+$corruptPath = Join-Path $repoRoot "Data\sqlite_smoke_corrupt.db"
+foreach ($extra in @("$corruptPath-wal", "$corruptPath-shm")) { if (Test-Path $extra) { Remove-Item $extra -Force -ErrorAction SilentlyContinue } }
+[System.IO.File]::WriteAllText($corruptPath, "INIBUKANDATABASEFILESQLITESAMAHOHXXX")
+$threw = $false
+try { $null = Open-Db -Path $corruptPath } catch { $threw = $true }
+Check "12. DB korup -> Open-Db melempar error (tertangani)" $threw
+
+# 13. Close-Db pada objek koneksi sembarangan aman (tidak melempar)
+$nullSafe = $true
+try { Close-Db -Connection (New-Object PSObject) } catch { $nullSafe = $false }
+Check "13. Close-Db koneksi dummy aman (tidak melempar)" $nullSafe
+if (Test-Path $corruptPath) { Remove-Item $corruptPath -Force -ErrorAction SilentlyContinue }
+foreach ($extra in @("$corruptPath-wal", "$corruptPath-shm")) { if (Test-Path $extra) { Remove-Item $extra -Force -ErrorAction SilentlyContinue } }
 
 $total = $pass + $fail
 Write-Host ""
