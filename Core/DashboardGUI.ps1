@@ -370,7 +370,7 @@ function Show-PrefStockDialog {
             Save-GameData
             $Global:ChartCandles = ($style -eq "candle")
             Apply-CardGraphModeAll
-            try { Update-Chart } catch { }
+            try { Request-ChartRedraw; Update-Chart } catch { }
             $dlg.DialogResult = [System.Windows.Forms.DialogResult]::OK
             $dlg.Close()
         } catch { }
@@ -980,6 +980,8 @@ function Get-MomentumStocks([bool]$rising) {
         foreach ($s in (Load-StocksData)) {
             $histPts = @(Get-HistoryFor $s)
             if ($histPts.Count -eq 0) { continue }
+            # hemat: data per-menit - 90 titik terakhir jauh melebihi window detik
+            if ($histPts.Count -gt 90) { $histPts = @($histPts[($histPts.Count - 90)..($histPts.Count - 1)]) }
             $pts = @()
             foreach ($pt in $histPts) {
                 $t = $null
@@ -1291,6 +1293,7 @@ function Create-TfButton($text, $x, $tfMinutes) {
         $this.BackColor = [System.Drawing.Color]::Purple
         $Global:IsZoomed = $false
         $Global:ZoomLevel = 1.0
+        Request-ChartRedraw
         Update-Chart
     })
     return $btn
@@ -4770,7 +4773,7 @@ function Get-HistoryFor($s) {
         if ($null -eq $script:HistCache) { $script:HistCache = @{} }
         if ($script:HistCache.ContainsKey($tk)) {
             $ce = $script:HistCache[$tk]
-            if ($null -ne $ce -and ($now - [DateTime]$ce.At).TotalSeconds -lt 2.0) { return $ce.Data }
+            if ($null -ne $ce -and ($now - [DateTime]$ce.At).TotalSeconds -lt 30.0) { return $ce.Data }
         }
         $pts = $null
         try {
@@ -4792,6 +4795,31 @@ function Get-HistoryFor($s) {
         $script:HistCache[$tk] = @{ At = $now; Data = $pts }
         return $pts
     } catch { return @() }
+}
+
+# Parse Time satu titik history (unix 10/13 digit / ISO / fallback) - hemat dipakai window-slice
+function Get-HistPointTime($pt, $fallback) {
+    try {
+        $tP = $pt.PSObject.Properties['Time']
+        if ($null -ne $tP -and $null -ne $tP.Value) {
+            $timeStr = [string]$tP.Value
+            if ($timeStr -match '^\d{10,13}$') {
+                if ($timeStr.Length -eq 13) { return [DateTimeOffset]::FromUnixTimeMilliseconds([long]$timeStr).LocalDateTime }
+                return [DateTimeOffset]::FromUnixTimeSeconds([long]$timeStr).LocalDateTime
+            }
+            if ($timeStr -match '^\d{4}-\d{2}-\d{2}T') {
+                return [DateTime]::Parse($timeStr, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind)
+            }
+            try { return [DateTime]::Parse($timeStr) } catch { }
+        }
+    } catch { }
+    return $fallback
+}
+
+# Paksa redraw grafik besar + kosongkan cache history (dipanggil tombol/aksi eksplisit)
+function Request-ChartRedraw {
+    $script:HistCache = @{}
+    $script:ChartForceDraw = $true
 }
 
 function Update-CardDirLabel($info, $s) {
@@ -4859,10 +4887,17 @@ function Update-StockCards([object[]]$stocks = $null) {
                 if ($hist.Count -gt 0) {
                     $total = $hist.Count
                     if ($total -gt 0) {
-                        $stride = [Math]::Max(1, [int][Math]::Ceiling($total / 240.0))
+                        # hemat parse: cari titik pertama dalam window dari belakang
+                        $startIdx = 0
+                        for ($si = $total - 1; $si -ge 0; $si--) {
+                            $dt0 = Get-HistPointTime $hist[$si] $null
+                            if ($null -ne $dt0 -and $dt0 -lt $cutoff) { $startIdx = $si + 1; break }
+                        }
+                        if ($startIdx -ge $total) { $startIdx = $total - 1 }
+                        $stride = [Math]::Max(1, [int][Math]::Ceiling((($total - $startIdx) / 240.0)))
                         $info.Series.Points.Clear()
                         $pts = 0
-                        for ($i = 0; $i -lt $total; $i++) {
+                        for ($i = $startIdx; $i -lt $total; $i++) {
                             $pt = $hist[$i]
                             $dt = $now.AddSeconds(($i + 1) - $total)
                             $pricePt = 0.0
@@ -4950,6 +4985,8 @@ function Update-AnnounceUI {
 }
 
 function Update-Chart {
+    if ($null -eq $script:ChartForceDraw) { $script:ChartForceDraw = $true }
+    if ($null -eq $script:ChartLastKey) { $script:ChartLastKey = "" }
     if ($dgvStocks.SelectedRows.Count -gt 0) {
         $selTicker = $dgvStocks.SelectedRows[0].Tag
         if ($Global:SelectedTicker -ne $selTicker) { 
@@ -4959,6 +4996,13 @@ function Update-Chart {
         }
     }
     if ($Global:SelectedTicker -eq "") { return }
+
+    # Guard redraw: candle menit hanya berubah per menit - jangan gambar ulang tiap detik
+    $nowKey = [DateTime]::Now
+    $drawKey = "{0}|{1}|{2}|{3}" -f $Global:SelectedTicker, $nowKey.ToString("yyyyMMddHHmm"), $Global:CurrentTimeframe, $Global:ChartCandles
+    if (-not $script:ChartForceDraw -and $drawKey -eq $script:ChartLastKey) { return }
+    $script:ChartForceDraw = $false
+    $script:ChartLastKey = $drawKey
 
     $stocks = Load-StocksData
     $selData = $stocks | Where-Object { $_.Ticker -eq $Global:SelectedTicker } | Select-Object -First 1
@@ -4981,13 +5025,23 @@ function Update-Chart {
         
         $minPrice = [double]::MaxValue
         $maxPrice = [double]::MinValue
-        $idx = 0
         $now = [DateTime]::Now
         $cutoff = $now.AddMinutes(-$Global:CurrentTimeframe)
         # buffer candle utk agregasi (digambar setelah loop)
         $cBuf = @()
 
-        foreach ($pt in $selHist) {
+        # hemat parse: data urut waktu naik - cari titik pertama dalam window dr belakang
+        $selHistArr = @($selHist)
+        $startIdx = 0
+        for ($si = $selHistArr.Count - 1; $si -ge 0; $si--) {
+            $dt0 = Get-HistPointTime $selHistArr[$si] $null
+            if ($null -ne $dt0 -and $dt0 -lt $cutoff) { $startIdx = $si + 1; break }
+        }
+        if ($startIdx -ge $selHistArr.Count) { $startIdx = $selHistArr.Count - 1 }
+        $idx = $startIdx
+
+        for ($i = $startIdx; $i -lt $selHistArr.Count; $i++) {
+            $pt = $selHistArr[$i]
             try {
                 $price = 0.0
                 $oV = 0.0; $hV = 0.0; $lV = 0.0
