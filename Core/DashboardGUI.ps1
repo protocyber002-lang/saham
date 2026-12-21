@@ -4858,9 +4858,10 @@ function Get-HistoryFor($s, [switch]$Force) {
     } catch { return @() }
 }
 
-# Proses antrean refresh history: maks 2 ticker per panggilan (dipanggil per
+# Proses antrean refresh history: maks 1 ticker per panggilan (dipanggil per
 # tick, di luar jalur gambar) - GUI tidak pernah menunggu DB saat menggambar.
-# 31 ticker habis diproses ~16 detik -> usia data grafik max ~45-60 detik.
+# 31 ticker habis diproses ~31 detik -> usia data grafik max ~60-90 detik;
+# beban per tick lebih kecil (log: HistRefresh pernah 500-800 ms saat 2/tick).
 function Process-HistRefreshQ {
     try {
         if ($null -eq $script:HistRefreshQ -or $script:HistRefreshQ.Count -eq 0) { return }
@@ -4868,7 +4869,7 @@ function Process-HistRefreshQ {
         foreach ($s in @(Load-StocksData)) {
             try { $byTk[[string]$s.Ticker] = $s } catch { }
         }
-        $n = [Math]::Min(2, $script:HistRefreshQ.Count)
+        $n = [Math]::Min(1, $script:HistRefreshQ.Count)
         for ($i = 0; $i -lt $n; $i++) {
             $tk = $script:HistRefreshQ[0]
             $script:HistRefreshQ.RemoveAt(0)
