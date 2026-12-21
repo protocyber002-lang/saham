@@ -707,6 +707,25 @@ function Create-ActionButton($text, $x, $y, $w, $h, $bgColor) {
     return $btn
 }
 
+# Font tombol menu "efektif": teks menu diukur; bila tidak muat di lebar tombol,
+# font diturunkan bertahap (12 -> 7 pt) sampai tampil UTUH tanpa terpotong.
+# Teks yang sudah muat tidak diubah. Aman bila pengukuran gagal (fallback 9 pt).
+function Set-MenuButtonFont($btn) {
+    try {
+        $maxW = $btn.Width - 10
+        $size = 12.0
+        while ($size -gt 7.0) {
+            $f = New-Object System.Drawing.Font("Segoe UI", $size, [System.Drawing.FontStyle]::Bold)
+            $w = [Math]::Ceiling([System.Windows.Forms.TextRenderer]::MeasureText($btn.Text, $f).Width)
+            if ($w -le $maxW) { $btn.Font = $f; return }
+            $size -= 0.5
+        }
+        $btn.Font = New-Object System.Drawing.Font("Segoe UI", 7.0, [System.Drawing.FontStyle]::Bold)
+    } catch {
+        try { $btn.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold) } catch { }
+    }
+}
+
 $btnClick = Create-ActionButton "KLIK SAYA!" 400 70 200 100 $ColorAccent
 $btnClick.Add_Click({
     if ($null -eq $Global:GameState) { return }
@@ -2178,6 +2197,8 @@ $panelGoodsMenu.Controls.Add($btnGoodsToko)
 $panelGoodsMenu.Controls.Add($btnGoodsPabrik)
 $panelGoodsMenu.Controls.Add($btnGoodsTambang)
 $panelGoodsMenu.Controls.Add($btnGoodsWorker)
+# Teks menu tampil utuh: font otomatis menyesuaikan lebar tombol
+foreach ($b in @($btnGoodsMarket, $btnGoodsBuild, $btnGoodsToko, $btnGoodsPabrik, $btnGoodsTambang, $btnGoodsWorker)) { Set-MenuButtonFont $b }
 
 # --- PANEL KANAN: KONTEN BARANG & JASA ---
 $panelGoodsContent = New-Object System.Windows.Forms.Panel
@@ -2331,6 +2352,7 @@ $panelMenu.Controls.Add($btnMenuStat)
 $panelMenu.Controls.Add($btnMenuMath)
 $panelMenu.Controls.Add($btnMenuType)
 $panelMenu.Controls.Add($btnMenuContract)
+foreach ($b in @($btnMenuStat, $btnMenuMath, $btnMenuType, $btnMenuContract)) { Set-MenuButtonFont $b }
 
 # --- PANEL KANAN: KONTEN ---
 $panelContent = New-Object System.Windows.Forms.Panel
