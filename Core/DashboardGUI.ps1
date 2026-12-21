@@ -1928,7 +1928,7 @@ $btnFinEmbed = Create-ActionButton "Muat di sini (test beban)" 20 240 260 45 $Co
 $tabFin.Controls.Add($btnFinEmbed)
 
 $lblFinEmbedNote = New-Object System.Windows.Forms.Label
-$lblFinEmbedNote.Text = "Mode tertanam: data ledger SQLite dimuat on-demand di tab ini (tanpa jendela baru, tanpa timer otomatis)."
+$lblFinEmbedNote.Text = "Neraca & Buku Besar kini tampil langsung di tab ini (dimuat otomatis saat tab dibuka). Tombol Tutup menampilkan opsi jendela terpisah."
 $lblFinEmbedNote.ForeColor = [System.Drawing.Color]::Gray
 $lblFinEmbedNote.Location = New-Object System.Drawing.Point(20, 295)
 $lblFinEmbedNote.AutoSize = $true
@@ -2152,6 +2152,12 @@ $btnFinEmbedClose.Add_Click({
 })
 $cboFinDirection.Add_SelectedIndexChanged({ Update-FinEmbedData })
 $cboFinLimit.Add_SelectedIndexChanged({ Update-FinEmbedData })
+# Buka tab Finansial -> isi FinancialGUI langsung tampil + dimuat otomatis (on-demand tiap masuk tab)
+$tabFin.Add_Enter({
+    Show-FinEmbedLauncher $false
+    $panelFinEmbed.Visible = $true
+    try { Update-FinEmbedData } catch { }
+})
 
 $splitWork = New-Object System.Windows.Forms.SplitContainer
 $splitWork.Dock = [System.Windows.Forms.DockStyle]::Fill
@@ -2174,10 +2180,10 @@ $tabControl.TabPages.Add($tabGoods)
 $splitGoods = New-Object System.Windows.Forms.SplitContainer
 $splitGoods.Dock = [System.Windows.Forms.DockStyle]::Fill
 $splitGoods.Height = 600
-$splitGoods.SplitterDistance = 200
+$splitGoods.SplitterDistance = 260
 $splitGoods.IsSplitterFixed = $true
 $splitGoods.FixedPanel = [System.Windows.Forms.FixedPanel]::Panel1
-$splitGoods.Panel1MinSize = 200
+$splitGoods.Panel1MinSize = 240
 $splitGoods.Panel2MinSize = 500
 $tabGoods.Controls.Add($splitGoods)
 
@@ -2187,19 +2193,19 @@ $panelGoodsMenu.Dock = [System.Windows.Forms.DockStyle]::Fill
 $panelGoodsMenu.BackColor = $ColorBg
 $splitGoods.Panel1.Controls.Add($panelGoodsMenu)
 
-$btnGoodsMarket = Create-ActionButton "1. Pasar Rumah" 10 10 180 50 $ColorSuccess
-$btnGoodsBuild = Create-ActionButton "2. Developer Bangunan" 10 70 180 50 $ColorAccent
-$btnGoodsToko = Create-ActionButton "3. Toko Bangunan" 10 130 180 50 $ColorAccent
-$btnGoodsPabrik = Create-ActionButton "4. Pabrik" 10 190 180 50 $ColorAccent
-$btnGoodsTambang = Create-ActionButton "5. Tambang" 10 250 180 50 $ColorAccent
-$btnGoodsWorker = Create-ActionButton "6. Pekerja" 10 310 180 50 $ColorAccent
+$btnGoodsMarket = Create-ActionButton "1. Pasar Rumah" 10 10 240 50 $ColorSuccess
+$btnGoodsBuild = Create-ActionButton "2. Developer Bangunan" 10 70 240 50 $ColorAccent
+$btnGoodsToko = Create-ActionButton "3. Toko Bangunan" 10 130 240 50 $ColorAccent
+$btnGoodsPabrik = Create-ActionButton "4. Pabrik" 10 190 240 50 $ColorAccent
+$btnGoodsTambang = Create-ActionButton "5. Tambang" 10 250 240 50 $ColorAccent
+$btnGoodsWorker = Create-ActionButton "6. Pekerja" 10 310 240 50 $ColorAccent
 $lblGoodsSoon = New-Object System.Windows.Forms.Label
 $lblGoodsSoon.Text = "Buka usaha: biaya cash sesuai konfigurasi, maks 1 per jenis. Rantai pasok menyusul."
 $lblGoodsSoon.Font = New-Object System.Drawing.Font("Segoe UI", 8)
 $lblGoodsSoon.ForeColor = [System.Drawing.Color]::Gray
 $lblGoodsSoon.Location = New-Object System.Drawing.Point(10, 375)
 $lblGoodsSoon.AutoSize = $false
-$lblGoodsSoon.Size = New-Object System.Drawing.Size(180, 90)
+$lblGoodsSoon.Size = New-Object System.Drawing.Size(240, 110)
 $panelGoodsMenu.Controls.Add($lblGoodsSoon)
 $panelGoodsMenu.Controls.Add($btnGoodsMarket)
 $panelGoodsMenu.Controls.Add($btnGoodsBuild)
