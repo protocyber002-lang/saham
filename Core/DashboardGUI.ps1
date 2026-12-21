@@ -816,6 +816,11 @@ $flowCards = New-Object System.Windows.Forms.FlowLayoutPanel
 $flowCards.Dock = [System.Windows.Forms.DockStyle]::Fill
 $flowCards.AutoScroll = $true
 $flowCards.BackColor = $ColorPanel
+# Scroll horisontal: semua kartu dalam satu baris, overflow ke kanan -> scrollbar horisontal
+$flowCards.FlowDirection = [System.Windows.Forms.FlowDirection]::LeftToRight
+$flowCards.WrapContents = $false
+$hScrollPad = New-Object System.Drawing.Size(10, 0)
+$flowCards.AutoScrollMargin = $hScrollPad
 $panelCards.Controls.Add($flowCards)
 
 # Header panel kartu: judul + tombol layar penuh / pulihkan
