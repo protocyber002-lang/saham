@@ -160,6 +160,18 @@ function Save-GameData {
             $Global:GameState.Meta.LastSaveUtc = [DateTime]::UtcNow.ToString('o')
             Write-JsonSafe $Global:ProfilePath $Global:GameState 10 | Out-Null
         } catch {}
+        # Fase 5a: cermin profil ke SQLite utk laporan/audit lintas profil (silent-fail)
+        try {
+            $profName = [string]$Global:ActiveProfileName
+            if ($profName -eq "") { try { $profName = [System.IO.Path]::GetFileNameWithoutExtension($Global:ProfilePath) } catch { } }
+            if ($profName -ne "") {
+                $mirMoney = 0.0
+                try { $mirMoney = [double]$Global:GameState.Player.Money } catch { }
+                $mirHold = $null
+                try { $mirHold = $Global:GameState.Portfolio } catch { }
+                Mirror-SeProfile -Profile $profName -Money $mirMoney -Holdings $mirHold
+            }
+        } catch { }
     }
 }
 

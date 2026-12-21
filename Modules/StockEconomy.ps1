@@ -363,6 +363,8 @@ function Process-IpoRequests($stocks) {
             Add-SeAnnouncement ("Perusahaan {0} ({1}) IPO oleh {2} - {3} lembar @ Rp {4:N0}" -f $name, $ticker, $prof, $shares, $harga)
         }
         if ($changed) { Write-JsonSafe $Global:CompaniesPath @($companies) 5 | Out-Null }
+        # Fase 5b: cermin companies ke SQLite (silent-fail, JSON tetap sumber kebenaran)
+        if ($changed) { try { Mirror-SeCompanies @($companies) } catch { } }
         if ($hadReqs) { Write-JsonSafe $Global:IpoRequestsPath @() 5 | Out-Null }
         return $out
     } catch { return $stocks }
@@ -497,6 +499,8 @@ function Process-AdminStockRequests($stocks) {
             }
         }
         if ($changed -and @($companies).Count -gt 0) { Write-JsonSafe $Global:CompaniesPath @($companies) 5 | Out-Null }
+        # Fase 5b: cermin companies ke SQLite (silent-fail, JSON tetap sumber kebenaran)
+        if ($changed -and @($companies).Count -gt 0) { try { Mirror-SeCompanies @($companies) } catch { } }
         Write-JsonSafe $Global:StockRequestsPath @() 5 | Out-Null
         return $out
     } catch { return $stocks }
