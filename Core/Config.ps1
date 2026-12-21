@@ -170,6 +170,11 @@ $Global:Config = @{
     Facility_Kolam_RentPct   = 25.0
     Facility_Rooftop_Cost    = 400000.0
     Facility_Rooftop_RentPct = 35.0
+
+    # --- PASAR BARANG & JASA (biaya buka usaha; urutan 2) ---
+    Goods_TokoBiayaBuka      = 2500000.0   # Biaya buka Toko Bangunan
+    Goods_PabrikBiayaBuka    = 5000000.0   # Biaya buka Pabrik
+    Goods_TambangBiayaBuka   = 8000000.0   # Biaya buka Tambang
 }
 
 # --- OVERRIDE TAB KERJA dari Data\work_config.json (diedit via AdminGUI) ---
