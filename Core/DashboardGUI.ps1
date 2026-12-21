@@ -2349,7 +2349,7 @@ $tabsFinEmbed.TabPages.Add($tabFinEmbedNeraca)
 $lblFinEmbedTotals = New-Object System.Windows.Forms.Label
 $lblFinEmbedTotals.Text = "Masuk: Rp 0   |   Keluar: Rp 0   |   Netto: Rp 0"
 $lblFinEmbedTotals.Font = New-Object System.Drawing.Font("Segoe UI", 11, [System.Drawing.FontStyle]::Bold)
-$lblFinEmbedTotals.Location = New-Object System.Drawing.Point(12, 12)
+$lblFinEmbedTotals.Location = New-Object System.Drawing.Point(12, 32)
 $lblFinEmbedTotals.AutoSize = $true
 $tabFinEmbedNeraca.Controls.Add($lblFinEmbedTotals)
 
@@ -2357,9 +2357,10 @@ $lvFinSummary = New-Object System.Windows.Forms.ListView
 $lvFinSummary.View = [System.Windows.Forms.View]::Details
 $lvFinSummary.FullRowSelect = $true
 $lvFinSummary.GridLines = $true
-$lvFinSummary.Location = New-Object System.Drawing.Point(12, 48)
-$lvFinSummary.Size = New-Object System.Drawing.Size(860, 480)
-$lvFinSummary.Anchor = ([System.Windows.Forms.AnchorStyles]::Top -bor [System.Windows.Forms.AnchorStyles]::Bottom -bor [System.Windows.Forms.AnchorStyles]::Left -bor [System.Windows.Forms.AnchorStyles]::Right)
+$lvFinSummary.Location = New-Object System.Drawing.Point(12, 68)
+$lvFinSummary.Size = New-Object System.Drawing.Size(860, 450)
+$lvFinSummary.Anchor = ([System.Windows.Forms.AnchorStyles]::Top -bor [System.Windows.Forms.AnchorStyles]::Left -bor [System.Windows.Forms.AnchorStyles]::Right)
+[void]$lvFinSummary.Columns.Add("No", 50)
 [void]$lvFinSummary.Columns.Add("Kategori", 200)
 [void]$lvFinSummary.Columns.Add("Arah", 90)
 [void]$lvFinSummary.Columns.Add("Jumlah Transaksi", 150)
@@ -2469,8 +2470,11 @@ function Update-FinEmbedData {
     # Neraca
     $lvFinSummary.BeginUpdate()
     $lvFinSummary.Items.Clear()
+    $rowNo = 0
     foreach ($s2 in $sum) {
-        $item = New-Object System.Windows.Forms.ListViewItem([string]$s2.Category)
+        $rowNo++
+        $item = New-Object System.Windows.Forms.ListViewItem([string]$rowNo)
+        [void]$item.SubItems.Add([string]$s2.Category)
         [void]$item.SubItems.Add([string]$s2.Direction)
         [void]$item.SubItems.Add([string][int]$s2.Jumlah)
         [void]$item.SubItems.Add((Format-Rupiah ([double]$s2.Total)))
