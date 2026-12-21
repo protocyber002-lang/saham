@@ -598,10 +598,20 @@ $menuMain = New-Object System.Windows.Forms.MenuStrip
 $menuMain.Dock = [System.Windows.Forms.DockStyle]::Top
 $menuMain.BackColor = [System.Drawing.Color]::FromArgb(36, 36, 42)
 $menuMain.ShowItemToolTips = $false
+# Info status di paling KIRI menubar (di-update oleh Update-AllUI):
+# cash + clicker level + auto income + stock buff + click buff.
+$miStats = New-Object System.Windows.Forms.ToolStripLabel
+$miStats.Text = "Cash: -  |  Lv -  |  Auto: -  |  Stock: -  |  Click: -"
+$miStats.ForeColor = [System.Drawing.Color]::Gainsboro
+$miStats.Font = New-Object System.Drawing.Font("Segoe UI", 9)
+$miStats.Padding = New-Object System.Windows.Forms.Padding(8, 0, 16, 0)
+[void]$menuMain.Items.Add($miStats)
 $miLogout = New-Object System.Windows.Forms.ToolStripMenuItem
 $miLogout.Text = "Logout"
 $miLogout.ForeColor = [System.Drawing.Color]::FromArgb(255, 130, 130)
 $miLogout.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
+# Logout di paling KANAN menubar.
+$miLogout.Alignment = [System.Windows.Forms.ToolStripItemAlignment]::Right
 $miLogout.Add_Click({
     $Global:ActiveProfileName = ""
     $Global:ProfilePath = ""
@@ -4869,6 +4879,18 @@ function Update-AllUI {
             $lblClickBuffInfo.Text = "Click Buff: Tidak Ada"
             $lblClickBuffInfo.ForeColor = [System.Drawing.Color]::Gray
         }
+        # Bar status menubar paling kiri: cash | level | auto income | stock buff | click buff
+        try {
+            $mbStock = "-"
+            if ($buffActive) { if ($timeStr -ne "") { $mbStock = "" + $buffMult + "x (" + $timeStr + ")" } else { $mbStock = "" + $buffMult + "x" } }
+            $mbClick = "-"
+            if ($effClickMult -gt 1.0 -and $effClickLeft -gt 0) {
+                if ($effClickLeft -lt 60) { $mbClick = "" + $effClickMult + "x (" + $effClickLeft + "s)" }
+                else { $tsM = [TimeSpan]::FromSeconds($effClickLeft); $mbClick = "" + $effClickMult + "x (" + [int]$tsM.TotalMinutes + "m " + $tsM.Seconds + "s)" }
+            }
+            $miStats.Text = ("Cash: Rp {0:N0}  |  Lv {1}  |  Auto: Rp {2:N2}/s  |  Stock: {3}  |  Click: {4}" -f `
+                [double]$Global:GameState.Player.Money, $lvl, $baseRate, $mbStock, $mbClick)
+        } catch { }
     }
     
     $stocks = Load-StocksData
