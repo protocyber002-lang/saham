@@ -462,6 +462,10 @@ function Load-StocksData {
         $Global:StocksCacheTime = [DateTime]::Now
         return $parsed
     }
+    # GAGAL baca (file korup/hilang & .bak tak membantu): pakai cache terakhir
+    # yang baik (stale-while-revalidate) - JANGAN kirim array kosong, agar
+    # Sync-StockCards tidak menghapus SEMUA kartu saham saat file bermasalah.
+    if ($null -ne $Global:StocksCache) { return $Global:StocksCache }
     return @()
 }
 
@@ -5545,10 +5549,15 @@ function Get-OwnedTickerSet {
 function Sync-StockCards([object[]]$stocks = $null) {
     try {
         if ($null -eq $stocks) { $stocks = @(Load-StocksData) }
+        # Data gagal dibaca (kosong/korup): JANGAN hapus semua kartu - pertahankan
+        # tampilan terakhir sampai data sehat kembali (anti wipe total).
+        if ($null -eq $stocks -or @($stocks).Count -eq 0) { return }
         $owned = Get-OwnedTickerSet
         $live = @{}
         foreach ($s in @($stocks)) {
+            if ($null -eq $s) { continue }
             $tk = [string]$s.Ticker
+            if ([string]::IsNullOrWhiteSpace($tk)) { continue }
             $live[$tk] = $true
             $hasCard = $Global:StockCards.ContainsKey($tk)
             if ($owned.ContainsKey($tk)) {
@@ -5557,6 +5566,7 @@ function Sync-StockCards([object[]]$stocks = $null) {
                 if (-not $hasCard) { New-StockCard $tk | Out-Null }
             }
         }
+        if ($live.Count -eq 0) { return }
         $dead = @()
         foreach ($tk in @($Global:StockCards.Keys)) { if (-not $live.ContainsKey($tk)) { $dead += $tk } }
         foreach ($tk in $dead) { Remove-StockCard $tk }
@@ -5787,7 +5797,9 @@ function Update-StockCards([object[]]$stocks = $null) {
             try {
                 if ($null -eq $script:HistRefreshQ) { $script:HistRefreshQ = New-Object System.Collections.Generic.List[string] }
                 foreach ($s0 in @($stocks)) {
+                    if ($null -eq $s0) { continue }
                     $tk0 = [string]$s0.Ticker
+                    if ([string]::IsNullOrWhiteSpace($tk0)) { continue }
                     if (-not $script:HistRefreshQ.Contains($tk0)) { $script:HistRefreshQ.Add($tk0) }
                 }
             } catch { }
@@ -5815,7 +5827,11 @@ function Update-StockCards([object[]]$stocks = $null) {
     $drawSet = @{}
     if ($doStagger) {
         $tickerList = @()
-        foreach ($s0 in @($stocks)) { if ($null -ne $s0) { $tickerList += [string]$s0.Ticker } }
+        foreach ($s0 in @($stocks)) {
+            if ($null -eq $s0) { continue }
+            $tk0 = [string]$s0.Ticker
+            if (-not [string]::IsNullOrWhiteSpace($tk0)) { $tickerList += $tk0 }
+        }
         $cnt = $tickerList.Count
         if ($cnt -gt 0) {
             if ($Global:CardStaggerPos -ge $cnt) { $Global:CardStaggerPos = 0 }
@@ -5833,7 +5849,9 @@ function Update-StockCards([object[]]$stocks = $null) {
         }
     }
     foreach ($s in @($stocks)) {
+        if ($null -eq $s) { continue }
         $tk = [string]$s.Ticker
+        if ([string]::IsNullOrWhiteSpace($tk)) { continue }
         if (-not $Global:StockCards.ContainsKey($tk)) { continue }
         $info = $Global:StockCards[$tk]
         $price = 0.0
