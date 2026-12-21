@@ -2180,11 +2180,14 @@ $tabControl.TabPages.Add($tabGoods)
 $splitGoods = New-Object System.Windows.Forms.SplitContainer
 $splitGoods.Dock = [System.Windows.Forms.DockStyle]::Fill
 $splitGoods.Height = 600
+# PENTING: urutan benar - Panel1MinSize/Panel2MinSize dulu, baru SplitterDistance.
+# SplitterDistance di-set ulang di $tabGoods.Add_Enter karena saat konstruksi lebar
+# SplitContainer masih default (150px) sehingga nilai di-clamp oleh WinForms saat layout.
+$splitGoods.Panel1MinSize = 240
+$splitGoods.Panel2MinSize = 500
 $splitGoods.SplitterDistance = 260
 $splitGoods.IsSplitterFixed = $true
 $splitGoods.FixedPanel = [System.Windows.Forms.FixedPanel]::Panel1
-$splitGoods.Panel1MinSize = 240
-$splitGoods.Panel2MinSize = 500
 $tabGoods.Controls.Add($splitGoods)
 
 # --- PANEL KIRI: MENU BARANG & JASA ---
@@ -3387,6 +3390,10 @@ $btnGoodsTambang.Add_Click({ Show-GoodsPanel $panelGoodsOpen; Set-GoodsOpenUi "T
 $btnGoodsOpen.Add_Click({ Open-GoodsBusiness })
 # Buka tab Barang & Jasa -> tampilkan panel terakhir (default: Pasar Rumah)
 $tabGoods.Add_Enter({
+    # Re-assert lebar kolom menu (SplitterDistance bisa ter-clamp saat layout awal)
+    try {
+        if ($splitGoods.Width -ge 800 -and $splitGoods.SplitterDistance -ne 260) { $splitGoods.SplitterDistance = 260 }
+    } catch { }
     if ($null -ne $Global:GoodsPanelLast) { Show-GoodsPanel $Global:GoodsPanelLast }
     else { Show-GoodsPanel $panelMarket }
 })
