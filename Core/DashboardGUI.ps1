@@ -959,29 +959,9 @@ foreach ($q in @(1, 10, 50, 100, 200, 400)) {
     })
 }
 
-# --- PREMIUM: Menunggu profit (klik kanan kartu) ---
-# Beli saham -> masuk tabel dgn status PENDING (tidak dihitung). Saat posisi profit
-# melewati Premium_WaitProfitPct persen, posisi dihitung normal dan biaya
-# Premium_WaitProfitCost dibayar (dibayar SETELAH fitur selesai digunakan).
-$null = $Global:menuCardBuy.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
-$Global:miPremWP = $Global:menuCardBuy.Items.Add("Menunggu profit (premium)")
-$Global:miPremWP.Tag = "PREM_WP"
-$Global:miPremWP.Add_Click({
-    $tk = $Global:CardSelTicker
-    if ($tk -eq "") { return }
-    if (Get-PremFlag ("PremWP_" + $tk)) {
-        [System.Windows.Forms.MessageBox]::Show(("$tk sudah menunggu profit (pending)."))
-        return
-    }
-    $qty = [int](Get-Cfg 'Premium_WaitProfitQty' 1.0)
-    if ($qty -lt 1) { $qty = 1 }
-    if (-not (Do-Buy $qty $tk)) {
-        [System.Windows.Forms.MessageBox]::Show(("Uang tidak cukup untuk beli {0} lembar {1}." -f $qty, $tk))
-        return
-    }
-    Set-PremFlag ("PremWP_" + $tk) $true
-    [System.Windows.Forms.MessageBox]::Show(("{0} masuk tabel dengan status PENDING (tidak dihitung).`nSaat posisi profit melewati {1:F1}%, posisi langsung dihitung dan biaya premium {2} dibayar." -f $tk, [double](Get-Cfg 'Premium_WaitProfitPct' 1.0), (Format-Rupiah (Get-Cfg 'Premium_WaitProfitCost' 77700.0))))
-})
+# RALAT: klik kanan KARTU tidak lagi punya opsi premium.
+# [Menunggu Profit] & [Stop Loss] diaktifkan via tombol [Fitur Premium] (dialog)
+# atau klik kanan item di tabel saham terbeli. Keduanya untuk saham YANG SUDAH DIBELI.
 
 # Format rupiah: 1234567 -> "Rp 1.234.567" (manual, tidak tergantung culture).
 # $murni = $true -> tanpa awalan "Rp" (mis. "1.234.567")
@@ -1175,8 +1155,10 @@ function Add-PlayerMoney([double]$delta, [string]$category, [string]$detail) {
 }
 
 # ===== FITUR PREMIUM SAHAM (config: Premium_*) =====
+# RALAT 2: biaya = PERSEN dari PROFIT (bukan nominal tetap); aktivasi via tombol
+# [Fitur Premium] (dialog) atau klik kanan item di tabel saham terbeli.
 # State per-ticker disimpan di GameState.Flags (ikut file save profil):
-#   PremSL_<TICKER> = 1 -> stop loss aktif (sekali pakai; dibayar saat terpakai)
+#   PremSL_<TICKER> = 1 -> stop loss aktif (sekali pakai)
 #   PremWP_<TICKER> = 1 -> menunggu profit (posisi pending, tidak dihitung)
 function Get-PremFlag([string]$key) {
     try {
@@ -1194,10 +1176,18 @@ function Set-PremFlag([string]$key, [bool]$on) {
     } catch { }
 }
 
+# Profit puncak (Rp) per ticker selama Stop Loss aktif -> dasar biaya Premium_StopLossFeePct.
+$Global:PremSLPeak = @{}
+
 # Mesin premium: dipanggil tiap tick Update-AllUI (~1 detik).
-# RALAT: syarat berbasis PERSENTASE dari harga beli, bukan durasi waktu.
+# Syarat: SL -> loss > Premium_StopLossLossPct % dari harga beli -> jual SEMUA.
+#         WP -> profit > Premium_WaitProfitPct % dari harga beli -> pending selesai.
+# Biaya (RALAT 2): SL = Premium_StopLossFeePct % dari PROFIT puncak selama fitur
+#                  aktif (jika tak pernah profit -> GRATIS);
+#                  WP = Premium_WaitProfitFeePct % dari profit saat pending selesai.
 function Update-PremiumStocks($stocks) {
     if ($null -eq $Global:GameState) { return }
+    if ($null -eq $Global:PremSLPeak) { $Global:PremSLPeak = @{} }
     $slSet = @{}; $wpSet = @{}
     try {
         $fl = $Global:GameState.Flags
@@ -1212,6 +1202,8 @@ function Update-PremiumStocks($stocks) {
     if ($slSet.Count -eq 0 -and $wpSet.Count -eq 0) { return }
     $slLossPct = [double](Get-Cfg 'Premium_StopLossLossPct' 1.0)
     $wpProfitPct = [double](Get-Cfg 'Premium_WaitProfitPct' 1.0)
+    $slFeePct = [double](Get-Cfg 'Premium_StopLossFeePct' 10.55)
+    $wpFeePct = [double](Get-Cfg 'Premium_WaitProfitFeePct' 10.77)
     foreach ($s in @($stocks)) {
         $tk = [string]$s.Ticker
         $isSL = $slSet.ContainsKey($tk); $isWP = $wpSet.ContainsKey($tk)
@@ -1225,28 +1217,43 @@ function Update-PremiumStocks($stocks) {
         } catch { }
         if ($shares -lt 1 -or $avg -le 0) {
             # posisi tidak ada / harga beli nol -> fitur tidak jadi terpakai, matikan tanpa biaya
-            if ($isSL) { Set-PremFlag ("PremSL_" + $tk) $false }
+            if ($isSL) { Set-PremFlag ("PremSL_" + $tk) $false; try { $Global:PremSLPeak.Remove($tk) } catch { } }
             if ($isWP) { Set-PremFlag ("PremWP_" + $tk) $false }
             continue
         }
         $pct = (([double]$s.Price - $avg) / $avg) * 100.0
+        $profit = ([double]$s.Price - $avg) * $shares
+        # ---------- STOP LOSS: catat profit puncak selama fitur aktif ----------
+        if ($isSL) {
+            $peakNow = 0.0
+            try { if ($Global:PremSLPeak.ContainsKey($tk)) { $peakNow = [double]$Global:PremSLPeak[$tk] } } catch { }
+            if ($profit -gt $peakNow) { $Global:PremSLPeak[$tk] = $profit }
+        }
         # ---------- STOP LOSS: loss > Premium_StopLossLossPct -> jual SEMUA ----------
         if ($isSL -and $pct -le (-1.0 * $slLossPct)) {
             Set-PremFlag ("PremSL_" + $tk) $false
+            $peak = 0.0
+            try { if ($Global:PremSLPeak.ContainsKey($tk)) { $peak = [double]$Global:PremSLPeak[$tk] } } catch { }
+            try { $Global:PremSLPeak.Remove($tk) } catch { }
             $prevTk = $Global:SelectedTicker
             $Global:SelectedTicker = $tk
             try { Do-Sell 0 } finally { $Global:SelectedTicker = $prevTk }
-            $slCost = [double](Get-Cfg 'Premium_StopLossCost' 55500.0)
-            Add-PlayerMoney (-1.0 * $slCost) "PremStopLoss" ("Stop loss terpakai: $tk auto-jual semua")
-            try { [System.Windows.Forms.MessageBox]::Show(("STOP LOSS {0}:`nLoss {1:F2}% (melewati batas {2:F1}%) -> SEMUA lembar langsung dijual.`nBiaya premium {3} dibayar." -f $tk, $pct, $slLossPct, (Format-Rupiah $slCost))) } catch { }
+            $slFee = 0.0
+            if ($peak -gt 0) { $slFee = $peak * ($slFeePct / 100.0) }
+            if ($slFee -gt 0) {
+                Add-PlayerMoney (-1.0 * $slFee) "PremStopLoss" ("Stop loss terpakai: $tk auto-jual semua")
+                try { [System.Windows.Forms.MessageBox]::Show(("STOP LOSS {0}:`nLoss {1:F2}% (melewati batas {2:F1}%) -> SEMUA lembar langsung dijual.`nProfit puncak {3} -> biaya premium {4}% = {5} dibayar." -f $tk, $pct, $slLossPct, (Format-Rupiah $peak), $slFeePct, (Format-Rupiah $slFee))) } catch { }
+            } else {
+                try { [System.Windows.Forms.MessageBox]::Show(("STOP LOSS {0}:`nLoss {1:F2}% (melewati batas {2:F1}%) -> SEMUA lembar langsung dijual.`nTidak pernah profit selama fitur aktif -> biaya premium GRATIS." -f $tk, $pct, $slLossPct)) } catch { }
+            }
         }
         # ---------- MENUNGGU PROFIT: profit > Premium_WaitProfitPct -> dihitung ----------
         if ($isWP -and $pct -ge $wpProfitPct) {
-            $wpCost = [double](Get-Cfg 'Premium_WaitProfitCost' 77700.0)
-            if ((Get-PlayerMoney) -ge $wpCost) {
+            $wpFee = $profit * ($wpFeePct / 100.0)
+            if ((Get-PlayerMoney) -ge $wpFee) {
                 Set-PremFlag ("PremWP_" + $tk) $false
-                Add-PlayerMoney (-1.0 * $wpCost) "PremWaitProfit" ("Menunggu profit selesai: $tk resmi dihitung")
-                try { [System.Windows.Forms.MessageBox]::Show(("MENUNGGU PROFIT {0}:`nProfit {1:F2}% (melewati target {2:F1}%) -> kini DIHITUNG normal.`nBiaya premium {3} dibayar." -f $tk, $pct, $wpProfitPct, (Format-Rupiah $wpCost))) } catch { }
+                Add-PlayerMoney (-1.0 * $wpFee) "PremWaitProfit" ("Menunggu profit selesai: $tk resmi dihitung")
+                try { [System.Windows.Forms.MessageBox]::Show(("MENUNGGU PROFIT {0}:`nProfit {1:F2}% (melewati target {2:F1}%) -> kini DIHITUNG normal.`nProfit {3} -> biaya premium {4}% = {5} dibayar." -f $tk, $pct, $wpProfitPct, (Format-Rupiah $profit), $wpFeePct, (Format-Rupiah $wpFee))) } catch { }
             }
         }
     }
@@ -1314,14 +1321,6 @@ $Global:menuCardBuy.Add_Opening({
             } catch { }
         }
     }
-    # Teks item premium ikut disegarkan (harga & qty dari config)
-    try {
-        $wpItem = $null
-        foreach ($mi2 in $Global:menuCardBuy.Items) { if ("$($mi2.Tag)" -eq "PREM_WP") { $wpItem = $mi2; break } }
-        if ($null -ne $wpItem) {
-            $wpItem.Text = ("Menunggu profit - beli {0} lembar ({1}, dibayar saat selesai)" -f [int](Get-Cfg 'Premium_WaitProfitQty' 1.0), (Format-Rupiah (Get-Cfg 'Premium_WaitProfitCost' 77700.0)))
-        }
-    } catch { }
 })
 
 # ===== Menu klik kanan tabel saham terbeli: Beli lagi / Jual =====
@@ -1382,10 +1381,10 @@ foreach ($mi in @($miSell1, $miSellH, $miSellA)) {
     })
 }
 
-# --- PREMIUM: Stop Loss (klik kanan tabel saham terbeli) ---
-# Sekali pakai per saham: jika loss melewati Premium_StopLossLossPct persen dari
-# harga beli, SEMUA lembar langsung dijual dan biaya Premium_StopLossCost dibayar
-# (dibayar SETELAH fitur terpakai).
+# --- PREMIUM: Stop Loss & Menunggu Profit (klik kanan tabel saham terbeli) ---
+# Kedua fitur SEKALI PAKAI per saham, utk saham YANG SUDAH DIBELI (RALAT 2:
+# biaya = persen dari profit; klik kanan kartu dihapus; aktivasi juga bisa via
+# tombol [Fitur Premium] di toolbar -> dialog).
 $null = $Global:menuOwned.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
 $hdrPrem = $Global:menuOwned.Items.Add("Premium:")
 $hdrPrem.Enabled = $false
@@ -1400,7 +1399,20 @@ $Global:miPremSL.Add_Click({
         return
     }
     Set-PremFlag ("PremSL_" + $tk) $true
-    [System.Windows.Forms.MessageBox]::Show(("Stop Loss AKTIF utk {0}.`nSyarat: loss melewati {1:F1}% dari harga beli -> SEMUA lembar langsung dijual.`nBiaya {2} dibayar saat fitur terpakai." -f $tk, [double](Get-Cfg 'Premium_StopLossLossPct' 1.0), (Format-Rupiah (Get-Cfg 'Premium_StopLossCost' 55500.0))))
+    try { $Global:PremSLPeak.Remove($tk) } catch { }
+    [System.Windows.Forms.MessageBox]::Show(("Stop Loss AKTIF utk {0} (sekali pakai).`nSyarat: loss melewati {1:F1}% dari harga beli -> SEMUA lembar langsung dijual.`nBiaya premium {2}% dari PROFIT puncak dibayar saat terpakai (gratis jika tak pernah profit)." -f $tk, [double](Get-Cfg 'Premium_StopLossLossPct' 1.0), [double](Get-Cfg 'Premium_StopLossFeePct' 10.55)))
+})
+$Global:miPremWP = $Global:menuOwned.Items.Add("Menunggu Profit (sekali pakai)")
+$Global:miPremWP.Tag = @{ Prem = "WP" }
+$Global:miPremWP.Add_Click({
+    $tk = $Global:OwnedMenuTicker
+    if ($tk -eq "") { return }
+    if (Get-PremFlag ("PremWP_" + $tk)) {
+        [System.Windows.Forms.MessageBox]::Show(("Menunggu Profit $tk sudah aktif (sekali pakai)."))
+        return
+    }
+    Set-PremFlag ("PremWP_" + $tk) $true
+    [System.Windows.Forms.MessageBox]::Show(("Menunggu Profit AKTIF utk {0} (sekali pakai).`nPosisi masuk status PENDING (tidak dihitung ke total).`nSaat profit melewati {1:F1}% dari harga beli, posisi dihitung normal dan biaya premium {2}% dari profit dibayar." -f $tk, [double](Get-Cfg 'Premium_WaitProfitPct' 1.0), [double](Get-Cfg 'Premium_WaitProfitFeePct' 10.77)))
 })
 
 # Saat menu tabel dibuka: perbarui nominal Rp (beli) & hasil jual sesuai harga terkini
@@ -1427,8 +1439,17 @@ $Global:menuOwned.Add_Opening({
             $Global:miPremSL.Text = "Stop Loss - AKTIF (sekali pakai)"
             $Global:miPremSL.Enabled = $false
         } else {
-            $Global:miPremSL.Text = ("Stop Loss - {0} (dibayar saat terpakai)" -f (Format-Rupiah (Get-Cfg 'Premium_StopLossCost' 55500.0)))
+            $Global:miPremSL.Text = ("Stop Loss (sekali pakai - biaya {0}% dari profit, gratis jika rugi)" -f [double](Get-Cfg 'Premium_StopLossFeePct' 10.55))
             $Global:miPremSL.Enabled = $true
+        }
+    } catch { }
+    try {
+        if (Get-PremFlag ("PremWP_" + $tk)) {
+            $Global:miPremWP.Text = "Menunggu Profit - AKTIF (sekali pakai)"
+            $Global:miPremWP.Enabled = $false
+        } else {
+            $Global:miPremWP.Text = ("Menunggu Profit (sekali pakai - biaya {0}% dari profit saat selesai)" -f [double](Get-Cfg 'Premium_WaitProfitFeePct' 10.77))
+            $Global:miPremWP.Enabled = $true
         }
     } catch { }
     foreach ($mi in $Global:menuOwned.Items) {
@@ -1532,6 +1553,112 @@ $btnStockPref.BackColor = [System.Drawing.Color]::FromArgb(50, 50, 50)
 $btnStockPref.Cursor = [System.Windows.Forms.Cursors]::Hand
 $btnStockPref.Add_Click({ Show-PrefStockDialog })
 $panelToolbar.Controls.Add($btnStockPref)
+
+# ===== Dialog [Fitur Premium]: aktivasi Stop Loss / Menunggu Profit =====
+# Kedua fitur SEKALI PAKAI per saham, untuk saham yang SUDAH DIBELI (RALAT 2).
+function Show-PremiumDialog {
+    try {
+        if ($null -eq $Global:GameState) { return }
+        # daftar ticker yang dimiliki (Shares >= 1)
+        $owned = @()
+        if ($null -ne $Global:GameState.PSObject.Properties['Portfolio']) {
+            foreach ($pp in $Global:GameState.Portfolio.PSObject.Properties) {
+                try { if ([int]$pp.Value.Shares -ge 1) { $owned += [string]$pp.Name } } catch { }
+            }
+        }
+        if ($owned.Count -eq 0) {
+            try { [System.Windows.Forms.MessageBox]::Show("Belum punya saham. Beli dulu lewat Pasar Saham, lalu aktifkan fitur premium.") } catch { }
+            return
+        }
+        $Global:UIDialogOpen = $true
+        $dlg = New-Object System.Windows.Forms.Form
+        $dlg.Text = "Fitur Premium Saham"
+        $dlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+        $dlg.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterParent
+        $dlg.MaximizeBox = $false; $dlg.MinimizeBox = $false
+        $dlg.ClientSize = New-Object System.Drawing.Size(370, 216)
+        $lbl1 = New-Object System.Windows.Forms.Label
+        $lbl1.Text = "Pilih saham yang anda miliki:"
+        $lbl1.Location = New-Object System.Drawing.Point(12, 12)
+        $lbl1.AutoSize = $true
+        $dlg.Controls.Add($lbl1)
+        $cmb = New-Object System.Windows.Forms.ComboBox
+        $cmb.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
+        $cmb.Location = New-Object System.Drawing.Point(14, 32)
+        $cmb.Size = New-Object System.Drawing.Size(340, 24)
+        foreach ($t in ($owned | Sort-Object)) { $null = $cmb.Items.Add($t) }
+        $cmb.SelectedIndex = 0
+        $dlg.Controls.Add($cmb)
+        $lblNote = New-Object System.Windows.Forms.Label
+        $lblNote.Text = "Kedua fitur SEKALI PAKAI per saham (nonaktif otomatis setelah terpakai)."
+        $lblNote.ForeColor = [System.Drawing.Color]::Firebrick
+        $lblNote.Location = New-Object System.Drawing.Point(12, 64)
+        $lblNote.AutoSize = $true
+        $dlg.Controls.Add($lblNote)
+        $cbSL = New-Object System.Windows.Forms.CheckBox
+        $cbSL.Text = ("Aktifkan Stop Loss (loss > {0:F1}% -> jual semua; biaya {1}% dari profit, gratis jika rugi)" -f [double](Get-Cfg 'Premium_StopLossLossPct' 1.0), [double](Get-Cfg 'Premium_StopLossFeePct' 10.55))
+        $cbSL.Location = New-Object System.Drawing.Point(14, 88)
+        $cbSL.Size = New-Object System.Drawing.Size(344, 30)
+        $dlg.Controls.Add($cbSL)
+        $cbWP = New-Object System.Windows.Forms.CheckBox
+        $cbWP.Text = ("Aktifkan Menunggu Profit (profit > {0:F1}% -> dihitung; biaya {1}% dari profit)" -f [double](Get-Cfg 'Premium_WaitProfitPct' 1.0), [double](Get-Cfg 'Premium_WaitProfitFeePct' 10.77))
+        $cbWP.Location = New-Object System.Drawing.Point(14, 122)
+        $cbWP.Size = New-Object System.Drawing.Size(344, 30)
+        $dlg.Controls.Add($cbWP)
+        $btnOk = New-Object System.Windows.Forms.Button
+        $btnOk.Text = "Aktifkan"
+        $btnOk.Location = New-Object System.Drawing.Point(172, 172)
+        $btnOk.Size = New-Object System.Drawing.Size(90, 30)
+        $dlg.Controls.Add($btnOk)
+        $btnBatal = New-Object System.Windows.Forms.Button
+        $btnBatal.Text = "Batal"
+        $btnBatal.Location = New-Object System.Drawing.Point(268, 172)
+        $btnBatal.Size = New-Object System.Drawing.Size(86, 30)
+        $dlg.Controls.Add($btnBatal)
+        $btnBatal.Add_Click({ try { $dlg.Close() } catch { } })
+        $btnOk.Add_Click({
+            try {
+                $tk = ""
+                try { if ($cmb.SelectedIndex -ge 0) { $tk = [string]$cmb.SelectedItem } } catch { }
+                if ($tk -eq "") { return }
+                $msgs = @()
+                if ($cbSL.Checked) {
+                    if (Get-PremFlag ("PremSL_" + $tk)) { $msgs += ("Stop Loss $tk sudah aktif (sekali pakai).") }
+                    else {
+                        Set-PremFlag ("PremSL_" + $tk) $true
+                        try { $Global:PremSLPeak.Remove($tk) } catch { }
+                        $msgs += ("Stop Loss AKTIF utk $tk (sekali pakai).")
+                    }
+                }
+                if ($cbWP.Checked) {
+                    if (Get-PremFlag ("PremWP_" + $tk)) { $msgs += ("Menunggu Profit $tk sudah aktif (sekali pakai).") }
+                    else {
+                        Set-PremFlag ("PremWP_" + $tk) $true
+                        $msgs += ("Menunggu Profit AKTIF utk $tk - posisi PENDING, tidak dihitung ke total (sekali pakai).")
+                    }
+                }
+                if ($msgs.Count -gt 0) { try { [System.Windows.Forms.MessageBox]::Show(($msgs -join "`n")) } catch { } }
+                try { $dlg.Close() } catch { }
+            } catch { }
+        })
+        try { [void]$dlg.ShowDialog($form) } finally { $Global:UIDialogOpen = $false }
+    } catch {
+        Write-Host "[STOCK][ERROR] Show-PremiumDialog: $($_.Exception.Message)" -ForegroundColor Yellow
+    }
+}
+
+$btnPrem = New-Object System.Windows.Forms.Button
+$btnPrem.Text = "Fitur Premium"
+$btnPrem.Location = New-Object System.Drawing.Point(605, 5)
+$btnPrem.Size = New-Object System.Drawing.Size(110, 30)
+$btnPrem.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$btnPrem.FlatAppearance.BorderSize = 0
+$btnPrem.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
+$btnPrem.ForeColor = [System.Drawing.Color]::White
+$btnPrem.BackColor = [System.Drawing.Color]::FromArgb(50, 50, 50)
+$btnPrem.Cursor = [System.Windows.Forms.Cursors]::Hand
+$btnPrem.Add_Click({ Show-PremiumDialog })
+$panelToolbar.Controls.Add($btnPrem)
 
 $btn1H.BackColor = [System.Drawing.Color]::Purple
 foreach ($b in @($btn1M, $btn5M, $btn15M, $btn12H, $btn1D)) { $b.BackColor = [System.Drawing.Color]::FromArgb(50, 50, 50) }
