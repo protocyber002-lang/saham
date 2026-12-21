@@ -144,6 +144,14 @@ function Load-MarketData {
     if (Test-Path $Global:StockDataPath) {
         $parsedRaw = Read-JsonSafe $Global:StockDataPath $null
         if ($null -eq $parsedRaw) {
+            # SELF-HEAL: kalau masih punya state memori dari tick terakhir yang
+            # berhasil disimpan, pakai itu (stale) - tick lanjut dan Save-MarketData
+            # menulis ulang stocks.json yang sehat. Tanpa ini ME macet selamanya
+            # dan GUI kehilangan semua kartu saham.
+            if ($script:PrevSaved -and @($script:PrevStocks).Count -gt 0) {
+                Write-Log "[ME] stocks.json gagal dibaca - pakai state memori tick terakhir (self-heal; file akan ditulis ulang)."
+                return $script:PrevStocks
+            }
             Write-Log "[ME] stocks.json gagal dibaca (kosong/korup/race, dan .bak tak membantu). Tick ini dilewati - TIDAK ada reset."
             return $null
         }
@@ -196,9 +204,19 @@ function Load-MarketData {
             $parsed += $entry
         }
     } else {
-        if (Test-Path "$Global:StockDataPath.tmp") {
-            Write-Log "[ME] stocks.json sedang ditulis proses lain (.tmp ada). Tick ini dilewati - TIDAK ada reset."
-            return $null
+        $tmpPath = "$Global:StockDataPath.tmp"
+        if (Test-Path $tmpPath) {
+            $tmpAge = 999.0
+            try { $tmpAge = ([DateTime]::Now - (Get-Item $tmpPath).LastWriteTime).TotalSeconds } catch { }
+            if ($tmpAge -gt 60.0) {
+                # .tmp basi (bekas proses dimatikan paksa) - hapus agar ME tidak
+                # menolak tick selamanya, lalu lanjut jalur rebuild normal.
+                try { Remove-Item $tmpPath -Force -ErrorAction Stop } catch { }
+                Write-Log "[ME] stocks.json.tmp basi (>60 dtk) dihapus - lanjut rebuild."
+            } else {
+                Write-Log "[ME] stocks.json sedang ditulis proses lain (.tmp ada). Tick ini dilewati - TIDAK ada reset."
+                return $null
+            }
         }
         $needsBackfill = $true
     }
