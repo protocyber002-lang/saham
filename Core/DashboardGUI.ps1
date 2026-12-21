@@ -2349,7 +2349,7 @@ $tabsFinEmbed.TabPages.Add($tabFinEmbedNeraca)
 $lblFinEmbedTotals = New-Object System.Windows.Forms.Label
 $lblFinEmbedTotals.Text = "Masuk: Rp 0   |   Keluar: Rp 0   |   Netto: Rp 0"
 $lblFinEmbedTotals.Font = New-Object System.Drawing.Font("Segoe UI", 11, [System.Drawing.FontStyle]::Bold)
-$lblFinEmbedTotals.Location = New-Object System.Drawing.Point(12, 8)
+$lblFinEmbedTotals.Location = New-Object System.Drawing.Point(12, 12)
 $lblFinEmbedTotals.AutoSize = $true
 $tabFinEmbedNeraca.Controls.Add($lblFinEmbedTotals)
 
@@ -2357,7 +2357,7 @@ $lvFinSummary = New-Object System.Windows.Forms.ListView
 $lvFinSummary.View = [System.Windows.Forms.View]::Details
 $lvFinSummary.FullRowSelect = $true
 $lvFinSummary.GridLines = $true
-$lvFinSummary.Location = New-Object System.Drawing.Point(12, 40)
+$lvFinSummary.Location = New-Object System.Drawing.Point(12, 48)
 $lvFinSummary.Size = New-Object System.Drawing.Size(860, 480)
 $lvFinSummary.Anchor = ([System.Windows.Forms.AnchorStyles]::Top -bor [System.Windows.Forms.AnchorStyles]::Bottom -bor [System.Windows.Forms.AnchorStyles]::Left -bor [System.Windows.Forms.AnchorStyles]::Right)
 [void]$lvFinSummary.Columns.Add("Kategori", 200)
@@ -2403,8 +2403,8 @@ $finEmbedStrip.Controls.Add($lblFinEmbedLimit)
 
 $cboFinLimit = New-Object System.Windows.Forms.ComboBox
 $cboFinLimit.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
-foreach ($n in @(100, 500, 1000, 5000)) { [void]$cboFinLimit.Items.Add([string]$n) }
-$cboFinLimit.SelectedIndex = 1
+[void]$cboFinLimit.Items.Add("20")
+$cboFinLimit.SelectedIndex = 0
 $cboFinLimit.Location = New-Object System.Drawing.Point(226, 6)
 $cboFinLimit.Size = New-Object System.Drawing.Size(90, 24)
 $finEmbedStrip.Controls.Add($cboFinLimit)
@@ -2449,8 +2449,8 @@ function ConvertTo-FinLocalTime([string]$iso) {
 function Update-FinEmbedData {
     $dirSel = ""
     if ($cboFinDirection.SelectedIndex -ge 1) { $dirSel = [string]$cboFinDirection.SelectedItem }
-    $limitSel = 500
-    try { $limitSel = [int]([string]$cboFinLimit.SelectedItem) } catch { $limitSel = 500 }
+    $limitSel = 20
+    try { $limitSel = [int]([string]$cboFinLimit.SelectedItem) } catch { $limitSel = 20 }
     $rows = @(Get-LedgerRecent -Limit $limitSel -Direction $dirSel)
     $sum = @(Get-LedgerSummary)
     $totIn = 0.0; $totOut = 0.0
