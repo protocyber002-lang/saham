@@ -145,11 +145,34 @@ function Unlock-GuiProfile {
 }
 
 # --- FUNGSI BANTU DATA ---
+function Ensure-GameStateShape($state) {
+    if ($null -eq $state) { return $state }
+    if ($null -eq $state.PSObject.Properties['Player']) {
+        $state | Add-Member -MemberType NoteProperty -Name 'Player' -Value ([PSCustomObject]@{ Money = 0.0; Prestige = 0; Clicks = 0; MathSolved = 0; PlaytimeSec = 0.0 }) -Force
+    }
+    if ($null -eq $state.PSObject.Properties['Sectors']) {
+        $state | Add-Member -MemberType NoteProperty -Name 'Sectors' -Value ([PSCustomObject]@{}) -Force
+    }
+    if ($null -eq $state.Sectors.PSObject.Properties['Clicker']) {
+        $state.Sectors | Add-Member -MemberType NoteProperty -Name 'Clicker' -Value ([PSCustomObject]@{}) -Force
+    }
+    if ($null -eq $state.Sectors.Clicker.PSObject.Properties['Level']) {
+        $state.Sectors.Clicker | Add-Member -MemberType NoteProperty -Name 'Level' -Value 1 -Force
+    }
+    if ($null -eq $state.Sectors.Clicker.PSObject.Properties['AutoRate']) {
+        $state.Sectors.Clicker | Add-Member -MemberType NoteProperty -Name 'AutoRate' -Value 0.0 -Force
+    }
+    if ($null -eq $state.PSObject.Properties['Flags']) {
+        $state | Add-Member -MemberType NoteProperty -Name 'Flags' -Value ([PSCustomObject]@{}) -Force
+    }
+    return $state
+}
+
 function Load-GameData {
     if ($Global:ProfilePath -ne "" -and (Test-Path $Global:ProfilePath)) {
         try {
             $gs = Read-JsonSafe $Global:ProfilePath $null
-            if ($null -ne $gs) { $Global:GameState = $gs }
+            if ($null -ne $gs) { $Global:GameState = Ensure-GameStateShape $gs }
         } catch {}
     }
 }
