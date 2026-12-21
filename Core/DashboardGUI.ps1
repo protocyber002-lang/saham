@@ -1200,8 +1200,10 @@ function Set-PremFlag([string]$key, [bool]$on) {
     } catch { }
 }
 
-# Profit puncak (Rp) per ticker selama Stop Loss aktif -> dasar biaya Premium_StopLossFeePct.
+# Profit puncak (Rp) & harga puncak per ticker selama Stop Loss aktif.
+# Biaya = Premium_StopLossFeePct % dari profit puncak; pemicu = turun > Premium_StopLossDropPct dari harga puncak.
 $Global:PremSLPeak = @{}
+$Global:PremSLPeakPx = @{}
 
 # Mesin premium: dipanggil tiap tick Update-AllUI (~1 detik).
 # State (GameState.Flags, ikut save profil):
@@ -1210,11 +1212,13 @@ $Global:PremSLPeak = @{}
 #   PremWP_<TICKER> = 1 -> menunggu profit utk posisi PENDING BUY (premium, sekali pakai)
 # Perilaku PENDING BUY: tanpa PremWP -> otomatis dihitung saat profit > Premium_WaitProfitPct
 # (GRATIS); dengan PremWP -> dihitung + biaya Premium_WaitProfitFeePct % dari profit.
-# Perilaku STOP LOSS: loss > Premium_StopLossLossPct -> jual SEMUA; biaya =
-# Premium_StopLossFeePct % dari profit puncak selama fitur aktif (gratis jika tak pernah profit).
+# Perilaku STOP LOSS (RALAT 3 - trailing): saat profit berlangsung lalu grafik turun
+# > Premium_StopLossDropPct % dari harga puncak -> jual SEMUA; biaya =
+# Premium_StopLossFeePct % dari profit puncak selama fitur aktif (tak pernah profit -> tidak pernah terpicu).
 function Update-PremiumStocks($stocks) {
     if ($null -eq $Global:GameState) { return }
     if ($null -eq $Global:PremSLPeak) { $Global:PremSLPeak = @{} }
+    if ($null -eq $Global:PremSLPeakPx) { $Global:PremSLPeakPx = @{} }
     $slSet = @{}; $pbSet = @{}; $wpSet = @{}
     try {
         $fl = $Global:GameState.Flags
@@ -1228,7 +1232,7 @@ function Update-PremiumStocks($stocks) {
         }
     } catch { }
     if ($slSet.Count -eq 0 -and $pbSet.Count -eq 0 -and $wpSet.Count -eq 0) { return }
-    $slLossPct = [double](Get-Cfg 'Premium_StopLossLossPct' 1.0)
+    $slDropPct = [double](Get-Cfg 'Premium_StopLossDropPct' 1.0)
     $wpProfitPct = [double](Get-Cfg 'Premium_WaitProfitPct' 1.0)
     $slFeePct = [double](Get-Cfg 'Premium_StopLossFeePct' 10.55)
     $wpFeePct = [double](Get-Cfg 'Premium_WaitProfitFeePct' 10.77)
@@ -1245,35 +1249,45 @@ function Update-PremiumStocks($stocks) {
         } catch { }
         if ($shares -lt 1 -or $avg -le 0) {
             # posisi tidak ada / harga beli nol -> fitur tidak jadi terpakai, matikan tanpa biaya
-            if ($isSL) { Set-PremFlag ("PremSL_" + $tk) $false; try { $Global:PremSLPeak.Remove($tk) } catch { } }
+            if ($isSL) { Set-PremFlag ("PremSL_" + $tk) $false; try { $Global:PremSLPeak.Remove($tk) } catch { }; try { $Global:PremSLPeakPx.Remove($tk) } catch { } }
             if ($isPB) { Set-PremFlag ("PremPB_" + $tk) $false }
             if ($isWP) { Set-PremFlag ("PremWP_" + $tk) $false }
             continue
         }
         $pct = (([double]$s.Price - $avg) / $avg) * 100.0
         $profit = ([double]$s.Price - $avg) * $shares
-        # ---------- STOP LOSS: catat profit puncak selama fitur aktif ----------
+        # ---------- STOP LOSS: catat profit & harga puncak selama fitur aktif ----------
         if ($isSL) {
             $peakNow = 0.0
             try { if ($Global:PremSLPeak.ContainsKey($tk)) { $peakNow = [double]$Global:PremSLPeak[$tk] } } catch { }
-            if ($profit -gt $peakNow) { $Global:PremSLPeak[$tk] = $profit }
+            if ($profit -gt $peakNow) {
+                $Global:PremSLPeak[$tk] = $profit
+                $Global:PremSLPeakPx[$tk] = [double]$s.Price
+            }
         }
-        # ---------- STOP LOSS: loss > Premium_StopLossLossPct -> jual SEMUA ----------
-        if ($isSL -and $pct -le (-1.0 * $slLossPct)) {
-            Set-PremFlag ("PremSL_" + $tk) $false
-            $peak = 0.0
-            try { if ($Global:PremSLPeak.ContainsKey($tk)) { $peak = [double]$Global:PremSLPeak[$tk] } } catch { }
-            try { $Global:PremSLPeak.Remove($tk) } catch { }
-            $prevTk = $Global:SelectedTicker
-            $Global:SelectedTicker = $tk
-            try { Do-Sell 0 } finally { $Global:SelectedTicker = $prevTk }
-            $slFee = 0.0
-            if ($peak -gt 0) { $slFee = $peak * ($slFeePct / 100.0) }
-            if ($slFee -gt 0) {
-                Add-PlayerMoney (-1.0 * $slFee) "PremStopLoss" ("Stop loss terpakai: $tk auto-jual semua")
-                try { [System.Windows.Forms.MessageBox]::Show(("STOP LOSS {0}:`nLoss {1:F2}% (melewati batas {2:F1}%) -> SEMUA lembar langsung dijual.`nProfit puncak {3} -> biaya premium {4}% = {5} dibayar." -f $tk, $pct, $slLossPct, (Format-Rupiah $peak), $slFeePct, (Format-Rupiah $slFee))) } catch { }
-            } else {
-                try { [System.Windows.Forms.MessageBox]::Show(("STOP LOSS {0}:`nLoss {1:F2}% (melewati batas {2:F1}%) -> SEMUA lembar langsung dijual.`nTidak pernah profit selama fitur aktif -> biaya premium GRATIS." -f $tk, $pct, $slLossPct)) } catch { }
+        # ---------- STOP LOSS (RALAT 3 - trailing): profit berlangsung lalu grafik
+        # turun > Premium_StopLossDropPct % dari harga puncak -> jual SEMUA ----------
+        if ($isSL) {
+            $peakPx = 0.0
+            try { if ($Global:PremSLPeakPx.ContainsKey($tk)) { $peakPx = [double]$Global:PremSLPeakPx[$tk] } } catch { }
+            $peakPr = 0.0
+            try { if ($Global:PremSLPeak.ContainsKey($tk)) { $peakPr = [double]$Global:PremSLPeak[$tk] } } catch { }
+            $dropPct = 0.0
+            if ($peakPx -gt 0) { $dropPct = (($peakPx - [double]$s.Price) / $peakPx) * 100.0 }
+            if ($peakPr -gt 0 -and $dropPct -ge $slDropPct) {
+                Set-PremFlag ("PremSL_" + $tk) $false
+                try { $Global:PremSLPeak.Remove($tk) } catch { }
+                try { $Global:PremSLPeakPx.Remove($tk) } catch { }
+                $prevTk = $Global:SelectedTicker
+                $Global:SelectedTicker = $tk
+                try { Do-Sell 0 } finally { $Global:SelectedTicker = $prevTk }
+                $slFee = $peakPr * ($slFeePct / 100.0)
+                if ($slFee -gt 0) {
+                    Add-PlayerMoney (-1.0 * $slFee) "PremStopLoss" ("Stop loss terpakai: $tk auto-jual semua")
+                    try { [System.Windows.Forms.MessageBox]::Show(("STOP LOSS {0}:`nProfit berlangsung lalu grafik turun {1:F2}% dari puncak {2} (melewati batas {3:F1}%) -> SEMUA lembar langsung dijual.`nProfit puncak {4} -> biaya premium {5}% = {6} dibayar." -f $tk, $dropPct, (Format-Rupiah $peakPx), $slDropPct, (Format-Rupiah $peakPr), $slFeePct, (Format-Rupiah $slFee))) } catch { }
+                } else {
+                    try { [System.Windows.Forms.MessageBox]::Show(("STOP LOSS {0}:`nProfit berlangsung lalu grafik turun {1:F2}% dari puncak {2} (melewati batas {3:F1}%) -> SEMUA lembar langsung dijual.`nBiaya premium GRATIS." -f $tk, $dropPct, (Format-Rupiah $peakPx), $slDropPct)) } catch { }
+                }
             }
         }
         # ---------- PENDING BUY: profit > target -> posisi DIHITUNG ----------
@@ -1444,7 +1458,8 @@ $Global:miPremSL.Add_Click({
     }
     Set-PremFlag ("PremSL_" + $tk) $true
     try { $Global:PremSLPeak.Remove($tk) } catch { }
-    [System.Windows.Forms.MessageBox]::Show(("Stop Loss AKTIF utk {0} (sekali pakai).`nSyarat: loss melewati {1:F1}% dari harga beli -> SEMUA lembar langsung dijual.`nBiaya premium {2}% dari PROFIT puncak dibayar saat terpakai (gratis jika tak pernah profit)." -f $tk, [double](Get-Cfg 'Premium_StopLossLossPct' 1.0), [double](Get-Cfg 'Premium_StopLossFeePct' 10.55)))
+    try { $Global:PremSLPeakPx.Remove($tk) } catch { }
+    [System.Windows.Forms.MessageBox]::Show(("Stop Loss AKTIF utk {0} (sekali pakai).`nSyarat (trailing): saat profit berlangsung, grafik turun > {1:F1}% dari harga puncak -> SEMUA lembar langsung dijual.`nBiaya premium {2}% dari PROFIT puncak dibayar saat terpakai." -f $tk, [double](Get-Cfg 'Premium_StopLossDropPct' 1.0), [double](Get-Cfg 'Premium_StopLossFeePct' 10.55)))
 })
 $Global:miPremWP = $Global:menuOwned.Items.Add("Menunggu Profit (sekali pakai)")
 $Global:miPremWP.Tag = @{ Prem = "WP" }
@@ -1487,7 +1502,7 @@ $Global:menuOwned.Add_Opening({
             $Global:miPremSL.Text = "Stop Loss - AKTIF (sekali pakai)"
             $Global:miPremSL.Enabled = $false
         } else {
-            $Global:miPremSL.Text = ("Stop Loss (sekali pakai - biaya {0}% dari profit, gratis jika rugi)" -f [double](Get-Cfg 'Premium_StopLossFeePct' 10.55))
+            $Global:miPremSL.Text = ("Stop Loss (sekali pakai - turun >{0}% dari puncak saat profit; biaya {1}% dari profit)" -f [double](Get-Cfg 'Premium_StopLossDropPct' 1.0), [double](Get-Cfg 'Premium_StopLossFeePct' 10.55))
             $Global:miPremSL.Enabled = $true
         }
     } catch { }
@@ -1647,7 +1662,7 @@ function Show-PremiumDialog {
         $lblNote.AutoSize = $true
         $dlg.Controls.Add($lblNote)
         $cbSL = New-Object System.Windows.Forms.CheckBox
-        $cbSL.Text = ("Aktifkan Stop Loss (loss > {0:F1}% -> jual semua; biaya {1}% dari profit, gratis jika rugi)" -f [double](Get-Cfg 'Premium_StopLossLossPct' 1.0), [double](Get-Cfg 'Premium_StopLossFeePct' 10.55))
+        $cbSL.Text = ("Aktifkan Stop Loss (turun > {0:F1}% dari puncak saat profit -> jual semua; biaya {1}% dari profit)" -f [double](Get-Cfg 'Premium_StopLossDropPct' 1.0), [double](Get-Cfg 'Premium_StopLossFeePct' 10.55))
         $cbSL.Location = New-Object System.Drawing.Point(14, 88)
         $cbSL.Size = New-Object System.Drawing.Size(344, 30)
         $dlg.Controls.Add($cbSL)
@@ -1678,6 +1693,7 @@ function Show-PremiumDialog {
                     else {
                         Set-PremFlag ("PremSL_" + $tk) $true
                         try { $Global:PremSLPeak.Remove($tk) } catch { }
+                        try { $Global:PremSLPeakPx.Remove($tk) } catch { }
                         $msgs += ("Stop Loss AKTIF utk $tk (sekali pakai).")
                     }
                 }
