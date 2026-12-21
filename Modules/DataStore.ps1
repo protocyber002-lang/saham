@@ -146,20 +146,21 @@ function Get-StockHistoryDB {
         if ($null -eq $db) { return $null }
         if ($Limit -lt 1) { $Limit = 1 }
         $rows = @(Invoke-DbQuery -Connection $db -Sql "SELECT TimeIso, O, H, L, C FROM stock_history WHERE Ticker = @t ORDER BY TimeIso DESC LIMIT @n;" -Params @{ t = [string]$Ticker; n = $Limit })
-        $out = @()
+        # List+Add: $array += itu O(n^2) di PS 5.1 - 1000 titik bisa makan 1-2 detik per ticker
+        $out = New-Object System.Collections.Generic.List[object]
         for ($i = $rows.Count - 1; $i -ge 0; $i--) {
             $r = $rows[$i]
             if ($null -eq $r) { continue }
-            $out += @{
+            $out.Add(@{
                 Time  = [string]$r.TimeIso
                 O     = [double]$r.O
                 H     = [double]$r.H
                 L     = [double]$r.L
                 C     = [double]$r.C
                 Price = [double]$r.C
-            }
+            })
         }
-        return $out
+        return $out.ToArray()
     } catch { return $null }
 }
 

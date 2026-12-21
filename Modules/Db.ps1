@@ -112,7 +112,9 @@ function Invoke-DbQuery {
         [Parameter(Mandatory = $true)][string]$Sql,
         [hashtable]$Params = $null
     )
-    $rows = @()
+    # List+Add + [pscustomobject][ordered]: $array += itu O(n^2) di PS 5.1 dan Add-Member
+    # per sel sangat lambat - 1000 baris bisa makan 1-2 detik per query (x31 ticker per tick).
+    $rows = New-Object System.Collections.Generic.List[object]
     $cmd = $Connection.CreateCommand()
     try {
         $cmd.CommandText = $Sql
@@ -121,19 +123,18 @@ function Invoke-DbQuery {
         $reader = $cmd.ExecuteReader()
         try {
             while ($reader.Read()) {
-                $row = New-Object System.Management.Automation.PSObject
+                $od = [ordered]@{}
                 for ($i = 0; $i -lt $reader.FieldCount; $i++) {
-                    $colName = $reader.GetName($i)
                     $colVal = $reader.GetValue($i)
                     if ($colVal -is [DBNull]) { $colVal = $null }
-                    $row | Add-Member -MemberType NoteProperty -Name $colName -Value $colVal
+                    $od[$reader.GetName($i)] = $colVal
                 }
-                $rows += $row
+                $rows.Add([pscustomobject]$od)
             }
         } finally {
             $reader.Dispose()
         }
-        return $rows
+        return $rows.ToArray()
     } finally {
         $cmd.Dispose()
     }
