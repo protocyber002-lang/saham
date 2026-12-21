@@ -5448,6 +5448,7 @@ function New-StockCard([string]$tk) {
             Select-StockCard ([string]$sender.Tag)
             # Tanda proses/loading sebelum menu opsi beli muncul
             Show-StockMenuLoading { $null = Load-StocksData }
+            try { $Global:menuCardBuy.Hide() } catch { }
             try { $Global:menuCardBuy.Show($sender, $e.Location) } catch { }
         }
     }
