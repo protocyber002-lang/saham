@@ -799,6 +799,9 @@ $Global:StockCards = @{}
 $Global:CardSelTicker = ""
 $Global:CardChartTick = 0
 $Global:CardAutoLast = $null
+# Stagger redraw kartu: jangan gambar semua kartu dalam satu tick (burst 31 kartu = 1-3 dtk UI freeze)
+$Global:CardStaggerPos = 0
+$Global:CardStaggerDue = $true
 
 $panelCards = New-Object System.Windows.Forms.Panel
 $panelCards.Dock = [System.Windows.Forms.DockStyle]::Fill
@@ -4730,6 +4733,8 @@ function Set-CardGraphMode($info) {
 }
 
 function Apply-CardGraphModeAll {
+    $Global:CardStaggerPos = 0
+    $Global:CardStaggerDue = $true
     foreach ($tk2 in @($Global:StockCards.Keys)) {
         try { Set-CardGraphMode $Global:StockCards[$tk2] } catch { }
     }
@@ -4883,6 +4888,36 @@ function Update-StockCards([object[]]$stocks = $null) {
         try { $lblCardCountdown.Visible = $false } catch { }
     }
     $Global:CardChartTick++
+    # ===== STAGGER: pilih maksimal beberapa kartu per tick utk redraw grafik =====
+    $batch = 6
+    $doStagger = $false
+    if ($cardMode -eq "live") {
+        # rolling tiap tick: tiap kartu ter-refresh tiap ~6 tick (mirip lama, tapi tanpa burst)
+        $doStagger = $true
+    } elseif ($cardMode -eq "auto") {
+        if ($chartRefresh) { $Global:CardStaggerDue = $true }
+        $doStagger = [bool]$Global:CardStaggerDue
+    }
+    $drawSet = @{}
+    if ($doStagger) {
+        $tickerList = @()
+        foreach ($s0 in @($stocks)) { if ($null -ne $s0) { $tickerList += [string]$s0.Ticker } }
+        $cnt = $tickerList.Count
+        if ($cnt -gt 0) {
+            if ($Global:CardStaggerPos -ge $cnt) { $Global:CardStaggerPos = 0 }
+            for ($k = 0; $k -lt $batch; $k++) {
+                $drawSet[$tickerList[(($Global:CardStaggerPos + $k) % $cnt)]] = $true
+            }
+            $nextPos = $Global:CardStaggerPos + $batch
+            if ($nextPos -ge $cnt) {
+                # satu ronde penuh selesai
+                $Global:CardStaggerPos = 0
+                if ($cardMode -eq "auto") { $Global:CardStaggerDue = $false }
+            } else {
+                $Global:CardStaggerPos = $nextPos
+            }
+        }
+    }
     foreach ($s in @($stocks)) {
         $tk = [string]$s.Ticker
         if (-not $Global:StockCards.ContainsKey($tk)) { continue }
@@ -4892,7 +4927,23 @@ function Update-StockCards([object[]]$stocks = $null) {
         try { $info.Price.Text = "Rp {0:N2}" -f $price } catch {}
 
         # grafik mini 1 jam + harga dasar utk up/down (mode: live / manual / off)
-        $doChart = $chartRefresh
+        # stagger: hanya kartu yang dipilih batch tick ini; kartu di luar layar dilewati
+        $doChart = $false
+        if ($cardMode -eq "manual") {
+            # manual: reload tetap langsung saat tombol Reload diklik (1 kartu = murah)
+            $doChart = $false
+        } elseif (($cardMode -eq "live" -or $cardMode -eq "auto") -and $doStagger -and $drawSet.ContainsKey($tk)) {
+            $doChart = $true
+            try {
+                $pnl = $info.Panel
+                if (-not $pnl.Visible) { $doChart = $false }
+                else {
+                    $b = $pnl.Bounds
+                    $cl = $pnl.Parent.ClientRectangle
+                    if (($b.Bottom -lt 0) -or ($b.Top -gt $cl.Bottom) -or ($b.Right -lt 0) -or ($b.Left -gt $cl.Right)) { $doChart = $false }
+                }
+            } catch { }
+        }
         if ($cardMode -eq "manual") {
             try {
                 if ($info.ReloadPending) { $info.ReloadPending = $false; $info.LastReload = [DateTime]::Now; $doChart = $true }
