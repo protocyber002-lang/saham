@@ -205,7 +205,16 @@ try {
     Mirror-SeProfile -Profile "SMOKE_PROF" -Money 12345.5 -Holdings @{ AAPL = @{ Shares = 50; AvgPrice = 156.0 } }
     $pm = @(Get-ProfileMirrorAll | Where-Object { $_.Profile -eq "SMOKE_PROF" })
     $okPm = ($pm.Count -eq 1 -and [double]$pm[0].Money -eq 12345.5 -and ([string]$pm[0].Holdings).Contains("AAPL"))
-    Check "16. Mirror-SeProfile roundtrip (1 baris idempotent, Money + Holdings)" $okPm
+    if (-not $okPm) {
+        # Diagnostik: cetak nilai aktual agar penyebab FAIL terlihat (count / Money / Holdings)
+        $det = "count=" + $pm.Count
+        if ($pm.Count -ge 1) {
+            $det += (" money=" + $pm[0].Money + " holdings=[" + [string]$pm[0].Holdings + "]")
+        }
+        Check ("16. Mirror-SeProfile roundtrip - GAGAL (" + $det + ")") $false
+    } else {
+        Check "16. Mirror-SeProfile roundtrip (1 baris idempotent, Money + Holdings)" $true
+    }
 } catch {
     Check ("16. Mirror-SeProfile - GAGAL: " + $_.Exception.Message) $false
 }
