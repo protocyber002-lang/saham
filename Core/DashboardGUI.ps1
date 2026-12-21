@@ -1202,7 +1202,7 @@ function Add-PlayerMoney([double]$delta, [string]$category, [string]$detail) {
     $Global:GameState.Player.Money += $delta
     $dir = "MASUK"
     if ($delta -lt 0) { $dir = "KELUAR" }
-    try { Add-LedgerEntry -Category $category -Direction $dir -Amount ([Math]::Abs($delta)) -Detail $detail } catch { }
+    try { Add-LedgerEntry -Category $category -Direction $dir -Amount ([Math]::Abs($delta)) -Detail $detail -Profile $Global:ActiveProfileName } catch { }
 }
 
 # ===== FITUR PREMIUM SAHAM (config: Premium_*) =====
@@ -1359,7 +1359,7 @@ function Flush-LedgerBuffers {
             if ([Math]::Abs($v) -ge 0.01) {
                 $dir = "MASUK"
                 if ($v -lt 0) { $dir = "KELUAR" }
-                Add-LedgerEntry -Category $k -Direction $dir -Amount ([Math]::Abs($v)) -Detail ([string]$Global:LedgerAccumDetail[$k])
+                Add-LedgerEntry -Category $k -Direction $dir -Amount ([Math]::Abs($v)) -Detail ([string]$Global:LedgerAccumDetail[$k]) -Profile $Global:ActiveProfileName
             }
             $null = $Global:LedgerAccum.Remove($k)
         }
@@ -2451,8 +2451,8 @@ function Update-FinEmbedData {
     if ($cboFinDirection.SelectedIndex -ge 1) { $dirSel = [string]$cboFinDirection.SelectedItem }
     $limitSel = 20
     try { $limitSel = [int]([string]$cboFinLimit.SelectedItem) } catch { $limitSel = 20 }
-    $rows = @(Get-LedgerRecent -Limit $limitSel -Direction $dirSel)
-    $sum = @(Get-LedgerSummary)
+    $rows = @(Get-LedgerRecent -Limit $limitSel -Direction $dirSel -Profile $Global:ActiveProfileName)
+    $sum = @(Get-LedgerSummary -Profile $Global:ActiveProfileName)
     $totIn = 0.0; $totOut = 0.0
     foreach ($s2 in $sum) {
         if ([string]$s2.Direction -eq "MASUK") { $totIn += [double]$s2.Total }

@@ -226,8 +226,8 @@ function Update-LedgerData {
     $limitSel = 500
     try { $limitSel = [int]([string]$cboLimit.SelectedItem) } catch { $limitSel = 500 }
 
-    $rows = @(Get-LedgerRecent -Limit $limitSel -Direction $dirSel)
-    $sum = @(Get-LedgerSummary)
+    $rows = @(Get-LedgerRecent -Limit $limitSel -Direction $dirSel -Profile $ProfileName)
+    $sum = @(Get-LedgerSummary -Profile $ProfileName)
 
     $totIn = 0.0; $totOut = 0.0
     foreach ($s in $sum) {
