@@ -114,6 +114,14 @@ $Global:Config = @{
     Saham_DividenPct         = 5.0     # fee dividen dari nilai beli saham IPO (%)
     Saham_DividenIntervalSec = 60.0    # interval pembagian dividen (detik)
 
+    # --- FITUR PREMIUM SAHAM ---
+    Premium_StopLossCost      = 55500.0  # stop loss: biaya per saham, dibayar SAAT fitur terpakai
+    Premium_StopLossProfitSec = 60.0     # stop loss: syarat posisi profit minimal selama ini (detik)
+    Premium_StopLossLossSec   = 2.0      # stop loss: loss terdeteksi dalam jendela ini -> langsung jual semua
+    Premium_WaitProfitCost    = 77700.0  # menunggu profit: biaya per saham, dibayar saat pending selesai
+    Premium_WaitProfitSec     = 10.0     # menunggu profit: profit berkelanjutan selama ini -> pending selesai
+    Premium_WaitProfitQty     = 1        # menunggu profit: jumlah lembar yang dibeli saat aktivasi
+
     # --- JENIS RUMAH (Developer Bangunan) ---
     # Cost = harga jual dasar. Wait = lama (tidak dipakai utk bangun baru, pekerja yg menentukan)
     HouseType21_Cost  = 500000.0
