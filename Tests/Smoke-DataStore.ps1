@@ -1,7 +1,7 @@
 # Smoke-DataStore.ps1 - Uji cermin SQLite Fase 1 (DataStore) di mesin nyata.
 # Jalankan di Windows PowerShell 5.1 (utama):
 #   powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Smoke-DataStore.ps1
-# Harus keluar: SMOKE RESULT: 24/24 PASS (exit code 0).
+# Harus keluar: SMOKE RESULT: 25/25 PASS (exit code 0).
 # Catatan: uji ini pakai Data\game.db yang ASLI (bukan menghapusnya) - hanya INSERT baris uji.
 
 $ErrorActionPreference = 'Stop'
@@ -25,7 +25,8 @@ Write-Host ("PowerShell: " + $PSVersionTable.PSVersion.ToString() + " | Proses 6
 try {
     . (Join-Path $repoRoot "Modules\Db.ps1")
     . (Join-Path $repoRoot "Modules\DataStore.ps1")
-    Check "1. Modul Db.ps1 + DataStore.ps1 dimuat" $true
+    . (Join-Path $repoRoot "Core\Compat.ps1")
+    Check "1. Modul Db.ps1 + DataStore.ps1 + Compat.ps1 dimuat" $true
 } catch {
     Check ("1. Modul dimuat - GAGAL: " + $_.Exception.Message) $false
     exit 1
