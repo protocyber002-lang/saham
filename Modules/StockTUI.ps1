@@ -3,6 +3,7 @@ Set-StrictMode -Version 2.0
 
 function Start-StockTUI {
     $stocks = Load-StockData
+    $profileName = [string](Get-ActiveProfile)
     
     # Pastikan portofolio ada di save
     if (-not $Global:GameState.ContainsKey('Portfolio')) { $Global:GameState.Portfolio = @{} }
@@ -116,7 +117,7 @@ function Start-StockTUI {
                     $cost = $selStock.Price * 1
                     if ($Global:GameState.Player.Money -ge $cost) {
                         $Global:GameState.Player.Money -= $cost
-                        try { Add-LedgerEntry -Category "BeliSaham" -Direction "KELUAR" -Amount ([double]$cost) -Detail ("[TUI] 1 lembar " + $selStock.Ticker) } catch { }
+                        try { Add-LedgerEntry -Category "BeliSaham" -Direction "KELUAR" -Amount ([double]$cost) -Detail ("[TUI] 1 lembar " + $selStock.Ticker) -Profile $profileName } catch { }
                         $oldTotal = $selPort.AvgPrice * $selPort.Shares
                         $selPort.Shares += 1
                         $selPort.AvgPrice = ($oldTotal + $cost) / $selPort.Shares
@@ -127,7 +128,7 @@ function Start-StockTUI {
                     $cost = $selStock.Price * 10
                     if ($Global:GameState.Player.Money -ge $cost) {
                         $Global:GameState.Player.Money -= $cost
-                        try { Add-LedgerEntry -Category "BeliSaham" -Direction "KELUAR" -Amount ([double]$cost) -Detail ("[TUI] 10 lembar " + $selStock.Ticker) } catch { }
+                        try { Add-LedgerEntry -Category "BeliSaham" -Direction "KELUAR" -Amount ([double]$cost) -Detail ("[TUI] 10 lembar " + $selStock.Ticker) -Profile $profileName } catch { }
                         $oldTotal = $selPort.AvgPrice * $selPort.Shares
                         $selPort.Shares += 10
                         $selPort.AvgPrice = ($oldTotal + $cost) / $selPort.Shares
@@ -138,7 +139,7 @@ function Start-StockTUI {
                     $cost = $selStock.Price * 50
                     if ($Global:GameState.Player.Money -ge $cost) {
                         $Global:GameState.Player.Money -= $cost
-                        try { Add-LedgerEntry -Category "BeliSaham" -Direction "KELUAR" -Amount ([double]$cost) -Detail ("[TUI] 50 lembar " + $selStock.Ticker) } catch { }
+                        try { Add-LedgerEntry -Category "BeliSaham" -Direction "KELUAR" -Amount ([double]$cost) -Detail ("[TUI] 50 lembar " + $selStock.Ticker) -Profile $profileName } catch { }
                         $oldTotal = $selPort.AvgPrice * $selPort.Shares
                         $selPort.Shares += 50
                         $selPort.AvgPrice = ($oldTotal + $cost) / $selPort.Shares
@@ -149,7 +150,7 @@ function Start-StockTUI {
                     $cost = $selStock.Price * 100
                     if ($Global:GameState.Player.Money -ge $cost) {
                         $Global:GameState.Player.Money -= $cost
-                        try { Add-LedgerEntry -Category "BeliSaham" -Direction "KELUAR" -Amount ([double]$cost) -Detail ("[TUI] 100 lembar " + $selStock.Ticker) } catch { }
+                        try { Add-LedgerEntry -Category "BeliSaham" -Direction "KELUAR" -Amount ([double]$cost) -Detail ("[TUI] 100 lembar " + $selStock.Ticker) -Profile $profileName } catch { }
                         $oldTotal = $selPort.AvgPrice * $selPort.Shares
                         $selPort.Shares += 100
                         $selPort.AvgPrice = ($oldTotal + $cost) / $selPort.Shares
@@ -161,7 +162,7 @@ function Start-StockTUI {
                     if ($qty -gt 0) {
                         $earn = $selStock.Price * $qty
                         $Global:GameState.Player.Money += $earn
-                        try { Add-LedgerEntry -Category "JualSaham" -Direction "MASUK" -Amount ([double]$earn) -Detail ("[TUI] $qty lembar " + $selStock.Ticker) } catch { }
+                        try { Add-LedgerEntry -Category "JualSaham" -Direction "MASUK" -Amount ([double]$earn) -Detail ("[TUI] $qty lembar " + $selStock.Ticker) -Profile $profileName } catch { }
                         $selPort.Shares -= $qty
                         if ($selPort.Shares -eq 0) { $selPort.AvgPrice = 0 }
                         $msg = "Jual $qty lembar $($selStock.Ticker)"
@@ -172,7 +173,7 @@ function Start-StockTUI {
                         $qty = $selPort.Shares
                         $earn = $selStock.Price * $qty
                         $Global:GameState.Player.Money += $earn
-                        try { Add-LedgerEntry -Category "JualSaham" -Direction "MASUK" -Amount ([double]$earn) -Detail ("[TUI] JUAL SEMUA $qty lembar " + $selStock.Ticker) } catch { }
+                        try { Add-LedgerEntry -Category "JualSaham" -Direction "MASUK" -Amount ([double]$earn) -Detail ("[TUI] JUAL SEMUA $qty lembar " + $selStock.Ticker) -Profile $profileName } catch { }
                         $selPort.Shares = 0
                         $selPort.AvgPrice = 0
                         $msg = "Jual SEMUA $qty lembar $($selStock.Ticker)"

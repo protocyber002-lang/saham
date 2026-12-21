@@ -81,6 +81,17 @@ function Get-GameDb {
         if ([int]$existingV7 -eq 0) {
             $null = Invoke-DbExec -Connection $db -Sql "INSERT INTO schema_migrations (version, AppliedAt) VALUES (7, @applied);" -Params @{ applied = [DateTime]::UtcNow.ToString("o") }
         }
+        # Fase 6: ledger per profil - tambah kolom Profile jika belum ada.
+        $profileCols = @(Invoke-DbQuery -Connection $db -Sql "PRAGMA table_info(ledger);")
+        $hasProfileCol = $false
+        foreach ($col in $profileCols) { if ([string]$col.name -eq "Profile") { $hasProfileCol = $true; break } }
+        if (-not $hasProfileCol) {
+            $null = Invoke-DbExec -Connection $db -Sql "ALTER TABLE ledger ADD COLUMN Profile TEXT;"
+        }
+        $existingV8 = Invoke-DbScalar -Connection $db -Sql "SELECT COUNT(*) FROM schema_migrations WHERE version = 8;"
+        if ([int]$existingV8 -eq 0) {
+            $null = Invoke-DbExec -Connection $db -Sql "INSERT INTO schema_migrations (version, AppliedAt) VALUES (8, @applied);" -Params @{ applied = [DateTime]::UtcNow.ToString("o") }
+        }
         $script:GameDb = $db
         return $db
     } catch {
@@ -261,32 +272,35 @@ function Add-LedgerEntry {
         [Parameter(Mandatory = $true)][string]$Category,
         [Parameter(Mandatory = $true)][ValidateSet("MASUK", "KELUAR")][string]$Direction,
         [Parameter(Mandatory = $true)][double]$Amount,
-        [string]$Detail = ""
+        [string]$Detail = "",
+        [string]$Profile = ""
     )
     try {
         if ($Amount -le 0) { return }
         $db = Get-GameDb
         if ($null -eq $db) { return }
-        $null = Invoke-DbExec -Connection $db -Sql "INSERT INTO ledger (TimeIso, Category, Direction, Amount, Detail) VALUES (@t, @c, @d, @a, @dt);" -Params @{
+        $null = Invoke-DbExec -Connection $db -Sql "INSERT INTO ledger (TimeIso, Category, Direction, Amount, Detail, Profile) VALUES (@t, @c, @d, @a, @dt, @p);" -Params @{
             t  = [DateTime]::UtcNow.ToString("o")
             c  = [string]$Category
             d  = [string]$Direction
             a  = [double]$Amount
             dt = [string]$Detail
+            p  = [string]$Profile
         }
     } catch { }
 }
 
 # Buku besar: N baris terakhir (urut terbaru). Filter opsional.
 function Get-LedgerRecent {
-    param([int]$Limit = 50, [string]$Category = "", [string]$Direction = "")
+    param([int]$Limit = 50, [string]$Category = "", [string]$Direction = "", [string]$Profile = "")
     try {
         $db = Get-GameDb
         if ($null -eq $db) { return @() }
-        $sql = "SELECT Id, TimeIso, Category, Direction, Amount, Detail FROM ledger WHERE 1=1"
+        $sql = "SELECT Id, TimeIso, Category, Direction, Amount, Detail, Profile FROM ledger WHERE 1=1"
         $params = @{}
         if ($Category -ne "") { $sql += " AND Category = @c"; $params.c = [string]$Category }
         if ($Direction -ne "") { $sql += " AND Direction = @d"; $params.d = [string]$Direction }
+        if ($Profile -ne "") { $sql += " AND Profile = @p"; $params.p = [string]$Profile }
         $sql += " ORDER BY Id DESC LIMIT @l;"
         $params.l = [int]$Limit
         return @(Invoke-DbQuery -Connection $db -Sql $sql -Params $params)
@@ -295,10 +309,15 @@ function Get-LedgerRecent {
 
 # Neraca: agregat per kategori + arah (SUM Amount). Basis rekap uang masuk/keluar.
 function Get-LedgerSummary {
+    param([string]$Profile = "")
     try {
         $db = Get-GameDb
         if ($null -eq $db) { return @() }
-        return @(Invoke-DbQuery -Connection $db -Sql "SELECT Category, Direction, COUNT(*) AS Jumlah, SUM(Amount) AS Total FROM ledger GROUP BY Category, Direction ORDER BY Category, Direction;")
+        $sql = "SELECT Category, Direction, COUNT(*) AS Jumlah, SUM(Amount) AS Total FROM ledger"
+        $params = @{}
+        if ($Profile -ne "") { $sql += " WHERE Profile = @p"; $params.p = [string]$Profile }
+        $sql += " GROUP BY Category, Direction ORDER BY Category, Direction;"
+        return @(Invoke-DbQuery -Connection $db -Sql $sql -Params $params)
     } catch { return @() }
 }
 

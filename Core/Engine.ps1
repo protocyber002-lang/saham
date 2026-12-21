@@ -194,7 +194,7 @@ function Process-WebQueue {
             $cost = $stock.Price * $qty
             if ($Global:GameState.Player.Money -ge $cost) {
                 $Global:GameState.Player.Money -= $cost
-                try { Add-LedgerEntry -Category "BeliSaham" -Direction "KELUAR" -Amount ([double]$cost) -Detail ("[web] $qty lembar " + $q.Ticker + " @ Rp " + [Math]::Round($stock.Price, 2)) } catch { }
+                try { Add-LedgerEntry -Category "BeliSaham" -Direction "KELUAR" -Amount ([double]$cost) -Detail ("[web] $qty lembar " + $q.Ticker + " @ Rp " + [Math]::Round($stock.Price, 2)) -Profile $activeProfile } catch { }
                 if (-not $Global:GameState.Portfolio.ContainsKey([string]$q.Ticker)) { $Global:GameState.Portfolio[[string]$q.Ticker] = @{ Shares = 0; AvgPrice = 0.0 } }
                 $port = $Global:GameState.Portfolio[[string]$q.Ticker]
                 $oldTotal = $port.AvgPrice * $port.Shares
