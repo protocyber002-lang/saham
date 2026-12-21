@@ -4301,8 +4301,24 @@ $lvBuilds.Add_DoubleClick({
     [System.Windows.Forms.MessageBox]::Show(($lines -join "`r`n"), "Detail Rumah")
 })
 # --- FUNGSI UPDATE UI UTAMA ---
+# ==== PERF PROBE (diagnostik sementara - catat tahap tick yang lambat) ====
+$Global:PerfLogPath = Join-Path $Global:RootPath "Data\perf_gui.log"
+$Global:PerfBeat = 0
+function Log-Perf([string]$stage, [double]$ms) {
+    try {
+        if ((Test-Path $Global:PerfLogPath) -and ((Get-Item $Global:PerfLogPath -ErrorAction Stop).Length -gt 1048576)) {
+            [IO.File]::WriteAllText($Global:PerfLogPath, "", [Text.Encoding]::UTF8)
+        }
+        $line = "[{0:HH:mm:ss}] {1} {2:N0} ms" -f [DateTime]::Now, $stage, $ms
+        [IO.File]::AppendAllText($Global:PerfLogPath, $line + [Environment]::NewLine, [Text.Encoding]::UTF8)
+    } catch { }
+}
+
 function Update-AllUI {
+    $swAll = [System.Diagnostics.Stopwatch]::StartNew()
+    $swSub = [System.Diagnostics.Stopwatch]::StartNew()
     Sync-StockRows
+    if ($swSub.Elapsed.TotalMilliseconds -gt 200) { Log-Perf "Update-AllUI/Sync-StockRows" $swSub.Elapsed.TotalMilliseconds }
     if ($null -ne $Global:GameState) {
         $lblCashDash.Text = "Cash: Rp " + ("{0:N2}" -f [double]$Global:GameState.Player.Money)
         $lblMenuCash.Text = "Cash: Rp " + ("{0:N0}" -f [double]$Global:GameState.Player.Money)
@@ -4421,19 +4437,24 @@ function Update-AllUI {
         $row.Cells["Sinyal"].Value = $sinyal
     }
 
+    $swSub.Restart()
     Update-StockCards $stocks
+    if ($swSub.Elapsed.TotalMilliseconds -gt 200) { Log-Perf "Update-AllUI/Update-StockCards" $swSub.Elapsed.TotalMilliseconds }
     $lblCashInfo.Text = "Cash: Rp " + ("{0:N2}" -f [double]$Global:GameState.Player.Money)
     $lblStockVal.Text = "Nilai Saham: Rp " + ("{0:N2}" -f $totalVal)
     $pl = $totalVal - $totalCost
     $lblPL.Text = "Total P/L: Rp " + ("{0:N2}" -f $pl)
     if ($pl -gt 0) { $lblPL.ForeColor = $ColorSuccess } elseif ($pl -lt 0) { $lblPL.ForeColor = $ColorDanger } else { $lblPL.ForeColor = $ColorText }
     
+    $swSub.Restart()
     $houseVal = 0.0
     foreach ($h in @(Get-Houses)) { $houseVal += Get-HouseBaseValue $h }
     foreach ($r in @(Get-Rentals)) { $houseVal += Get-HouseBaseValue $r }
     $netWorth = [double]$Global:GameState.Player.Money + $totalVal + $houseVal
     $lblAssets.Text = "Assets: Rp " + ("{0:N2}" -f ($totalVal + $houseVal))
     $lblNetWorth.Text = "Net Worth: Rp " + ("{0:N2}" -f $netWorth)
+    if ($swSub.Elapsed.TotalMilliseconds -gt 200) { Log-Perf "Update-AllUI/Assets" $swSub.Elapsed.TotalMilliseconds }
+    if ($swAll.Elapsed.TotalMilliseconds -gt 400) { Log-Perf "Update-AllUI (total)" $swAll.Elapsed.TotalMilliseconds }
 }
 
 function Initialize-Table {
@@ -5662,10 +5683,14 @@ $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = 1000
 $timer.Add_Tick({
     if ($null -ne $Global:GameState) {
+        $swTick = [System.Diagnostics.Stopwatch]::StartNew()
+        $swStage = [System.Diagnostics.Stopwatch]::StartNew()
         Process-WebQueue
         Process-HousePayout
         Process-HouseBuyer
         Process-DividendPayout
+        if ($swStage.Elapsed.TotalMilliseconds -gt 200) { Log-Perf "TICK/WebQueuePayout" $swStage.Elapsed.TotalMilliseconds }
+        $swStage.Restart()
         $rate = [double]$Global:GameState.Sectors.Clicker.AutoRate
         $buff = 1.0
         
@@ -5682,22 +5707,34 @@ $timer.Add_Tick({
         # Finansial mode background: Dashboard muncul lagi saat Jendela Finansial ditutup
         if (Test-FinansialReturn) { $form.Show(); $form.WindowState = [System.Windows.Forms.FormWindowState]::Normal; $form.Activate() }
         # Flush buffer ledger (klik/auto-klik/sewa) tiap 60 detik -> 1 baris agregat per kategori
-        if (([DateTime]::UtcNow - $Global:LedgerLastFlushUtc).TotalSeconds -ge 60) { Flush-LedgerBuffers }
+        if (([DateTime]::UtcNow - $Global:LedgerLastFlushUtc).TotalSeconds -ge 60) {
+            $swStage.Restart()
+            Flush-LedgerBuffers
+            if ($swStage.Elapsed.TotalMilliseconds -gt 200) { Log-Perf "TICK/Flush-Ledger" $swStage.Elapsed.TotalMilliseconds }
+        }
         
         $Global:SaveCounter++
         if ($Global:SaveCounter -ge 30) {
             $Global:SaveCounter = 0
+            $swStage.Restart()
             Save-GameData
+            if ($swStage.Elapsed.TotalMilliseconds -gt 200) { Log-Perf "TICK/Save-GameData" $swStage.Elapsed.TotalMilliseconds }
         }
         
+        if ($swStage.Elapsed.TotalMilliseconds -gt 200) { Log-Perf "TICK/GameLogic" $swStage.Elapsed.TotalMilliseconds }
+        $swStage.Restart()
         Update-AllUI
+        if ($swStage.Elapsed.TotalMilliseconds -gt 200) { Log-Perf "TICK/Update-AllUI" $swStage.Elapsed.TotalMilliseconds }
+        $swStage.Restart()
         Update-Chart
+        if ($swStage.Elapsed.TotalMilliseconds -gt 200) { Log-Perf "TICK/Update-Chart" $swStage.Elapsed.TotalMilliseconds }
         if ($tabControl.SelectedTab -eq $tabIpo) { Sync-IpoRows; Update-IpoDetail }
         if ($panelBuild.Visible) { Update-BuildUI }
         if ($panelStat.Visible) { Update-WorkStatsUI }
         if ($panelContract.Visible) { Update-ContractsUI }
         if ($panelWorker.Visible) { Update-WorkerUI }
         if ($panelMarket.Visible) { Update-MarketUI }
+        if ($swStage.Elapsed.TotalMilliseconds -gt 200) { Log-Perf "TICK/IpoPanels" $swStage.Elapsed.TotalMilliseconds }
         Ensure-Contracts
         $Global:EngineCheckCounter++
         if ($Global:EngineCheckCounter -ge 15) { $Global:EngineCheckCounter = 0; Ensure-MarketEngine }
@@ -5718,6 +5755,10 @@ $timer.Add_Tick({
                 } else { $Global:WorkCfgStamp = 0 }
             } catch { }
         }
+        if ($swStage.Elapsed.TotalMilliseconds -gt 200) { Log-Perf "TICK/Ensure+Cfg" $swStage.Elapsed.TotalMilliseconds }
+        $Global:PerfBeat++
+        if ($Global:PerfBeat -ge 60) { $Global:PerfBeat = 0; Log-Perf "TICK/beat60" $swTick.Elapsed.TotalMilliseconds }
+        if ($swTick.Elapsed.TotalMilliseconds -gt 400) { Log-Perf "TICK/TOTAL" $swTick.Elapsed.TotalMilliseconds }
     }
 })
 
