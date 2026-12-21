@@ -381,7 +381,15 @@ function Mirror-SeProfile {
         if ($null -eq $db) { return }
         $holdJson = ""
         try {
-            if ($null -ne $Holdings) { $holdJson = (ConvertTo-JsonCompat $Holdings) }
+            if ($null -ne $Holdings) {
+                # Fallback: bila Compat.ps1 belum termuat (mis. harness test),
+                # pakai ConvertTo-Json langsung - jangan biarkan Holdings kosong.
+                if (Get-Command ConvertTo-JsonCompat -ErrorAction SilentlyContinue) {
+                    $holdJson = (ConvertTo-JsonCompat $Holdings)
+                } else {
+                    $holdJson = ($Holdings | ConvertTo-Json -Depth 20 -Compress)
+                }
+            }
         } catch { $holdJson = "" }
         $null = Invoke-DbExec -Connection $db -Sql "INSERT OR REPLACE INTO profile_mirror (Profile, TimeIso, Money, Holdings) VALUES (@p, @t, @m, @h);" -Params @{
             p = [string]$Profile
