@@ -1893,6 +1893,237 @@ $rbFinSwitch.Add_CheckedChanged({
 $script:FinUiReady = $true
 $btnFinOpen.Add_Click({ Open-FinansialWindow })
 
+# --- MODE TERTANAM: Neraca & Buku Besar langsung di Dashboard (tanpa jendela FinancialGUI).
+# Tujuan: test beban load - data hanya dimuat ON-DEMAND (tombol Muat/Refresh), tanpa timer.
+$btnFinEmbed = Create-ActionButton "Muat di sini (test beban)" 20 240 260 45 $ColorAccent
+$tabFin.Controls.Add($btnFinEmbed)
+
+$lblFinEmbedNote = New-Object System.Windows.Forms.Label
+$lblFinEmbedNote.Text = "Mode tertanam: data ledger SQLite dimuat on-demand di tab ini (tanpa jendela baru, tanpa timer otomatis)."
+$lblFinEmbedNote.ForeColor = [System.Drawing.Color]::Gray
+$lblFinEmbedNote.Location = New-Object System.Drawing.Point(20, 295)
+$lblFinEmbedNote.AutoSize = $true
+$tabFin.Controls.Add($lblFinEmbedNote)
+
+$panelFinEmbed = New-Object System.Windows.Forms.Panel
+$panelFinEmbed.Dock = [System.Windows.Forms.DockStyle]::Fill
+$panelFinEmbed.BackColor = $ColorPanel
+$panelFinEmbed.Visible = $false
+$tabFin.Controls.Add($panelFinEmbed)
+
+$finEmbedTop = New-Object System.Windows.Forms.Panel
+$finEmbedTop.Dock = [System.Windows.Forms.DockStyle]::Top
+$finEmbedTop.Height = 46
+$finEmbedTop.BackColor = $ColorBg
+$panelFinEmbed.Controls.Add($finEmbedTop)
+
+$btnFinEmbedClose = Create-ActionButton "Tutup" 0 0 90 34 $ColorBg
+$btnFinEmbedClose.Dock = [System.Windows.Forms.DockStyle]::Right
+$finEmbedTop.Controls.Add($btnFinEmbedClose)
+$btnFinEmbedRefresh = Create-ActionButton "Refresh" 0 0 110 34 $ColorSuccess
+$btnFinEmbedRefresh.Dock = [System.Windows.Forms.DockStyle]::Right
+$finEmbedTop.Controls.Add($btnFinEmbedRefresh)
+
+$lblFinEmbedTitle = New-Object System.Windows.Forms.Label
+$lblFinEmbedTitle.Text = "Finansial (tertanam) - Neraca & Buku Besar (ledger SQLite, waktu lokal host)"
+$lblFinEmbedTitle.Dock = [System.Windows.Forms.DockStyle]::Fill
+$lblFinEmbedTitle.TextAlign = [System.Drawing.ContentAlignment]::MiddleLeft
+$lblFinEmbedTitle.ForeColor = $ColorAccent
+$finEmbedTop.Controls.Add($lblFinEmbedTitle)
+
+$tabsFinEmbed = New-Object System.Windows.Forms.TabControl
+$tabsFinEmbed.Dock = [System.Windows.Forms.DockStyle]::Fill
+$panelFinEmbed.Controls.Add($tabsFinEmbed)
+
+# --- Sub-tab NERACA (ringkasan per kategori) ---
+$tabFinEmbedNeraca = New-Object System.Windows.Forms.TabPage
+$tabFinEmbedNeraca.Text = "  Neraca  "
+$tabFinEmbedNeraca.BackColor = $ColorPanel
+$tabsFinEmbed.TabPages.Add($tabFinEmbedNeraca)
+
+$lblFinEmbedTotals = New-Object System.Windows.Forms.Label
+$lblFinEmbedTotals.Text = "Masuk: Rp 0   |   Keluar: Rp 0   |   Netto: Rp 0"
+$lblFinEmbedTotals.Font = New-Object System.Drawing.Font("Segoe UI", 11, [System.Drawing.FontStyle]::Bold)
+$lblFinEmbedTotals.Location = New-Object System.Drawing.Point(12, 8)
+$lblFinEmbedTotals.AutoSize = $true
+$tabFinEmbedNeraca.Controls.Add($lblFinEmbedTotals)
+
+$lvFinSummary = New-Object System.Windows.Forms.ListView
+$lvFinSummary.View = [System.Windows.Forms.View]::Details
+$lvFinSummary.FullRowSelect = $true
+$lvFinSummary.GridLines = $true
+$lvFinSummary.Location = New-Object System.Drawing.Point(12, 40)
+$lvFinSummary.Size = New-Object System.Drawing.Size(860, 480)
+$lvFinSummary.Anchor = ([System.Windows.Forms.AnchorStyles]::Top -bor [System.Windows.Forms.AnchorStyles]::Bottom -bor [System.Windows.Forms.AnchorStyles]::Left -bor [System.Windows.Forms.AnchorStyles]::Right)
+[void]$lvFinSummary.Columns.Add("Kategori", 200)
+[void]$lvFinSummary.Columns.Add("Arah", 90)
+[void]$lvFinSummary.Columns.Add("Jumlah Transaksi", 150)
+[void]$lvFinSummary.Columns.Add("Total (Rp)", 190)
+$tabFinEmbedNeraca.Controls.Add($lvFinSummary)
+$tabFinEmbedNeraca.Controls.SetChildIndex($lvFinSummary, 1)
+
+# --- Sub-tab BUKU BESAR (transaksi terbaru) ---
+$tabFinEmbedLedger = New-Object System.Windows.Forms.TabPage
+$tabFinEmbedLedger.Text = "  Buku Besar  "
+$tabFinEmbedLedger.BackColor = $ColorPanel
+$tabsFinEmbed.TabPages.Add($tabFinEmbedLedger)
+
+$finEmbedStrip = New-Object System.Windows.Forms.Panel
+$finEmbedStrip.Dock = [System.Windows.Forms.DockStyle]::Top
+$finEmbedStrip.Height = 36
+$finEmbedStrip.BackColor = $ColorBg
+$tabFinEmbedLedger.Controls.Add($finEmbedStrip)
+
+$lblFinEmbedDir = New-Object System.Windows.Forms.Label
+$lblFinEmbedDir.Text = "Arah:"
+$lblFinEmbedDir.Location = New-Object System.Drawing.Point(10, 9)
+$lblFinEmbedDir.AutoSize = $true
+$finEmbedStrip.Controls.Add($lblFinEmbedDir)
+
+$cboFinDirection = New-Object System.Windows.Forms.ComboBox
+$cboFinDirection.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
+[void]$cboFinDirection.Items.Add("Semua")
+[void]$cboFinDirection.Items.Add("MASUK")
+[void]$cboFinDirection.Items.Add("KELUAR")
+$cboFinDirection.SelectedIndex = 0
+$cboFinDirection.Location = New-Object System.Drawing.Point(54, 6)
+$cboFinDirection.Size = New-Object System.Drawing.Size(100, 24)
+$finEmbedStrip.Controls.Add($cboFinDirection)
+
+$lblFinEmbedLimit = New-Object System.Windows.Forms.Label
+$lblFinEmbedLimit.Text = "Jumlah:"
+$lblFinEmbedLimit.Location = New-Object System.Drawing.Point(170, 9)
+$lblFinEmbedLimit.AutoSize = $true
+$finEmbedStrip.Controls.Add($lblFinEmbedLimit)
+
+$cboFinLimit = New-Object System.Windows.Forms.ComboBox
+$cboFinLimit.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
+foreach ($n in @(100, 500, 1000, 5000)) { [void]$cboFinLimit.Items.Add([string]$n) }
+$cboFinLimit.SelectedIndex = 1
+$cboFinLimit.Location = New-Object System.Drawing.Point(226, 6)
+$cboFinLimit.Size = New-Object System.Drawing.Size(90, 24)
+$finEmbedStrip.Controls.Add($cboFinLimit)
+
+$lblFinEmbedStamp = New-Object System.Windows.Forms.Label
+$lblFinEmbedStamp.Text = ""
+$lblFinEmbedStamp.ForeColor = [System.Drawing.Color]::Gray
+$lblFinEmbedStamp.Location = New-Object System.Drawing.Point(340, 9)
+$lblFinEmbedStamp.AutoSize = $true
+$finEmbedStrip.Controls.Add($lblFinEmbedStamp)
+
+$lvFinLedger = New-Object System.Windows.Forms.ListView
+$lvFinLedger.View = [System.Windows.Forms.View]::Details
+$lvFinLedger.FullRowSelect = $true
+$lvFinLedger.GridLines = $true
+$lvFinLedger.Dock = [System.Windows.Forms.DockStyle]::Fill
+[void]$lvFinLedger.Columns.Add("No", 55)
+[void]$lvFinLedger.Columns.Add("Waktu", 150)
+[void]$lvFinLedger.Columns.Add("Kategori", 170)
+[void]$lvFinLedger.Columns.Add("Arah", 80)
+[void]$lvFinLedger.Columns.Add("Jumlah (Rp)", 140)
+[void]$lvFinLedger.Columns.Add("Detail", 300)
+$tabFinEmbedLedger.Controls.Add($lvFinLedger)
+$tabFinEmbedLedger.Controls.SetChildIndex($lvFinLedger, 1)
+
+$lblFinEmbedWarn = New-Object System.Windows.Forms.Label
+$lblFinEmbedWarn.Text = ""
+$lblFinEmbedWarn.ForeColor = [System.Drawing.Color]::Orange
+$lblFinEmbedWarn.Dock = [System.Windows.Forms.DockStyle]::Bottom
+$lblFinEmbedWarn.Height = 24
+$lblFinEmbedWarn.TextAlign = [System.Drawing.ContentAlignment]::MiddleLeft
+$tabFinEmbedLedger.Controls.Add($lblFinEmbedWarn)
+
+function ConvertTo-FinLocalTime([string]$iso) {
+    try {
+        $dto = [DateTimeOffset]::Parse($iso, [System.Globalization.CultureInfo]::InvariantCulture)
+        return $dto.LocalDateTime.ToString("dd/MM/yyyy HH:mm:ss")
+    } catch { return $iso }
+}
+
+# Muat data ledger on-demand (sumber sama dengan FinancialGUI: Get-LedgerRecent/Get-LedgerSummary).
+function Update-FinEmbedData {
+    $dirSel = ""
+    if ($cboFinDirection.SelectedIndex -ge 1) { $dirSel = [string]$cboFinDirection.SelectedItem }
+    $limitSel = 500
+    try { $limitSel = [int]([string]$cboFinLimit.SelectedItem) } catch { $limitSel = 500 }
+    $rows = @(Get-LedgerRecent -Limit $limitSel -Direction $dirSel)
+    $sum = @(Get-LedgerSummary)
+    $totIn = 0.0; $totOut = 0.0
+    foreach ($s2 in $sum) {
+        if ([string]$s2.Direction -eq "MASUK") { $totIn += [double]$s2.Total }
+        else { $totOut += [double]$s2.Total }
+    }
+    $lblFinEmbedTotals.Text = ("Masuk: {0}   |   Keluar: {1}   |   Netto: {2}" -f (Format-Rupiah $totIn), (Format-Rupiah $totOut), (Format-Rupiah ($totIn - $totOut)))
+    if (($totIn - $totOut) -ge 0) { $lblFinEmbedTotals.ForeColor = $ColorSuccess }
+    else { $lblFinEmbedTotals.ForeColor = [System.Drawing.Color]::FromArgb(255, 90, 90) }
+    if ($rows.Count -eq 0 -and $sum.Count -eq 0) {
+        $lblFinEmbedWarn.Text = "Tidak ada data ledger / DB tidak dapat dibuka. Jalankan game dulu (hook ledger menulis saat ada arus uang)."
+    } else {
+        $lblFinEmbedWarn.Text = ""
+    }
+    # Neraca
+    $lvFinSummary.BeginUpdate()
+    $lvFinSummary.Items.Clear()
+    foreach ($s2 in $sum) {
+        $item = New-Object System.Windows.Forms.ListViewItem([string]$s2.Category)
+        [void]$item.SubItems.Add([string]$s2.Direction)
+        [void]$item.SubItems.Add([string][int]$s2.Jumlah)
+        [void]$item.SubItems.Add((Format-Rupiah ([double]$s2.Total)))
+        if ([string]$s2.Direction -eq "MASUK") { $item.ForeColor = $ColorSuccess }
+        else { $item.ForeColor = [System.Drawing.Color]::FromArgb(255, 120, 120) }
+        [void]$lvFinSummary.Items.Add($item)
+    }
+    $lvFinSummary.EndUpdate()
+    # Buku besar
+    $lvFinLedger.BeginUpdate()
+    $lvFinLedger.Items.Clear()
+    $no = 0
+    foreach ($r in $rows) {
+        $no++
+        $item = New-Object System.Windows.Forms.ListViewItem([string]$no)
+        [void]$item.SubItems.Add((ConvertTo-FinLocalTime ([string]$r.TimeIso)))
+        [void]$item.SubItems.Add([string]$r.Category)
+        [void]$item.SubItems.Add([string]$r.Direction)
+        $amt = [double]$r.Amount
+        $sign = ""
+        if ([string]$r.Direction -eq "KELUAR") { $sign = "-" }
+        [void]$item.SubItems.Add(($sign + (Format-Rupiah $amt)))
+        $detProp = $r.PSObject.Properties['Detail']
+        $det = ""
+        if ($null -ne $detProp) { $det = [string]$detProp.Value }
+        [void]$item.SubItems.Add($det)
+        if ([string]$r.Direction -eq "MASUK") { $item.ForeColor = $ColorSuccess }
+        else { $item.ForeColor = [System.Drawing.Color]::FromArgb(255, 120, 120) }
+        [void]$lvFinLedger.Items.Add($item)
+    }
+    $lvFinLedger.EndUpdate()
+    $lblFinEmbedStamp.Text = ("Diperbarui " + [DateTime]::Now.ToString("HH:mm:ss") + " (on-demand)")
+}
+
+function Show-FinEmbedLauncher($show) {
+    $lblFinTitle.Visible = $show
+    $rbFinSwitch.Visible = $show
+    $rbFinBg.Visible = $show
+    $btnFinOpen.Visible = $show
+    $lblFinInfo.Visible = $show
+    $lblFinInfo2.Visible = $show
+    $btnFinEmbed.Visible = $show
+    $lblFinEmbedNote.Visible = $show
+}
+
+$btnFinEmbed.Add_Click({
+    Show-FinEmbedLauncher $false
+    $panelFinEmbed.Visible = $true
+    Update-FinEmbedData
+})
+$btnFinEmbedRefresh.Add_Click({ Update-FinEmbedData })
+$btnFinEmbedClose.Add_Click({
+    $panelFinEmbed.Visible = $false
+    Show-FinEmbedLauncher $true
+})
+$cboFinDirection.Add_SelectedIndexChanged({ Update-FinEmbedData })
+$cboFinLimit.Add_SelectedIndexChanged({ Update-FinEmbedData })
+
 $splitWork = New-Object System.Windows.Forms.SplitContainer
 $splitWork.Dock = [System.Windows.Forms.DockStyle]::Fill
 $splitWork.Orientation = [System.Windows.Forms.Orientation]::Vertical
@@ -1932,11 +2163,12 @@ $btnGoodsBuild = Create-ActionButton "2. Developer Bangunan" 10 70 180 50 $Color
 $btnGoodsToko = Create-ActionButton "3. Toko Bangunan" 10 130 180 50 $ColorAccent
 $btnGoodsPabrik = Create-ActionButton "4. Pabrik" 10 190 180 50 $ColorAccent
 $btnGoodsTambang = Create-ActionButton "5. Tambang" 10 250 180 50 $ColorAccent
+$btnGoodsWorker = Create-ActionButton "6. Pekerja" 10 310 180 50 $ColorAccent
 $lblGoodsSoon = New-Object System.Windows.Forms.Label
 $lblGoodsSoon.Text = "Buka usaha: biaya cash sesuai konfigurasi, maks 1 per jenis. Rantai pasok menyusul."
 $lblGoodsSoon.Font = New-Object System.Drawing.Font("Segoe UI", 8)
 $lblGoodsSoon.ForeColor = [System.Drawing.Color]::Gray
-$lblGoodsSoon.Location = New-Object System.Drawing.Point(10, 315)
+$lblGoodsSoon.Location = New-Object System.Drawing.Point(10, 375)
 $lblGoodsSoon.AutoSize = $false
 $lblGoodsSoon.Size = New-Object System.Drawing.Size(180, 90)
 $panelGoodsMenu.Controls.Add($lblGoodsSoon)
@@ -1945,6 +2177,7 @@ $panelGoodsMenu.Controls.Add($btnGoodsBuild)
 $panelGoodsMenu.Controls.Add($btnGoodsToko)
 $panelGoodsMenu.Controls.Add($btnGoodsPabrik)
 $panelGoodsMenu.Controls.Add($btnGoodsTambang)
+$panelGoodsMenu.Controls.Add($btnGoodsWorker)
 
 # --- PANEL KANAN: KONTEN BARANG & JASA ---
 $panelGoodsContent = New-Object System.Windows.Forms.Panel
@@ -1991,6 +2224,7 @@ function Show-GoodsPanel($panel) {
     $panelBuild.Visible = $false
     $panelMarket.Visible = $false
     $panelGoodsOpen.Visible = $false
+    $panelWorker.Visible = $false
     $panel.Visible = $true
     $Global:GoodsPanelLast = $panel
 }
@@ -2086,19 +2320,17 @@ $btnMenuStat = Create-ActionButton "0. Statistik Kerja" 10 10 180 50 $ColorSucce
 $btnMenuMath = Create-ActionButton "1. Matematika" 10 70 180 50 $ColorAccent
 $btnMenuType = Create-ActionButton "2. Ketik Ulang" 10 130 180 50 $ColorAccent
 $btnMenuContract = Create-ActionButton "3. Kontrak Harian" 10 190 180 50 $ColorAccent
-$btnMenuWorker = Create-ActionButton "4. Pekerja" 10 250 180 50 $ColorAccent
 $lblMenuCash = New-Object System.Windows.Forms.Label
 $lblMenuCash.Text = "Cash: Rp 0"
 $lblMenuCash.Font = New-Object System.Drawing.Font("Segoe UI", 10, [System.Drawing.FontStyle]::Bold)
 $lblMenuCash.ForeColor = $ColorSuccess
-$lblMenuCash.Location = New-Object System.Drawing.Point(10, 310)
+$lblMenuCash.Location = New-Object System.Drawing.Point(10, 250)
 $lblMenuCash.AutoSize = $true
 $panelMenu.Controls.Add($lblMenuCash)
 $panelMenu.Controls.Add($btnMenuStat)
 $panelMenu.Controls.Add($btnMenuMath)
 $panelMenu.Controls.Add($btnMenuType)
 $panelMenu.Controls.Add($btnMenuContract)
-$panelMenu.Controls.Add($btnMenuWorker)
 
 # --- PANEL KANAN: KONTEN ---
 $panelContent = New-Object System.Windows.Forms.Panel
@@ -2267,6 +2499,11 @@ $lblWorkersRefresh.ForeColor = [System.Drawing.Color]::Gray
 $lblWorkersRefresh.Location = New-Object System.Drawing.Point(140, 647)
 $lblWorkersRefresh.AutoSize = $true
 $panelWorker.Controls.Add($lblWorkersRefresh)
+
+# Pindahan dari tab Kerja: panel Pekerja kini bagian konten Pasar Barang & Jasa
+# (menu "6. Pekerja"). Tampilan/behavior tidak berubah; timer tick tetap meng-update
+# saat panel terlihat (cek $panelWorker.Visible tidak tergantung tab).
+$panelGoodsContent.Controls.Add($panelWorker)
 
 # Status reload tabel pekerja: manual + pewaktu (lihat Update-WorkerUI)
 $script:WorkersTableDirty = $true
@@ -2772,7 +3009,6 @@ function Show-WorkPanel($panel) {
     $panelType.Visible = $false
     $panelBuild.Visible = $false
     $panelContract.Visible = $false
-    $panelWorker.Visible = $false
     $panelMarket.Visible = $false
     $panel.Visible = $true
 }
@@ -3104,9 +3340,9 @@ $btnMenuStat.Add_Click({ Show-WorkPanel $panelStat; Update-WorkStatsUI })
 $btnMenuMath.Add_Click({ Show-WorkPanel $panelMath; Start-MathSession; Generate-MathQuestion })
 $btnMenuType.Add_Click({ Show-WorkPanel $panelType; Start-TypeSession; Generate-TypeQuestion })
 $btnMenuContract.Add_Click({ Show-WorkPanel $panelContract; Update-ContractsUI })
-$btnMenuWorker.Add_Click({ Show-WorkPanel $panelWorker; Update-WorkerUI })
 $btnGoodsMarket.Add_Click({ Show-GoodsPanel $panelMarket; Update-MarketUI })
 $btnGoodsBuild.Add_Click({ Show-GoodsPanel $panelBuild; Update-BuildUI })
+$btnGoodsWorker.Add_Click({ Show-GoodsPanel $panelWorker; Update-WorkerUI })
 $btnGoodsToko.Add_Click({ Show-GoodsPanel $panelGoodsOpen; Set-GoodsOpenUi "TOKO" })
 $btnGoodsPabrik.Add_Click({ Show-GoodsPanel $panelGoodsOpen; Set-GoodsOpenUi "PABRIK" })
 $btnGoodsTambang.Add_Click({ Show-GoodsPanel $panelGoodsOpen; Set-GoodsOpenUi "TAMBANG" })
