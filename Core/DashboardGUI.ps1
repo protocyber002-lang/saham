@@ -961,7 +961,7 @@ foreach ($q in @(1, 10, 50, 100, 200, 400)) {
 
 # --- PREMIUM: Menunggu profit (klik kanan kartu) ---
 # Beli saham -> masuk tabel dgn status PENDING (tidak dihitung). Saat posisi profit
-# berkelanjutan Premium_WaitProfitSec detik, posisi dihitung normal dan biaya
+# melewati Premium_WaitProfitPct persen, posisi dihitung normal dan biaya
 # Premium_WaitProfitCost dibayar (dibayar SETELAH fitur selesai digunakan).
 $null = $Global:menuCardBuy.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
 $Global:miPremWP = $Global:menuCardBuy.Items.Add("Menunggu profit (premium)")
@@ -980,8 +980,7 @@ $Global:miPremWP.Add_Click({
         return
     }
     Set-PremFlag ("PremWP_" + $tk) $true
-    try { $Global:PremTrack.Remove("WP:" + $tk) } catch { }
-    [System.Windows.Forms.MessageBox]::Show(("{0} masuk tabel dengan status PENDING (tidak dihitung).`nSaat posisi profit {1} dtk berturut-turut, posisi langsung dihitung dan biaya premium {2} dibayar." -f $tk, [int](Get-Cfg 'Premium_WaitProfitSec' 10.0), (Format-Rupiah (Get-Cfg 'Premium_WaitProfitCost' 77700.0))))
+    [System.Windows.Forms.MessageBox]::Show(("{0} masuk tabel dengan status PENDING (tidak dihitung).`nSaat posisi profit melewati {1:F1}%, posisi langsung dihitung dan biaya premium {2} dibayar." -f $tk, [double](Get-Cfg 'Premium_WaitProfitPct' 1.0), (Format-Rupiah (Get-Cfg 'Premium_WaitProfitCost' 77700.0))))
 })
 
 # Format rupiah: 1234567 -> "Rp 1.234.567" (manual, tidak tergantung culture).
@@ -1194,9 +1193,9 @@ function Set-PremFlag([string]$key, [bool]$on) {
         $fl | Add-Member -MemberType NoteProperty -Name $key -Value ([int]([bool]$on)) -Force
     } catch { }
 }
-$Global:PremTrack = @{}
 
 # Mesin premium: dipanggil tiap tick Update-AllUI (~1 detik).
+# RALAT: syarat berbasis PERSENTASE dari harga beli, bukan durasi waktu.
 function Update-PremiumStocks($stocks) {
     if ($null -eq $Global:GameState) { return }
     $slSet = @{}; $wpSet = @{}
@@ -1211,10 +1210,8 @@ function Update-PremiumStocks($stocks) {
         }
     } catch { }
     if ($slSet.Count -eq 0 -and $wpSet.Count -eq 0) { return }
-    $now = [DateTime]::UtcNow
-    $slProfitSec = [double](Get-Cfg 'Premium_StopLossProfitSec' 60.0)
-    $slLossSec = [double](Get-Cfg 'Premium_StopLossLossSec' 2.0)
-    $waitSec = [double](Get-Cfg 'Premium_WaitProfitSec' 10.0)
+    $slLossPct = [double](Get-Cfg 'Premium_StopLossLossPct' 1.0)
+    $wpProfitPct = [double](Get-Cfg 'Premium_WaitProfitPct' 1.0)
     foreach ($s in @($stocks)) {
         $tk = [string]$s.Ticker
         $isSL = $slSet.ContainsKey($tk); $isWP = $wpSet.ContainsKey($tk)
@@ -1226,62 +1223,30 @@ function Update-PremiumStocks($stocks) {
                 if ($null -ne $pp) { $shares = [int]$pp.Value.Shares; $avg = [double]$pp.Value.AvgPrice }
             }
         } catch { }
-        $inProfit = ($shares -gt 0 -and $avg -gt 0 -and ([double]$s.Price) -gt $avg)
-        # ---------- STOP LOSS ----------
-        if ($isSL) {
-            if ($shares -lt 1) {
-                # posisi sudah tidak ada -> fitur tidak jadi terpakai, matikan tanpa biaya
-                Set-PremFlag ("PremSL_" + $tk) $false
-                try { $Global:PremTrack.Remove("SL:" + $tk) } catch { }
-            } else {
-            if (-not $Global:PremTrack.ContainsKey("SL:" + $tk)) { $Global:PremTrack["SL:" + $tk] = @{ State = ""; Since = $now } }
-            $tr = $Global:PremTrack["SL:" + $tk]
-            if ($inProfit) {
-                if ($tr.State -ne "P") { $tr.State = "P"; $tr.Since = $now }
-            } else {
-                $durP = ($now - $tr.Since).TotalSeconds
-                if ($tr.State -eq "P" -and $durP -ge $slProfitSec) {
-                    # profit cukup lama lalu loss mendadak (terdeteksi < LossSec) -> jual SEMUA
-                    Set-PremFlag ("PremSL_" + $tk) $false
-                    try { $Global:PremTrack.Remove("SL:" + $tk) } catch { }
-                    $prevTk = $Global:SelectedTicker
-                    $Global:SelectedTicker = $tk
-                    try { Do-Sell 0 } finally { $Global:SelectedTicker = $prevTk }
-                    $slCost = [double](Get-Cfg 'Premium_StopLossCost' 55500.0)
-                    Add-PlayerMoney (-1.0 * $slCost) "PremStopLoss" ("Stop loss terpakai: $tk auto-jual semua")
-                    try { [System.Windows.Forms.MessageBox]::Show(("STOP LOSS {0}:`nPosisi profit {1:N0} dtk lalu loss mendadak -> SEMUA lembar langsung dijual.`nBiaya premium {2} dibayar." -f $tk, $durP, (Format-Rupiah $slCost))) } catch { }
-                } elseif ($tr.State -eq "P") {
-                    # profit belum cukup lama lalu turun -> reset, tunggu periode profit baru
-                    $tr.State = "L"; $tr.Since = $now
-                }
-            }
-            }
+        if ($shares -lt 1 -or $avg -le 0) {
+            # posisi tidak ada / harga beli nol -> fitur tidak jadi terpakai, matikan tanpa biaya
+            if ($isSL) { Set-PremFlag ("PremSL_" + $tk) $false }
+            if ($isWP) { Set-PremFlag ("PremWP_" + $tk) $false }
+            continue
         }
-        # ---------- MENUNGGU PROFIT ----------
-        if ($isWP) {
-            if ($shares -lt 1) {
-                # posisi terjual habis -> pending tidak relevan lagi, matikan tanpa biaya
+        $pct = (([double]$s.Price - $avg) / $avg) * 100.0
+        # ---------- STOP LOSS: loss > Premium_StopLossLossPct -> jual SEMUA ----------
+        if ($isSL -and $pct -le (-1.0 * $slLossPct)) {
+            Set-PremFlag ("PremSL_" + $tk) $false
+            $prevTk = $Global:SelectedTicker
+            $Global:SelectedTicker = $tk
+            try { Do-Sell 0 } finally { $Global:SelectedTicker = $prevTk }
+            $slCost = [double](Get-Cfg 'Premium_StopLossCost' 55500.0)
+            Add-PlayerMoney (-1.0 * $slCost) "PremStopLoss" ("Stop loss terpakai: $tk auto-jual semua")
+            try { [System.Windows.Forms.MessageBox]::Show(("STOP LOSS {0}:`nLoss {1:F2}% (melewati batas {2:F1}%) -> SEMUA lembar langsung dijual.`nBiaya premium {3} dibayar." -f $tk, $pct, $slLossPct, (Format-Rupiah $slCost))) } catch { }
+        }
+        # ---------- MENUNGGU PROFIT: profit > Premium_WaitProfitPct -> dihitung ----------
+        if ($isWP -and $pct -ge $wpProfitPct) {
+            $wpCost = [double](Get-Cfg 'Premium_WaitProfitCost' 77700.0)
+            if ((Get-PlayerMoney) -ge $wpCost) {
                 Set-PremFlag ("PremWP_" + $tk) $false
-                try { $Global:PremTrack.Remove("WP:" + $tk) } catch { }
-                continue
-            }
-            if (-not $Global:PremTrack.ContainsKey("WP:" + $tk)) { $Global:PremTrack["WP:" + $tk] = @{ State = ""; Since = $now } }
-            $tr2 = $Global:PremTrack["WP:" + $tk]
-            if ($inProfit) {
-                if ($tr2.State -ne "P") { $tr2.State = "P"; $tr2.Since = $now }
-                $dur2 = ($now - $tr2.Since).TotalSeconds
-                if ($dur2 -ge $waitSec) {
-                    $wpCost = [double](Get-Cfg 'Premium_WaitProfitCost' 77700.0)
-                    if ((Get-PlayerMoney) -ge $wpCost) {
-                        Set-PremFlag ("PremWP_" + $tk) $false
-                        try { $Global:PremTrack.Remove("WP:" + $tk) } catch { }
-                        Add-PlayerMoney (-1.0 * $wpCost) "PremWaitProfit" ("Menunggu profit selesai: $tk resmi dihitung")
-                        try { [System.Windows.Forms.MessageBox]::Show(("MENUNGGU PROFIT {0}:`nPosisi profit {1:N0} dtk berturut-turut -> kini DIHITUNG normal.`nBiaya premium {2} dibayar." -f $tk, $dur2, (Format-Rupiah $wpCost))) } catch { }
-                    }
-                }
-            } else {
-                # streak profit putus -> hitung ulang dari awal
-                $tr2.State = ""; $tr2.Since = $now
+                Add-PlayerMoney (-1.0 * $wpCost) "PremWaitProfit" ("Menunggu profit selesai: $tk resmi dihitung")
+                try { [System.Windows.Forms.MessageBox]::Show(("MENUNGGU PROFIT {0}:`nProfit {1:F2}% (melewati target {2:F1}%) -> kini DIHITUNG normal.`nBiaya premium {3} dibayar." -f $tk, $pct, $wpProfitPct, (Format-Rupiah $wpCost))) } catch { }
             }
         }
     }
@@ -1418,9 +1383,9 @@ foreach ($mi in @($miSell1, $miSellH, $miSellA)) {
 }
 
 # --- PREMIUM: Stop Loss (klik kanan tabel saham terbeli) ---
-# Sekali pakai per saham: jika posisi profit >= Premium_StopLossProfitSec lalu loss
-# mendadak (terdeteksi < Premium_StopLossLossSec), SEMUA lembar langsung dijual dan
-# biaya Premium_StopLossCost dibayar (dibayar SETELAH fitur terpakai).
+# Sekali pakai per saham: jika loss melewati Premium_StopLossLossPct persen dari
+# harga beli, SEMUA lembar langsung dijual dan biaya Premium_StopLossCost dibayar
+# (dibayar SETELAH fitur terpakai).
 $null = $Global:menuOwned.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
 $hdrPrem = $Global:menuOwned.Items.Add("Premium:")
 $hdrPrem.Enabled = $false
@@ -1435,8 +1400,7 @@ $Global:miPremSL.Add_Click({
         return
     }
     Set-PremFlag ("PremSL_" + $tk) $true
-    try { $Global:PremTrack.Remove("SL:" + $tk) } catch { }
-    [System.Windows.Forms.MessageBox]::Show(("Stop Loss AKTIF utk {0}.`nSyarat: posisi profit minimal {1} dtk lalu loss mendadak -> SEMUA lembar langsung dijual.`nBiaya {2} dibayar saat fitur terpakai." -f $tk, [int](Get-Cfg 'Premium_StopLossProfitSec' 60.0), (Format-Rupiah (Get-Cfg 'Premium_StopLossCost' 55500.0))))
+    [System.Windows.Forms.MessageBox]::Show(("Stop Loss AKTIF utk {0}.`nSyarat: loss melewati {1:F1}% dari harga beli -> SEMUA lembar langsung dijual.`nBiaya {2} dibayar saat fitur terpakai." -f $tk, [double](Get-Cfg 'Premium_StopLossLossPct' 1.0), (Format-Rupiah (Get-Cfg 'Premium_StopLossCost' 55500.0))))
 })
 
 # Saat menu tabel dibuka: perbarui nominal Rp (beli) & hasil jual sesuai harga terkini
@@ -5111,9 +5075,9 @@ function Update-AllUI {
         $sinyal = "[TUNGGU]"
         if ($trendPct -gt 1.5) { $sinyal = "[BELI]" } elseif ($trendPct -lt -1.5) { $sinyal = "[JUAL]" }
         if ($wpPending) {
-            $prog = 0
-            try { $trP = $Global:PremTrack["WP:" + [string]$ticker]; if ($null -ne $trP -and $trP.State -eq "P") { $prog = [int](([DateTime]::UtcNow - $trP.Since).TotalSeconds) } } catch { }
-            $sinyal = ("[PENDING {0}/{1} dtk]" -f $prog, [int](Get-Cfg 'Premium_WaitProfitSec' 10.0))
+            $pctNow = 0.0
+            try { if ($avg -gt 0) { $pctNow = (([double]$s.Price - $avg) / $avg) * 100.0 } } catch { }
+            $sinyal = ("[PENDING {0:F2}% / target {1:F1}%]" -f $pctNow, [double](Get-Cfg 'Premium_WaitProfitPct' 1.0))
         } elseif ($slArmed) {
             $sinyal = "[STOP LOSS AKTIF]"
         }
