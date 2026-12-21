@@ -380,7 +380,8 @@ function Show-PrefStockDialog {
         $dlg.Close()
     })
 
-    [void]$dlg.ShowDialog($form)
+    $Global:UIDialogOpen = $true
+    try { [void]$dlg.ShowDialog($form) } finally { $Global:UIDialogOpen = $false }
 }
 
 # Teks peringatan memori (dipakai alert saat pindah ke mode background): memori proses + % RAM sistem.
@@ -802,6 +803,9 @@ $Global:CardAutoLast = $null
 # Stagger redraw kartu: jangan gambar semua kartu dalam satu tick (burst 31 kartu = 1-3 dtk UI freeze)
 $Global:CardStaggerPos = 0
 $Global:CardStaggerDue = $true
+# Saat dialog modal terbuka (mis. Preferensi), tick 1 dtk TETAP berjalan di message loop modal -
+# flag ini melewati update UI berat agar dialog tetap bisa diklik.
+$Global:UIDialogOpen = $false
 
 $panelCards = New-Object System.Windows.Forms.Panel
 $panelCards.Dock = [System.Windows.Forms.DockStyle]::Fill
@@ -4088,7 +4092,8 @@ function Show-WorkerPicker($h) {
 
     $btnPickBatal.Add_Click({ $form.DialogResult = [System.Windows.Forms.DialogResult]::Cancel; $form.Close() })
 
-    [void]$form.ShowDialog()
+    $Global:UIDialogOpen = $true
+    try { [void]$form.ShowDialog() } finally { $Global:UIDialogOpen = $false }
 }
 
 $btnBuildT21.Add_Click({ Build-House "Type 21" })
@@ -5341,7 +5346,9 @@ function Enter-QueueLock {
 function Process-WebQueue {
     if ($Global:ActiveProfileName -eq "" -or $null -eq $Global:GameState) { return }
     $toExecute = @()
+    $swWq = [System.Diagnostics.Stopwatch]::StartNew()
     $lockFs = Enter-QueueLock
+    if ($swWq.Elapsed.TotalMilliseconds -gt 200) { Log-Perf "WEBQ/LockWait" $swWq.Elapsed.TotalMilliseconds }
     if ($null -eq $lockFs) { Write-Host "[WEB BELI][WARN] Kunci antrian tidak tersedia (tunggu 3 detik habis) - tick ini dilewati" -ForegroundColor Yellow; return }
     try {
         $parsed = Read-JsonSafe $Global:QueuePath $null
@@ -5353,6 +5360,7 @@ function Process-WebQueue {
         Collect-Orders $parsed
         $orders = @($script:collected)
         if ($orders.Count -eq 0) { return }
+        Log-Perf ("WEBQ/Orders x" + $orders.Count) 0
 
         $stocks = Load-StocksData
         if ($stocks.Count -eq 0) { return }
@@ -5619,7 +5627,8 @@ function Show-IpoDialog {
     })
     $btnBatal.Add_Click({ $form.DialogResult = [System.Windows.Forms.DialogResult]::Cancel; $form.Close() })
 
-    $result = $form.ShowDialog()
+    $Global:UIDialogOpen = $true
+    try { $result = $form.ShowDialog() } finally { $Global:UIDialogOpen = $false }
     if ($result -ne [System.Windows.Forms.DialogResult]::OK) { return $null }
     $lembar = 0
     try { $lembar = [int]$txtLembar.Text.Trim() } catch { $lembar = 0 }
@@ -5776,6 +5785,7 @@ $timer.Add_Tick({
         
         if ($swStage.Elapsed.TotalMilliseconds -gt 200) { Log-Perf "TICK/GameLogic" $swStage.Elapsed.TotalMilliseconds }
         $swStage.Restart()
+        if (-not $Global:UIDialogOpen) {
         Update-AllUI
         if ($swStage.Elapsed.TotalMilliseconds -gt 200) { Log-Perf "TICK/Update-AllUI" $swStage.Elapsed.TotalMilliseconds }
         $swStage.Restart()
@@ -5788,6 +5798,7 @@ $timer.Add_Tick({
         if ($panelWorker.Visible) { Update-WorkerUI }
         if ($panelMarket.Visible) { Update-MarketUI }
         if ($swStage.Elapsed.TotalMilliseconds -gt 200) { Log-Perf "TICK/IpoPanels" $swStage.Elapsed.TotalMilliseconds }
+        } # end if (-not UIDialogOpen)
         Ensure-Contracts
         $Global:EngineCheckCounter++
         if ($Global:EngineCheckCounter -ge 15) { $Global:EngineCheckCounter = 0; Ensure-MarketEngine }
