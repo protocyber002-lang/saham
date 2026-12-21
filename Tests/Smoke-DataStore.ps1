@@ -1,7 +1,7 @@
 # Smoke-DataStore.ps1 - Uji cermin SQLite Fase 1 (DataStore) di mesin nyata.
 # Jalankan di Windows PowerShell 5.1 (utama):
 #   powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Smoke-DataStore.ps1
-# Harus keluar: SMOKE RESULT: 21/21 PASS (exit code 0).
+# Harus keluar: SMOKE RESULT: 24/24 PASS (exit code 0).
 # Catatan: uji ini pakai Data\game.db yang ASLI (bukan menghapusnya) - hanya INSERT baris uji.
 
 $ErrorActionPreference = 'Stop'
@@ -197,6 +197,45 @@ try {
     Check "15. Get-StockHistoryDB roundtrip (2 candle urut waktu, Price=C)" $okHist
 } catch {
     Check ("15. Get-StockHistoryDB - GAGAL: " + $_.Exception.Message) $false
+}
+
+# 16. Fase 5a: roundtrip Mirror-SeProfile - snapshot profil masuk + kirim ulang idempotent
+try {
+    Mirror-SeProfile -Profile "SMOKE_PROF" -Money 12345.5 -Holdings @{ AAPL = @{ Shares = 50; AvgPrice = 156.0 } }
+    Mirror-SeProfile -Profile "SMOKE_PROF" -Money 12345.5 -Holdings @{ AAPL = @{ Shares = 50; AvgPrice = 156.0 } }
+    $pm = @(Get-ProfileMirrorAll | Where-Object { $_.Profile -eq "SMOKE_PROF" })
+    $okPm = ($pm.Count -eq 1 -and [double]$pm[0].Money -eq 12345.5 -and ([string]$pm[0].Holdings).Contains("AAPL"))
+    Check "16. Mirror-SeProfile roundtrip (1 baris idempotent, Money + Holdings)" $okPm
+} catch {
+    Check ("16. Mirror-SeProfile - GAGAL: " + $_.Exception.Message) $false
+}
+
+# 17. Fase 5b: roundtrip Mirror-SeCompanies - 2 perusahaan + kirim ulang idempotent
+try {
+    Mirror-SeCompanies @(
+        @{ Ticker = "SMOKECO"; Name = "Smoke Corp"; Owner = "SMOKE_PROF"; ListedAt = [DateTime]::UtcNow.ToString("o"); HargaPapan = 500.0; Lembar = 1000.0; DivPaid = 0.0; Status = "Aktif" }
+        @{ Ticker = "SMOKECO2"; Name = "Smoke Two"; Owner = "SMOKE_PROF"; ListedAt = [DateTime]::UtcNow.ToString("o"); HargaPapan = 250.0; Lembar = 500.0; DivPaid = 10.0; Status = "Aktif" }
+    )
+    Mirror-SeCompanies @(
+        @{ Ticker = "SMOKECO"; Name = "Smoke Corp"; Owner = "SMOKE_PROF"; ListedAt = [DateTime]::UtcNow.ToString("o"); HargaPapan = 500.0; Lembar = 1000.0; DivPaid = 0.0; Status = "Aktif" }
+        @{ Ticker = "SMOKECO2"; Name = "Smoke Two"; Owner = "SMOKE_PROF"; ListedAt = [DateTime]::UtcNow.ToString("o"); HargaPapan = 250.0; Lembar = 500.0; DivPaid = 10.0; Status = "Aktif" }
+    )
+    $c1 = @(Get-CompaniesDB | Where-Object { $_.Ticker -eq "SMOKECO" })
+    $c2 = @(Get-CompaniesDB | Where-Object { $_.Ticker -eq "SMOKECO2" })
+    $okCo = ($c1.Count -eq 1 -and $c2.Count -eq 1 -and [double]$c1[0].HargaPapan -eq 500.0 -and [string]$c2[0].Name -eq "Smoke Two" -and [double]$c2[0].DivPaid -eq 10.0)
+    Check "17. Mirror-SeCompanies roundtrip (idempotent, nilai benar)" $okCo
+} catch {
+    Check ("17. Mirror-SeCompanies - GAGAL: " + $_.Exception.Message) $false
+}
+
+# 18. Fase 5c: perawatan DB - wal maintenance & vacuum maintenance silent-fail + parameter baru
+try {
+    $w1 = Invoke-DbWalMaintenance  # parameter default (coba potong mulai 8 MB)
+    $v1 = Invoke-DbVacuumMaintenance -MinHours 24.0  # < 24 jam sejak start -> tidak jalan, silent
+    $v2 = Invoke-DbVacuumMaintenance -MinHours 0.0 -MinFreePages 99999999  # freelist tak tercapai -> tidak jalan
+    Check "18. Perawatan DB silent-fail (wal + vacuum tidak melempar error)" ($null -ne $w1 -eq $false -and $null -eq $v1 -and $null -eq $v2)
+} catch {
+    Check ("18. Perawatan DB - GAGAL: " + $_.Exception.Message) $false
 }
 
 Close-GameDb

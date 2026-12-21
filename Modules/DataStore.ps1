@@ -4,7 +4,9 @@
 #   - Meja uji: Tests\Smoke-Db.ps1 (fondasi) - tabel di sini dibuat otomatis saat koneksi pertama.
 # Cakupan: Fase 1 announcements (ME + AdminGUI) + trades (Send-TradeLog); Fase 2 stock_history;
 #   Fase 3a ledger (native); Fase 3b cermin dividends_payouts + receipts (antrean berstatus);
-#   Opsi C: audit integritas ledger vs Money profil (anchor drift-detection, read-only).
+#   Opsi C: audit integritas ledger vs Money profil (anchor drift-detection, read-only);
+#   Fase 5: cermin profil (laporan lintas profil) + cermin companies (registry IPO) + perawatan DB
+#   (VACUUM terjadwal + checkpoint WAL lebih awal).
 
 # Ambil nilai field dari entry JSON (hashtable ATAU PSCustomObject). $null bila tidak ada.
 function Get-EntryField {
@@ -65,6 +67,19 @@ function Get-GameDb {
         $existingV5 = Invoke-DbScalar -Connection $db -Sql "SELECT COUNT(*) FROM schema_migrations WHERE version = 5;"
         if ([int]$existingV5 -eq 0) {
             $null = Invoke-DbExec -Connection $db -Sql "INSERT INTO schema_migrations (version, AppliedAt) VALUES (5, @applied);" -Params @{ applied = [DateTime]::UtcNow.ToString("o") }
+        }
+        # Fase 5a: cermin profil (laporan/audit lintas profil) - JSON profil tetap sumber kebenaran.
+        # PK Profile -> INSERT OR REPLACE idempotent (snapshot terbaru menimpa yang lama).
+        $null = Invoke-DbExec -Connection $db -Sql "CREATE TABLE IF NOT EXISTS profile_mirror (Profile TEXT PRIMARY KEY, TimeIso TEXT NOT NULL, Money REAL NOT NULL, Holdings TEXT);"
+        $existingV6 = Invoke-DbScalar -Connection $db -Sql "SELECT COUNT(*) FROM schema_migrations WHERE version = 6;"
+        if ([int]$existingV6 -eq 0) {
+            $null = Invoke-DbExec -Connection $db -Sql "INSERT INTO schema_migrations (version, AppliedAt) VALUES (6, @applied);" -Params @{ applied = [DateTime]::UtcNow.ToString("o") }
+        }
+        # Fase 5b: cermin registry IPO perusahaan (companies.json). PK Ticker -> INSERT OR REPLACE idempotent.
+        $null = Invoke-DbExec -Connection $db -Sql "CREATE TABLE IF NOT EXISTS companies (Ticker TEXT PRIMARY KEY, Name TEXT, Owner TEXT, ListedAt TEXT, HargaPapan REAL, Lembar REAL, DivPaid REAL, Status TEXT);"
+        $existingV7 = Invoke-DbScalar -Connection $db -Sql "SELECT COUNT(*) FROM schema_migrations WHERE version = 7;"
+        if ([int]$existingV7 -eq 0) {
+            $null = Invoke-DbExec -Connection $db -Sql "INSERT INTO schema_migrations (version, AppliedAt) VALUES (7, @applied);" -Params @{ applied = [DateTime]::UtcNow.ToString("o") }
         }
         $script:GameDb = $db
         return $db
@@ -349,17 +364,123 @@ function Invoke-LedgerAudit {
     } catch { return $null }
 }
 
+# ===== FASE 5a: CERMIN PROFIL (laporan & audit lintas profil) =====
+# Snapshot uang + portofolio satu profil. Dipanggil Save-GameData tiap save.
+# Silent-fail - JSON profil tetap sumber kebenaran.
+function Mirror-SeProfile {
+    param(
+        [string]$Profile,
+        [double]$Money = 0.0,
+        $Holdings = $null,
+        $Connection = $null
+    )
+    try {
+        if ([string]::IsNullOrWhiteSpace($Profile)) { return }
+        $db = $Connection
+        if ($null -eq $db) { $db = Get-GameDb }
+        if ($null -eq $db) { return }
+        $holdJson = ""
+        try {
+            if ($null -ne $Holdings) { $holdJson = (ConvertTo-JsonCompat $Holdings) }
+        } catch { $holdJson = "" }
+        $null = Invoke-DbExec -Connection $db -Sql "INSERT OR REPLACE INTO profile_mirror (Profile, TimeIso, Money, Holdings) VALUES (@p, @t, @m, @h);" -Params @{
+            p = [string]$Profile
+            t = [DateTime]::UtcNow.ToString("o")
+            m = [double]$Money
+            h = [string]$holdJson
+        }
+    } catch { }
+}
+
+# Baca cermin profil: semua baris (utk laporan lintas profil). Silent-fail -> @().
+function Get-ProfileMirrorAll {
+    param($Connection = $null)
+    try {
+        $db = $Connection
+        if ($null -eq $db) { $db = Get-GameDb }
+        if ($null -eq $db) { return @() }
+        return @(Invoke-DbQuery -Connection $db -Sql "SELECT Profile, TimeIso, Money, Holdings FROM profile_mirror ORDER BY Profile;")
+    } catch { return @() }
+}
+
+# ===== FASE 5b: CERMIN COMPANIES (registry IPO) =====
+# Kirim ulang seluruh daftar companies.json. Batch 1 transaksi, INSERT OR REPLACE
+# per Ticker -> idempotent. Silent-fail - companies.json tetap sumber kebenaran.
+function Mirror-SeCompanies {
+    param($Companies, $Connection = $null)
+    try {
+        if ($null -eq $Companies) { return }
+        $db = $Connection
+        if ($null -eq $db) { $db = Get-GameDb }
+        if ($null -eq $db) { return }
+        $list = @($Companies)
+        if ($list.Count -eq 0) { return }
+        $null = Invoke-DbTransaction -Connection $db -Body {
+            param($txDb)
+            foreach ($c in $list) {
+                if ($null -eq $c) { continue }
+                $null = Invoke-DbExec -Connection $txDb -Sql "INSERT OR REPLACE INTO companies (Ticker, Name, Owner, ListedAt, HargaPapan, Lembar, DivPaid, Status) VALUES (@Ticker, @Name, @Owner, @ListedAt, @HargaPapan, @Lembar, @DivPaid, @Status);" -Params @{
+                    Ticker     = [string](Get-EntryField $c "Ticker")
+                    Name       = [string](Get-EntryField $c "Name")
+                    Owner      = [string](Get-EntryField $c "Owner")
+                    ListedAt   = [string](Get-EntryField $c "ListedAt")
+                    HargaPapan = [double](Get-EntryField $c "HargaPapan")
+                    Lembar     = [double](Get-EntryField $c "Lembar")
+                    DivPaid    = [double](Get-EntryField $c "DivPaid")
+                    Status     = [string](Get-EntryField $c "Status")
+                }
+            }
+        }
+    } catch { }
+}
+
+# Baca cermin companies: semua baris (utk laporan). Silent-fail -> @().
+function Get-CompaniesDB {
+    param($Connection = $null)
+    try {
+        $db = $Connection
+        if ($null -eq $db) { $db = Get-GameDb }
+        if ($null -eq $db) { return @() }
+        return @(Invoke-DbQuery -Connection $db -Sql "SELECT Ticker, Name, Owner, ListedAt, HargaPapan, Lembar, DivPaid, Status FROM companies ORDER BY Ticker;")
+    } catch { return @() }
+}
+
+# ===== FASE 5c: PERAWATAN DB (VACUUM terjadwal) =====
+# Retensi menghapus baris stock_history tiap jam, tapi file .db tidak menyusut
+# tanpa VACUUM. VACUUM mahal -> maks 1x per 24 jam DAN hanya bila freelist
+# layak (> 2000 halaman ~ 8 MB). Return: string laporan, $null bila tidak jalan.
+function Invoke-DbVacuumMaintenance {
+    param([int]$MinFreePages = 2000, [double]$MinHours = 24.0)
+    try {
+        if ($null -eq $script:GameDb) { return $null }
+        $now = [DateTime]::UtcNow
+        if ($null -eq $script:DbVacuumLast) { $script:DbVacuumLast = $now }
+        if (($now - $script:DbVacuumLast).TotalHours -lt $MinHours) { return $null }
+        $free = Invoke-DbScalar -Connection $script:GameDb -Sql "PRAGMA freelist_count;"
+        $freeN = 0
+        try { $freeN = [int]$free } catch { $freeN = 0 }
+        if ($freeN -lt $MinFreePages) { $script:DbVacuumLast = $now; return $null }
+        $before = 0L
+        try { $before = (Get-Item -LiteralPath $Global:GameDbPath -ErrorAction Stop).Length } catch { }
+        $null = Invoke-DbExec -Connection $script:GameDb -Sql "VACUUM;"
+        $script:DbVacuumLast = $now
+        $after = 0L
+        try { $after = (Get-Item -LiteralPath $Global:GameDbPath -ErrorAction Stop).Length } catch { }
+        return ("VACUUM: freelist {0} halaman dibersihkan, {1:N2} MB -> {2:N2} MB" -f $freeN, ($before / 1MB), ($after / 1MB))
+    } catch { return $null }
+}
+
 # Pemeliharaan WAL: kalau game.db-wal melewati batas, coba checkpoint TRUNCATE (memotong WAL ke 0
 # bila tidak ada pembaca aktif). Return: string peringatan bila WAL tetap besar setelah checkpoint,
 # $null bila sehat/belum ada koneksi. Silent-fail - tidak pernah melempar error.
 function Invoke-DbWalMaintenance {
-    param([long]$WarnBytes = 67108864)  # 64 MB
+    param([long]$WarnBytes = 67108864, [long]$CheckpointBytes = 8388608)  # peringatan 64 MB, coba potong mulai 8 MB
     try {
         if ($null -eq $script:GameDb) { return $null }
         $walPath = $Global:GameDbPath + "-wal"
         if (-not (Test-Path -LiteralPath $walPath)) { return $null }
         $walBytes = (Get-Item -LiteralPath $walPath -ErrorAction Stop).Length
-        if ($walBytes -lt $WarnBytes) { return $null }
+        if ($walBytes -lt $CheckpointBytes) { return $null }
         # Coba potong WAL (gagal dengan tenang bila pembaca lain aktif - PASSIVE berarti)
         $null = Invoke-DbExec -Connection $script:GameDb -Sql "PRAGMA wal_checkpoint(TRUNCATE);"
         $afterBytes = 0L

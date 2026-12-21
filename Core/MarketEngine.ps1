@@ -516,6 +516,8 @@ while ($true) {
         Write-Log ("[ME] Heartbeat: {0} tick - {1} saham terpantau" -f $script:MeTick, @($stocks).Count)
         # Pemeliharaan WAL SQLite: peringatan di log bila game.db-wal membengkak (checkpoint gagal karena pembaca aktif)
         try { $walWarn = Invoke-DbWalMaintenance; if ($walWarn) { Write-Log ("[ME] DB: " + $walWarn) } } catch { }
+        # Fase 5c: VACUUM terjadwal (maks 1x per 24 jam, hanya bila freelist layak) - silent-fail
+        try { $vacMsg = Invoke-DbVacuumMaintenance; if ($vacMsg) { Write-Log ("[ME] DB: " + $vacMsg) } } catch { }
         # Fase 3b: retensi stock_history (hapus candle > 3 hari) - cek tiap heartbeat, jalan maks 1 jam sekali
         try {
             $nowR = [DateTime]::UtcNow
