@@ -2180,15 +2180,21 @@ $tabControl.TabPages.Add($tabGoods)
 $splitGoods = New-Object System.Windows.Forms.SplitContainer
 $splitGoods.Dock = [System.Windows.Forms.DockStyle]::Fill
 $splitGoods.Height = 600
-# PENTING: urutan benar - Panel1MinSize/Panel2MinSize dulu, baru SplitterDistance.
-# SplitterDistance di-set ulang di $tabGoods.Add_Enter karena saat konstruksi lebar
-# SplitContainer masih default (150px) sehingga nilai di-clamp oleh WinForms saat layout.
+# PENTING: JANGAN set SplitterDistance saat konstruksi - lebar kontrol masih default
+# (150px) sehingga nilai di-clamp WinForms jadi salah (bahkan negatif). Nilai 260
+# diterapkan lewat hook Resize di bawah, saat kontainer sudah punya lebar nyata.
 $splitGoods.Panel1MinSize = 240
 $splitGoods.Panel2MinSize = 500
-$splitGoods.SplitterDistance = 260
 $splitGoods.IsSplitterFixed = $true
 $splitGoods.FixedPanel = [System.Windows.Forms.FixedPanel]::Panel1
 $tabGoods.Controls.Add($splitGoods)
+$script:GoodsSplitApplied = $false
+$splitGoods.Add_Resize({
+    # Terapkan lebar kolom menu 260px sekali, saat SplitContainer sudah berukuran nyata
+    if (-not $script:GoodsSplitApplied -and $splitGoods.Width -ge 800) {
+        try { $splitGoods.SplitterDistance = 260; $script:GoodsSplitApplied = $true } catch { }
+    }
+})
 
 # --- PANEL KIRI: MENU BARANG & JASA ---
 $panelGoodsMenu = New-Object System.Windows.Forms.Panel
