@@ -4795,11 +4795,42 @@ function Get-CardDirection($hist) {
     return $res
 }
 
-# Fase 4: History grafik utk satu saham - DB dulu (stock_history via
+# Ambil titik history mentah utk satu saham: DB dulu (stock_history via
 # Get-StockHistoryDB), fallback ke History di JSON (mode lama / DB mati).
-# Cache ~2 dtk per ticker agar timer GUI tidak membanjiri DB tiap tick.
 # Titik berformat PSCustomObject {Time,O,H,L,C,Price} - kompatibel pembaca lama.
-function Get-HistoryFor($s) {
+function Fetch-HistoryPts($s) {
+    $tk = ""
+    try { $tk = [string]$s.Ticker } catch { }
+    if ([string]::IsNullOrWhiteSpace($tk)) { return @() }
+    $pts = $null
+    try {
+        $rows = Get-StockHistoryDB -Ticker $tk -Limit 1000
+        if ($null -ne $rows -and @($rows).Count -gt 0) {
+            # List+Add: $array += itu O(n^2) di PS 5.1 - 1000 titik x 31 ticker = detik-an
+            $ptsList = New-Object System.Collections.Generic.List[object]
+            foreach ($r in @($rows)) {
+                $ptsList.Add([PSCustomObject]@{ Time = [string]$r.Time; O = [double]$r.O; H = [double]$r.H; L = [double]$r.L; C = [double]$r.C; Price = [double]$r.Price })
+            }
+            $pts = $ptsList.ToArray()
+        }
+    } catch { $pts = $null }
+    if ($null -eq $pts) {
+        $pts = @()
+        try {
+            $hP = $s.PSObject.Properties['History']
+            if ($null -ne $hP -and $null -ne $hP.Value) { $pts = @($hP.Value) }
+        } catch { $pts = @() }
+    }
+    return $pts
+}
+
+# Fase 4: History grafik utk satu saham - STALE-WHILE-REVALIDATE.
+# Gambar SELALU dari cache (data boleh tua ~1 menit); DB TIDAK PERNAH diakses
+# di jalur gambar kartu. Cache kedaluwarsa -> data lama tetap dipakai dan
+# ticker masuk antrean refresh; antrean diproses sedikit-sedikit per tick
+# (Process-HistRefreshQ) di luar jalur gambar. -Force = ambil segar sekarang
+# (tombol Reload manual / aksi eksplisit).
+function Get-HistoryFor($s, [switch]$Force) {
     if ($null -eq $s) { return @() }
     $tk = ""
     try { $tk = [string]$s.Ticker } catch { }
@@ -4807,32 +4838,45 @@ function Get-HistoryFor($s) {
     try {
         $now = [DateTime]::Now
         if ($null -eq $script:HistCache) { $script:HistCache = @{} }
-        if ($script:HistCache.ContainsKey($tk)) {
+        if (-not $Force -and $script:HistCache.ContainsKey($tk)) {
             $ce = $script:HistCache[$tk]
-            if ($null -ne $ce -and ($now - [DateTime]$ce.At).TotalSeconds -lt 30.0) { return $ce.Data }
-        }
-        $pts = $null
-        try {
-            $rows = Get-StockHistoryDB -Ticker $tk -Limit 1000
-            if ($null -ne $rows -and @($rows).Count -gt 0) {
-                # List+Add: $array += itu O(n^2) di PS 5.1 - 1000 titik x 31 ticker per tick = ±60 detik
-                $ptsList = New-Object System.Collections.Generic.List[object]
-                foreach ($r in @($rows)) {
-                    $ptsList.Add([PSCustomObject]@{ Time = [string]$r.Time; O = [double]$r.O; H = [double]$r.H; L = [double]$r.L; C = [double]$r.C; Price = [double]$r.Price })
-                }
-                $pts = $ptsList.ToArray()
+            if ($null -ne $ce) {
+                $age = 999999.0
+                try { $age = ($now - [DateTime]$ce.At).TotalSeconds } catch { }
+                if ($age -lt 30.0) { return $ce.Data }
+                # kedaluwarsa: gambar dari data lama, refresh diantrikan di belakang
+                try {
+                    if ($null -eq $script:HistRefreshQ) { $script:HistRefreshQ = New-Object System.Collections.Generic.List[string] }
+                    if (-not $script:HistRefreshQ.Contains($tk)) { $script:HistRefreshQ.Add($tk) }
+                } catch { }
+                return $ce.Data
             }
-        } catch { $pts = $null }
-        if ($null -eq $pts) {
-            $pts = @()
-            try {
-                $hP = $s.PSObject.Properties['History']
-                if ($null -ne $hP -and $null -ne $hP.Value) { $pts = @($hP.Value) }
-            } catch { $pts = @() }
         }
+        $pts = Fetch-HistoryPts $s
         $script:HistCache[$tk] = @{ At = $now; Data = $pts }
         return $pts
     } catch { return @() }
+}
+
+# Proses antrean refresh history: maks 2 ticker per panggilan (dipanggil per
+# tick, di luar jalur gambar) - GUI tidak pernah menunggu DB saat menggambar.
+# 31 ticker habis diproses ~16 detik -> usia data grafik max ~45-60 detik.
+function Process-HistRefreshQ {
+    try {
+        if ($null -eq $script:HistRefreshQ -or $script:HistRefreshQ.Count -eq 0) { return }
+        $byTk = @{}
+        foreach ($s in @(Load-StocksData)) {
+            try { $byTk[[string]$s.Ticker] = $s } catch { }
+        }
+        $n = [Math]::Min(2, $script:HistRefreshQ.Count)
+        for ($i = 0; $i -lt $n; $i++) {
+            $tk = $script:HistRefreshQ[0]
+            $script:HistRefreshQ.RemoveAt(0)
+            if (-not $byTk.ContainsKey($tk)) { continue }
+            if ($null -eq $script:HistCache) { $script:HistCache = @{} }
+            $script:HistCache[$tk] = @{ At = [DateTime]::Now; Data = (Fetch-HistoryPts $byTk[$tk]) }
+        }
+    } catch { }
 }
 
 # Parse Time satu titik history (unix 10/13 digit / ISO / fallback) - hemat dipakai window-slice
@@ -4887,7 +4931,17 @@ function Update-StockCards([object[]]$stocks = $null) {
         $autoSec = Get-PrefCardAutoSec
         $elapsed = 999999.0
         if ($null -ne $Global:CardAutoLast) { try { $elapsed = ([DateTime]::Now - $Global:CardAutoLast).TotalSeconds } catch { } }
-        if ($elapsed -ge $autoSec) { $chartRefresh = $true; $Global:CardAutoLast = [DateTime]::Now }
+        if ($elapsed -ge $autoSec) {
+            $chartRefresh = $true; $Global:CardAutoLast = [DateTime]::Now
+            # paket data disiapkan di belakang: antrekan refresh history semua saham
+            try {
+                if ($null -eq $script:HistRefreshQ) { $script:HistRefreshQ = New-Object System.Collections.Generic.List[string] }
+                foreach ($s0 in @($stocks)) {
+                    $tk0 = [string]$s0.Ticker
+                    if (-not $script:HistRefreshQ.Contains($tk0)) { $script:HistRefreshQ.Add($tk0) }
+                }
+            } catch { }
+        }
         try {
             $remain = $autoSec - $elapsed
             if ($remain -lt 0) { $remain = 0 }
@@ -4954,9 +5008,10 @@ function Update-StockCards([object[]]$stocks = $null) {
                 }
             } catch { }
         }
+        $forceHist = $false
         if ($cardMode -eq "manual") {
             try {
-                if ($info.ReloadPending) { $info.ReloadPending = $false; $info.LastReload = [DateTime]::Now; $doChart = $true }
+                if ($info.ReloadPending) { $info.ReloadPending = $false; $info.LastReload = [DateTime]::Now; $doChart = $true; $forceHist = $true }
                 if ($null -eq $info.LastReload) { $info.Upd.Text = "belum dimuat - klik Reload" }
                 else { $info.Upd.Text = ("update {0:N0} dtk lalu" -f ([DateTime]::Now - $info.LastReload).TotalSeconds) }
             } catch { }
@@ -4967,7 +5022,7 @@ function Update-StockCards([object[]]$stocks = $null) {
             $basePrice = 0.0
             $haveBase = $false
             try {
-                $hist = @(Get-HistoryFor $s)
+                $hist = @(Get-HistoryFor $s -Force:$forceHist)
                 if ($hist.Count -gt 0) {
                     $total = $hist.Count
                     if ($total -gt 0) {
@@ -5791,6 +5846,9 @@ $timer.Add_Tick({
         if ($swStage.Elapsed.TotalMilliseconds -gt 200) { Log-Perf "TICK/GameLogic" $swStage.Elapsed.TotalMilliseconds }
         $swStage.Restart()
         if (-not $Global:UIDialogOpen) {
+        $swStage.Restart()
+        Process-HistRefreshQ
+        if ($swStage.Elapsed.TotalMilliseconds -gt 200) { Log-Perf "TICK/HistRefresh" $swStage.Elapsed.TotalMilliseconds }
         Update-AllUI
         if ($swStage.Elapsed.TotalMilliseconds -gt 200) { Log-Perf "TICK/Update-AllUI" $swStage.Elapsed.TotalMilliseconds }
         $swStage.Restart()
