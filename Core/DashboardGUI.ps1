@@ -693,6 +693,25 @@ $lblAnnounce.Location = New-Object System.Drawing.Point(30, 365)
 $lblAnnounce.Size = New-Object System.Drawing.Size(340, 230)
 $tabMain.Controls.Add($lblAnnounce)
 
+# Font tombol "efektif": teks diukur dengan TextRenderer (ikut DPI/skala layar);
+# bila tidak muat di lebar tombol, font diturunkan bertahap 12 -> 7 pt sampai tampil utuh.
+# Ini mencegah teks tombol terpotong pada skala tampilan Windows di atas 100%.
+function Get-FitButtonFont([string]$text, [int]$w) {
+    try {
+        $maxW = $w - 12
+        $size = 12.0
+        while ($size -gt 7.0) {
+            $f = New-Object System.Drawing.Font("Segoe UI", $size, [System.Drawing.FontStyle]::Bold)
+            $tw = [Math]::Ceiling([System.Windows.Forms.TextRenderer]::MeasureText($text, $f).Width)
+            if ($tw -le $maxW) { return $f }
+            $size -= 0.5
+        }
+        return (New-Object System.Drawing.Font("Segoe UI", 7.0, [System.Drawing.FontStyle]::Bold))
+    } catch {
+        try { return (New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)) } catch { return $null }
+    }
+}
+
 function Create-ActionButton($text, $x, $y, $w, $h, $bgColor) {
     $btn = New-Object System.Windows.Forms.Button
     $btn.Text = $text
@@ -702,7 +721,9 @@ function Create-ActionButton($text, $x, $y, $w, $h, $bgColor) {
     $btn.ForeColor = [System.Drawing.Color]::White
     $btn.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
     $btn.FlatAppearance.BorderSize = 0
-    $btn.Font = New-Object System.Drawing.Font("Segoe UI", 12, [System.Drawing.FontStyle]::Bold)
+    $fitFont = Get-FitButtonFont $text $w
+    if ($null -ne $fitFont) { $btn.Font = $fitFont }
+    else { $btn.Font = New-Object System.Drawing.Font("Segoe UI", 12, [System.Drawing.FontStyle]::Bold) }
     $btn.Cursor = [System.Windows.Forms.Cursors]::Hand
     return $btn
 }
@@ -711,19 +732,8 @@ function Create-ActionButton($text, $x, $y, $w, $h, $bgColor) {
 # font diturunkan bertahap (12 -> 7 pt) sampai tampil UTUH tanpa terpotong.
 # Teks yang sudah muat tidak diubah. Aman bila pengukuran gagal (fallback 9 pt).
 function Set-MenuButtonFont($btn) {
-    try {
-        $maxW = $btn.Width - 10
-        $size = 12.0
-        while ($size -gt 7.0) {
-            $f = New-Object System.Drawing.Font("Segoe UI", $size, [System.Drawing.FontStyle]::Bold)
-            $w = [Math]::Ceiling([System.Windows.Forms.TextRenderer]::MeasureText($btn.Text, $f).Width)
-            if ($w -le $maxW) { $btn.Font = $f; return }
-            $size -= 0.5
-        }
-        $btn.Font = New-Object System.Drawing.Font("Segoe UI", 7.0, [System.Drawing.FontStyle]::Bold)
-    } catch {
-        try { $btn.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold) } catch { }
-    }
+    $f = Get-FitButtonFont $btn.Text $btn.Width
+    if ($null -ne $f) { $btn.Font = $f }
 }
 
 $btnClick = Create-ActionButton "KLIK SAYA!" 400 70 200 100 $ColorAccent
