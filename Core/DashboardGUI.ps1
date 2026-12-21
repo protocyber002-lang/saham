@@ -4800,10 +4800,12 @@ function Get-HistoryFor($s) {
         try {
             $rows = Get-StockHistoryDB -Ticker $tk -Limit 1000
             if ($null -ne $rows -and @($rows).Count -gt 0) {
-                $pts = @()
+                # List+Add: $array += itu O(n^2) di PS 5.1 - 1000 titik x 31 ticker per tick = ±60 detik
+                $ptsList = New-Object System.Collections.Generic.List[object]
                 foreach ($r in @($rows)) {
-                    $pts += [PSCustomObject]@{ Time = [string]$r.Time; O = [double]$r.O; H = [double]$r.H; L = [double]$r.L; C = [double]$r.C; Price = [double]$r.Price }
+                    $ptsList.Add([PSCustomObject]@{ Time = [string]$r.Time; O = [double]$r.O; H = [double]$r.H; L = [double]$r.L; C = [double]$r.C; Price = [double]$r.Price })
                 }
+                $pts = $ptsList.ToArray()
             }
         } catch { $pts = $null }
         if ($null -eq $pts) {
