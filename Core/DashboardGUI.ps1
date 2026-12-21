@@ -1933,7 +1933,7 @@ $btnGoodsToko = Create-ActionButton "3. Toko Bangunan" 10 130 180 50 $ColorAccen
 $btnGoodsPabrik = Create-ActionButton "4. Pabrik" 10 190 180 50 $ColorAccent
 $btnGoodsTambang = Create-ActionButton "5. Tambang" 10 250 180 50 $ColorAccent
 $lblGoodsSoon = New-Object System.Windows.Forms.Label
-$lblGoodsSoon.Text = "Coming soon: toko bangunan, pabrik, dan tambang akan dibuka bertahap."
+$lblGoodsSoon.Text = "Buka usaha: biaya cash sesuai konfigurasi, maks 1 per jenis. Rantai pasok menyusul."
 $lblGoodsSoon.Font = New-Object System.Drawing.Font("Segoe UI", 8)
 $lblGoodsSoon.ForeColor = [System.Drawing.Color]::Gray
 $lblGoodsSoon.Location = New-Object System.Drawing.Point(10, 315)
@@ -1952,37 +1952,128 @@ $panelGoodsContent.Dock = [System.Windows.Forms.DockStyle]::Fill
 $panelGoodsContent.BackColor = $ColorPanel
 $splitGoods.Panel2.Controls.Add($panelGoodsContent)
 
-# Placeholder coming soon (toko bangunan / pabrik / tambang)
-$panelGoodsSoon = New-Object System.Windows.Forms.Panel
-$panelGoodsSoon.Dock = [System.Windows.Forms.DockStyle]::Fill
-$panelGoodsSoon.Visible = $false
-$panelGoodsContent.Controls.Add($panelGoodsSoon)
+# Panel BUKA USAHA (urutan 2): toko bangunan / pabrik / tambang milik profil
+$panelGoodsOpen = New-Object System.Windows.Forms.Panel
+$panelGoodsOpen.Dock = [System.Windows.Forms.DockStyle]::Fill
+$panelGoodsOpen.Visible = $false
+$panelGoodsContent.Controls.Add($panelGoodsOpen)
 
-$lblGoodsSoonTitle = New-Object System.Windows.Forms.Label
-$lblGoodsSoonTitle.Text = "Coming Soon"
-$lblGoodsSoonTitle.Font = New-Object System.Drawing.Font("Segoe UI", 16, [System.Drawing.FontStyle]::Bold)
-$lblGoodsSoonTitle.ForeColor = [System.Drawing.Color]::Gray
-$lblGoodsSoonTitle.Location = New-Object System.Drawing.Point(20, 30)
-$lblGoodsSoonTitle.AutoSize = $true
-$panelGoodsSoon.Controls.Add($lblGoodsSoonTitle)
+$lblGoodsOpenTitle = New-Object System.Windows.Forms.Label
+$lblGoodsOpenTitle.Text = "Buka Usaha"
+$lblGoodsOpenTitle.Font = New-Object System.Drawing.Font("Segoe UI", 16, [System.Drawing.FontStyle]::Bold)
+$lblGoodsOpenTitle.ForeColor = $ColorSuccess
+$lblGoodsOpenTitle.Location = New-Object System.Drawing.Point(20, 30)
+$lblGoodsOpenTitle.AutoSize = $true
+$panelGoodsOpen.Controls.Add($lblGoodsOpenTitle)
 
-$lblGoodsSoonBody = New-Object System.Windows.Forms.Label
-$lblGoodsSoonBody.Text = "Fitur ini belum dibuka. Rencana: dibuka oleh profil dan NPC, kena biaya cash (ada di konfigurasi), dan bisa menaikkan harga saham IPO."
-$lblGoodsSoonBody.Font = New-Object System.Drawing.Font("Segoe UI", 10)
-$lblGoodsSoonBody.ForeColor = [System.Drawing.Color]::Gray
-$lblGoodsSoonBody.Location = New-Object System.Drawing.Point(20, 100)
-$lblGoodsSoonBody.AutoSize = $false
-$lblGoodsSoonBody.Size = New-Object System.Drawing.Size(600, 80)
-$panelGoodsSoon.Controls.Add($lblGoodsSoonBody)
+$lblGoodsOpenInfo = New-Object System.Windows.Forms.Label
+$lblGoodsOpenInfo.Text = ""
+$lblGoodsOpenInfo.Font = New-Object System.Drawing.Font("Segoe UI", 10)
+$lblGoodsOpenInfo.Location = New-Object System.Drawing.Point(20, 100)
+$lblGoodsOpenInfo.AutoSize = $false
+$lblGoodsOpenInfo.Size = New-Object System.Drawing.Size(600, 60)
+$panelGoodsOpen.Controls.Add($lblGoodsOpenInfo)
 
-# Tampilkan satu panel barang & jasa; catat pilihan terakhir
-$Global:GoodsPanelLast = $null
+$lblGoodsOpenOwned = New-Object System.Windows.Forms.Label
+$lblGoodsOpenOwned.Text = ""
+$lblGoodsOpenOwned.Font = New-Object System.Drawing.Font("Segoe UI", 10)
+$lblGoodsOpenOwned.ForeColor = [System.Drawing.Color]::Gray
+$lblGoodsOpenOwned.Location = New-Object System.Drawing.Point(20, 170)
+$lblGoodsOpenOwned.AutoSize = $false
+$lblGoodsOpenOwned.Size = New-Object System.Drawing.Size(600, 120)
+$panelGoodsOpen.Controls.Add($lblGoodsOpenOwned)
+
+$btnGoodsOpen = Create-ActionButton "Buka Usaha" 20 300 180 40 $ColorSuccess
+$panelGoodsOpen.Controls.Add($btnGoodsOpen)
+
+$Global:GoodsOpenJenis = ""
 function Show-GoodsPanel($panel) {
     $panelBuild.Visible = $false
     $panelMarket.Visible = $false
-    $panelGoodsSoon.Visible = $false
+    $panelGoodsOpen.Visible = $false
     $panel.Visible = $true
     $Global:GoodsPanelLast = $panel
+}
+
+# --- Data usaha per-profil: disimpan di GameState.Meta (ikut save profil + cermin SQLite) ---
+function Get-GoodsBusinesses {
+    $raw = Get-MetaValue "GoodsBusinesses"
+    if ($null -eq $raw -or [string]::IsNullOrWhiteSpace([string]$raw)) { return @() }
+    try {
+        $parsed = ConvertFrom-JsonCompat ([string]$raw)
+        return @($parsed)
+    } catch { return @() }
+}
+
+function Set-GoodsBusinesses($list) {
+    try { Set-MetaValue "GoodsBusinesses" (ConvertTo-JsonCompat @($list)) } catch { }
+}
+
+function Get-GoodsJenisLabel([string]$jenis) {
+    if ($jenis -eq "TOKO") { return "Toko Bangunan" }
+    if ($jenis -eq "PABRIK") { return "Pabrik" }
+    if ($jenis -eq "TAMBANG") { return "Tambang" }
+    return $jenis
+}
+
+function Get-GoodsBiayaBuka([string]$jenis) {
+    return (Get-Cfg ("Goods_" + $jenis + "BiayaBuka") 1000000.0)
+}
+
+# Isi panel Buka Usaha utk satu jenis usaha
+function Set-GoodsOpenUi([string]$jenis) {
+    $Global:GoodsOpenJenis = $jenis
+    $lbl = Get-GoodsJenisLabel $jenis
+    $biaya = Get-GoodsBiayaBuka $jenis
+    $cash = 0.0
+    try { $cash = [double]$Global:GameState.Player.Money } catch { }
+    $lblGoodsOpenTitle.Text = ("Buka Usaha - " + $lbl)
+    $lblGoodsOpenInfo.Text = ("Biaya buka : Rp {0:N0}`nCash Anda : Rp {1:N0}`nMaksimal 1 usaha per jenis per profil. Biaya diatur di konfigurasi (Goods_{2}BiayaBuka)." -f $biaya, $cash, $jenis)
+    $owned = @(Get-GoodsBusinesses | Where-Object { [string]$_.Jenis -eq $jenis })
+    if ($owned.Count -gt 0) {
+        $names = @()
+        foreach ($b in $owned) { $names += [string]$b.Nama }
+        $lblGoodsOpenOwned.Text = ("Usaha Anda (" + $lbl + "): " + ($names -join ", "))
+        $btnGoodsOpen.Enabled = $false
+    } else {
+        $lblGoodsOpenOwned.Text = ("Usaha Anda (" + $lbl + "): belum ada")
+        $btnGoodsOpen.Enabled = ($cash -ge $biaya)
+    }
+}
+
+# Buka usaha baru: bayar biaya cash (config), simpan ke profil, umumkan
+function Open-GoodsBusiness {
+    $jenis = [string]$Global:GoodsOpenJenis
+    if ([string]::IsNullOrWhiteSpace($jenis)) { return }
+    if (-not ($jenis -eq "TOKO" -or $jenis -eq "PABRIK" -or $jenis -eq "TAMBANG")) { return }
+    $lbl = Get-GoodsJenisLabel $jenis
+    $owned = @(Get-GoodsBusinesses | Where-Object { [string]$_.Jenis -eq $jenis })
+    if ($owned.Count -gt 0) {
+        [System.Windows.Forms.MessageBox]::Show(("Anda sudah memiliki " + $lbl + " - maksimal 1 per jenis.")) | Out-Null
+        return
+    }
+    $biaya = Get-GoodsBiayaBuka $jenis
+    $cash = 0.0
+    try { $cash = [double]$Global:GameState.Player.Money } catch { }
+    if ($cash -lt $biaya) {
+        [System.Windows.Forms.MessageBox]::Show(("Cash kurang. Butuh Rp {0:N0}, cash Anda Rp {1:N0}." -f $biaya, $cash)) | Out-Null
+        return
+    }
+    $conf = [System.Windows.Forms.MessageBox]::Show(("Buka " + $lbl + " dengan biaya Rp {0:N0}?" -f $biaya), "Konfirmasi Buka Usaha", [System.Windows.Forms.MessageBoxButtons]::YesNo)
+    if ($conf -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+    $list = @(Get-GoodsBusinesses)
+    $no = $list.Count + 1
+    $nama = ("{0} {1} #{2}" -f $lbl, $Global:ActiveProfileName, $no)
+    $entry = [pscustomobject]@{ Jenis = $jenis; Nama = $nama; OpenedAt = [DateTime]::UtcNow.ToString("o") }
+    $newList = @()
+    foreach ($b in $list) { $newList += $b }
+    $newList += $entry
+    Set-GoodsBusinesses $newList
+    Add-PlayerMoney (-$biaya) "BukaUsaha" ("buka " + $jenis + " - " + $nama)
+    Save-GameData
+    try { Add-SeAnnouncement ("Profil {0} membuka usaha {1} ({2}) - biaya Rp {3:N0}" -f $Global:ActiveProfileName, $lbl, $nama, $biaya) } catch { }
+    Set-GoodsOpenUi $jenis
+    try { Update-WorkStatsUI } catch { }
 }
 
 # --- PANEL KIRI: MENU ---
@@ -3016,9 +3107,10 @@ $btnMenuContract.Add_Click({ Show-WorkPanel $panelContract; Update-ContractsUI }
 $btnMenuWorker.Add_Click({ Show-WorkPanel $panelWorker; Update-WorkerUI })
 $btnGoodsMarket.Add_Click({ Show-GoodsPanel $panelMarket; Update-MarketUI })
 $btnGoodsBuild.Add_Click({ Show-GoodsPanel $panelBuild; Update-BuildUI })
-$btnGoodsToko.Add_Click({ $lblGoodsSoonTitle.Text = "Toko Bangunan - Coming Soon"; Show-GoodsPanel $panelGoodsSoon })
-$btnGoodsPabrik.Add_Click({ $lblGoodsSoonTitle.Text = "Pabrik - Coming Soon"; Show-GoodsPanel $panelGoodsSoon })
-$btnGoodsTambang.Add_Click({ $lblGoodsSoonTitle.Text = "Tambang - Coming Soon"; Show-GoodsPanel $panelGoodsSoon })
+$btnGoodsToko.Add_Click({ Show-GoodsPanel $panelGoodsOpen; Set-GoodsOpenUi "TOKO" })
+$btnGoodsPabrik.Add_Click({ Show-GoodsPanel $panelGoodsOpen; Set-GoodsOpenUi "PABRIK" })
+$btnGoodsTambang.Add_Click({ Show-GoodsPanel $panelGoodsOpen; Set-GoodsOpenUi "TAMBANG" })
+$btnGoodsOpen.Add_Click({ Open-GoodsBusiness })
 # Buka tab Barang & Jasa -> tampilkan panel terakhir (default: Pasar Rumah)
 $tabGoods.Add_Enter({
     if ($null -ne $Global:GoodsPanelLast) { Show-GoodsPanel $Global:GoodsPanelLast }
