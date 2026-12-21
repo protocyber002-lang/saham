@@ -1893,6 +1893,86 @@ $splitWork.Panel1MinSize = 200
 $splitWork.Panel2MinSize = 500
 $tabWork.Controls.Add($splitWork)
 
+# ===== TAB PASAR BARANG & JASA: pasar rumah + developer bangunan pindah ke sini =====
+$tabGoods = New-Object System.Windows.Forms.TabPage
+$tabGoods.Text = "  Pasar Barang & Jasa  "
+$tabGoods.BackColor = $ColorPanel
+$tabControl.TabPages.Add($tabGoods)
+
+$splitGoods = New-Object System.Windows.Forms.SplitContainer
+$splitGoods.Dock = [System.Windows.Forms.DockStyle]::Fill
+$splitGoods.Height = 600
+$splitGoods.SplitterDistance = 200
+$splitGoods.IsSplitterFixed = $true
+$splitGoods.FixedPanel = [System.Windows.Forms.FixedPanel]::Panel1
+$splitGoods.Panel1MinSize = 200
+$splitGoods.Panel2MinSize = 500
+$tabGoods.Controls.Add($splitGoods)
+
+# --- PANEL KIRI: MENU BARANG & JASA ---
+$panelGoodsMenu = New-Object System.Windows.Forms.Panel
+$panelGoodsMenu.Dock = [System.Windows.Forms.DockStyle]::Fill
+$panelGoodsMenu.BackColor = $ColorBg
+$splitGoods.Panel1.Controls.Add($panelGoodsMenu)
+
+$btnGoodsMarket = Create-ActionButton "1. Pasar Rumah" 10 10 180 50 $ColorSuccess
+$btnGoodsBuild = Create-ActionButton "2. Developer Bangunan" 10 70 180 50 $ColorAccent
+$btnGoodsToko = Create-ActionButton "3. Toko Bangunan" 10 130 180 50 $ColorAccent
+$btnGoodsPabrik = Create-ActionButton "4. Pabrik" 10 190 180 50 $ColorAccent
+$btnGoodsTambang = Create-ActionButton "5. Tambang" 10 250 180 50 $ColorAccent
+$lblGoodsSoon = New-Object System.Windows.Forms.Label
+$lblGoodsSoon.Text = "Coming soon: toko bangunan, pabrik, dan tambang akan dibuka bertahap."
+$lblGoodsSoon.Font = New-Object System.Drawing.Font("Segoe UI", 8)
+$lblGoodsSoon.ForeColor = [System.Drawing.Color]::Gray
+$lblGoodsSoon.Location = New-Object System.Drawing.Point(10, 315)
+$lblGoodsSoon.AutoSize = $false
+$lblGoodsSoon.Size = New-Object System.Drawing.Size(180, 90)
+$panelGoodsMenu.Controls.Add($lblGoodsSoon)
+$panelGoodsMenu.Controls.Add($btnGoodsMarket)
+$panelGoodsMenu.Controls.Add($btnGoodsBuild)
+$panelGoodsMenu.Controls.Add($btnGoodsToko)
+$panelGoodsMenu.Controls.Add($btnGoodsPabrik)
+$panelGoodsMenu.Controls.Add($btnGoodsTambang)
+
+# --- PANEL KANAN: KONTEN BARANG & JASA ---
+$panelGoodsContent = New-Object System.Windows.Forms.Panel
+$panelGoodsContent.Dock = [System.Windows.Forms.DockStyle]::Fill
+$panelGoodsContent.BackColor = $ColorPanel
+$splitGoods.Panel2.Controls.Add($panelGoodsContent)
+
+# Placeholder coming soon (toko bangunan / pabrik / tambang)
+$panelGoodsSoon = New-Object System.Windows.Forms.Panel
+$panelGoodsSoon.Dock = [System.Windows.Forms.DockStyle]::Fill
+$panelGoodsSoon.Visible = $false
+$panelGoodsContent.Controls.Add($panelGoodsSoon)
+
+$lblGoodsSoonTitle = New-Object System.Windows.Forms.Label
+$lblGoodsSoonTitle.Text = "Coming Soon"
+$lblGoodsSoonTitle.Font = New-Object System.Drawing.Font("Segoe UI", 16, [System.Drawing.FontStyle]::Bold)
+$lblGoodsSoonTitle.ForeColor = [System.Drawing.Color]::Gray
+$lblGoodsSoonTitle.Location = New-Object System.Drawing.Point(20, 30)
+$lblGoodsSoonTitle.AutoSize = $true
+$panelGoodsSoon.Controls.Add($lblGoodsSoonTitle)
+
+$lblGoodsSoonBody = New-Object System.Windows.Forms.Label
+$lblGoodsSoonBody.Text = "Fitur ini belum dibuka. Rencana: dibuka oleh profil dan NPC, kena biaya cash (ada di konfigurasi), dan bisa menaikkan harga saham IPO."
+$lblGoodsSoonBody.Font = New-Object System.Drawing.Font("Segoe UI", 10)
+$lblGoodsSoonBody.ForeColor = [System.Drawing.Color]::Gray
+$lblGoodsSoonBody.Location = New-Object System.Drawing.Point(20, 100)
+$lblGoodsSoonBody.AutoSize = $false
+$lblGoodsSoonBody.Size = New-Object System.Drawing.Size(600, 80)
+$panelGoodsSoon.Controls.Add($lblGoodsSoonBody)
+
+# Tampilkan satu panel barang & jasa; catat pilihan terakhir
+$Global:GoodsPanelLast = $null
+function Show-GoodsPanel($panel) {
+    $panelBuild.Visible = $false
+    $panelMarket.Visible = $false
+    $panelGoodsSoon.Visible = $false
+    $panel.Visible = $true
+    $Global:GoodsPanelLast = $panel
+}
+
 # --- PANEL KIRI: MENU ---
 $panelMenu = New-Object System.Windows.Forms.Panel
 $panelMenu.Dock = [System.Windows.Forms.DockStyle]::Fill
@@ -1902,24 +1982,20 @@ $splitWork.Panel1.Controls.Add($panelMenu)
 $btnMenuStat = Create-ActionButton "0. Statistik Kerja" 10 10 180 50 $ColorSuccess
 $btnMenuMath = Create-ActionButton "1. Matematika" 10 70 180 50 $ColorAccent
 $btnMenuType = Create-ActionButton "2. Ketik Ulang" 10 130 180 50 $ColorAccent
-$btnMenuBuild = Create-ActionButton "3. Developer Bangunan" 10 190 180 50 $ColorAccent
-$btnMenuContract = Create-ActionButton "4. Kontrak Harian" 10 255 180 50 $ColorAccent
-$btnMenuWorker = Create-ActionButton "5. Pekerja" 10 315 180 50 $ColorAccent
-$btnMenuMarket = Create-ActionButton "6. Pasar Rumah" 10 375 180 50 $ColorSuccess
+$btnMenuContract = Create-ActionButton "3. Kontrak Harian" 10 190 180 50 $ColorAccent
+$btnMenuWorker = Create-ActionButton "4. Pekerja" 10 250 180 50 $ColorAccent
 $lblMenuCash = New-Object System.Windows.Forms.Label
 $lblMenuCash.Text = "Cash: Rp 0"
 $lblMenuCash.Font = New-Object System.Drawing.Font("Segoe UI", 10, [System.Drawing.FontStyle]::Bold)
 $lblMenuCash.ForeColor = $ColorSuccess
-$lblMenuCash.Location = New-Object System.Drawing.Point(10, 435)
+$lblMenuCash.Location = New-Object System.Drawing.Point(10, 310)
 $lblMenuCash.AutoSize = $true
 $panelMenu.Controls.Add($lblMenuCash)
 $panelMenu.Controls.Add($btnMenuStat)
 $panelMenu.Controls.Add($btnMenuMath)
 $panelMenu.Controls.Add($btnMenuType)
-$panelMenu.Controls.Add($btnMenuBuild)
 $panelMenu.Controls.Add($btnMenuContract)
 $panelMenu.Controls.Add($btnMenuWorker)
-$panelMenu.Controls.Add($btnMenuMarket)
 
 # --- PANEL KANAN: KONTEN ---
 $panelContent = New-Object System.Windows.Forms.Panel
@@ -2054,7 +2130,7 @@ $btnWorkerHire = Create-ActionButton "Rekrut Pekerja" 20 140 260 45 $ColorAccent
 $panelWorker.Controls.Add($btnWorkerHire)
 
 $lblWorkerNote = New-Object System.Windows.Forms.Label
-$lblWorkerNote.Text = "Pekerja dibayar saat direkrut (upah tenaganya). Tugaskan lewat tab '3. Developer Bangunan': pekerja siap membangun rumah; tiap level +kecepatan bangun."
+$lblWorkerNote.Text = "Pekerja dibayar saat direkrut (upah tenaganya). Tugaskan lewat tab 'Pasar Barang & Jasa' -> '2. Developer Bangunan': pekerja siap membangun rumah; tiap level +kecepatan bangun."
 $lblWorkerNote.ForeColor = [System.Drawing.Color]::Gray
 $lblWorkerNote.Location = New-Object System.Drawing.Point(20, 200)
 $lblWorkerNote.AutoSize = $true
@@ -2199,7 +2275,8 @@ $panelType.Controls.Add($txtTypeLog)
 $panelBuild = New-Object System.Windows.Forms.Panel
 $panelBuild.Dock = [System.Windows.Forms.DockStyle]::Fill
 $panelBuild.Visible = $false
-$panelContent.Controls.Add($panelBuild)
+# Fase barang & jasa: panel pindah ke tab Pasar Barang & Jasa
+$panelGoodsContent.Controls.Add($panelBuild)
 
 $lblBuildInfo = New-Object System.Windows.Forms.Label
 $lblBuildInfo.Text = ("Harga jual: T21 Rp {0:N0} | T45 Rp {1:N0} | T90 Rp {2:N0} | T120 Rp {3:N0} | Markup +{4:N0}% | Pajak jual {5:N0}%`n" +
@@ -2399,7 +2476,8 @@ $panelBuild.Controls.Add($lblAuction)
 $panelMarket = New-Object System.Windows.Forms.Panel
 $panelMarket.Dock = [System.Windows.Forms.DockStyle]::Fill
 $panelMarket.Visible = $false
-$panelContent.Controls.Add($panelMarket)
+# Fase barang & jasa: panel pindah ke tab Pasar Barang & Jasa
+$panelGoodsContent.Controls.Add($panelMarket)
 
 $lblMarketTitle = New-Object System.Windows.Forms.Label
 $lblMarketTitle.Text = "Pasar Rumah"
@@ -2922,10 +3000,18 @@ function Update-WorkStatsUI {
 $btnMenuStat.Add_Click({ Show-WorkPanel $panelStat; Update-WorkStatsUI })
 $btnMenuMath.Add_Click({ Show-WorkPanel $panelMath; Start-MathSession; Generate-MathQuestion })
 $btnMenuType.Add_Click({ Show-WorkPanel $panelType; Start-TypeSession; Generate-TypeQuestion })
-$btnMenuBuild.Add_Click({ Show-WorkPanel $panelBuild; Update-BuildUI })
 $btnMenuContract.Add_Click({ Show-WorkPanel $panelContract; Update-ContractsUI })
 $btnMenuWorker.Add_Click({ Show-WorkPanel $panelWorker; Update-WorkerUI })
-$btnMenuMarket.Add_Click({ Show-WorkPanel $panelMarket; Update-MarketUI })
+$btnGoodsMarket.Add_Click({ Show-GoodsPanel $panelMarket; Update-MarketUI })
+$btnGoodsBuild.Add_Click({ Show-GoodsPanel $panelBuild; Update-BuildUI })
+$btnGoodsToko.Add_Click({ $lblGoodsSoonTitle.Text = "Toko Bangunan - Coming Soon"; Show-GoodsPanel $panelGoodsSoon })
+$btnGoodsPabrik.Add_Click({ $lblGoodsSoonTitle.Text = "Pabrik - Coming Soon"; Show-GoodsPanel $panelGoodsSoon })
+$btnGoodsTambang.Add_Click({ $lblGoodsSoonTitle.Text = "Tambang - Coming Soon"; Show-GoodsPanel $panelGoodsSoon })
+# Buka tab Barang & Jasa -> tampilkan panel terakhir (default: Pasar Rumah)
+$tabGoods.Add_Enter({
+    if ($null -ne $Global:GoodsPanelLast) { Show-GoodsPanel $Global:GoodsPanelLast }
+    else { Show-GoodsPanel $panelMarket }
+})
 $btnMarketBuy.Add_Click({ Buy-MarketHouse })
 $btnMarketWithdraw.Add_Click({
     if ($lvMarketList.SelectedItems.Count -eq 0) { return }
