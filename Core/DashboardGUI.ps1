@@ -1453,7 +1453,7 @@ function Invoke-SmartTrading([string]$ticker) {
     $port = $Global:GameState.Portfolio.$ticker
     $oldTotal = $port.AvgPrice * $port.Shares
     $port.Shares += $qty
-    $port.AvgPrice = ($oldTotal + $totalCost) / $port.Shares
+    $port.AvgPrice = ($oldTotal + ([double]$stock.Price * $qty)) / $port.Shares
     Set-FlagValue ("PremST_" + $ticker) "Pending"
     Set-FlagValue ("PremSTBuy_" + $ticker) ([double]$stock.Price)
     Set-FlagValue ("PremSTPeak_" + $ticker) ([double]$stock.Price)
