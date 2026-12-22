@@ -1470,8 +1470,8 @@ function Invoke-SmartTrading([string]$ticker) {
 
 function Update-SmartTrading($stocks) {
     if ($null -eq $Global:GameState) { return }
-    $riseTrig = [double](Get-Cfg 'SmartTradingRiseTrigger' 5.0)
-    $dropTrig = [double](Get-Cfg 'SmartTradingDropTrigger' 5.0)
+    $riseTrig = [double](Get-Cfg 'SmartTradingRiseTrigger' 1.0)
+    $dropTrig = [double](Get-Cfg 'SmartTradingDropTrigger' 1.0)
     foreach ($s in @($stocks)) {
         $tk = [string]$s.Ticker
         $status = Get-FlagValue ("PremST_" + $tk) $null
@@ -1495,8 +1495,8 @@ function Update-SmartTrading($stocks) {
                 Set-FlagValue ("PremSTPeak_" + $tk) $null
                 $prevTk = $Global:SelectedTicker
                 $Global:SelectedTicker = $tk
-                try { Do-Sell 1 } finally { $Global:SelectedTicker = $prevTk }
-                [System.Windows.Forms.MessageBox]::Show("Smart Trading ${tk}: grafik turun Rp $dropTrig dari puncak -> 1 lembar dijual.")
+                try { Do-Sell 0 } finally { $Global:SelectedTicker = $prevTk }
+                [System.Windows.Forms.MessageBox]::Show("Smart Trading ${tk}: grafik turun Rp $dropTrig dari puncak -> semua lembar dijual.")
             }
         }
     }
