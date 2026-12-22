@@ -286,6 +286,7 @@ function Show-PrefStockDialog {
     $lst.Font = New-Object System.Drawing.Font("Segoe UI", 10)
     [void]$lst.Items.Add("Grafik Kartu Saham")
     [void]$lst.Items.Add("Grafik Besar")
+    [void]$lst.Items.Add("Smart Trading")
     $dlg.Controls.Add($lst)
 
     # Panel kanan 1: mode grafik kartu
@@ -362,16 +363,62 @@ function Show-PrefStockDialog {
     $rbCandle.Font = New-Object System.Drawing.Font("Segoe UI", 9.5)
     $pnlChart.Controls.Add($rbCandle)
 
+    # Panel kanan 3: Smart Trading
+    $pnlSmart = New-Object System.Windows.Forms.Panel
+    $pnlSmart.Location = New-Object System.Drawing.Point(190, 10)
+    $pnlSmart.Size = New-Object System.Drawing.Size(330, 170)
+    $pnlSmart.Visible = $false
+    $dlg.Controls.Add($pnlSmart)
+
+    $lblSmartPrice = New-Object System.Windows.Forms.Label
+    $lblSmartPrice.Text = "Harga per 1 lembar (Rp):"
+    $lblSmartPrice.Location = New-Object System.Drawing.Point(10, 15)
+    $lblSmartPrice.AutoSize = $true
+    $pnlSmart.Controls.Add($lblSmartPrice)
+
+    $txtSmartPrice = New-Object System.Windows.Forms.TextBox
+    $txtSmartPrice.Location = New-Object System.Drawing.Point(160, 12)
+    $txtSmartPrice.Size = New-Object System.Drawing.Size(100, 23)
+    $pnlSmart.Controls.Add($txtSmartPrice)
+
+    $lblSmartQty = New-Object System.Windows.Forms.Label
+    $lblSmartQty.Text = "Default smart buy (lembar):"
+    $lblSmartQty.Location = New-Object System.Drawing.Point(10, 50)
+    $lblSmartQty.AutoSize = $true
+    $pnlSmart.Controls.Add($lblSmartQty)
+
+    $cboSmartQty = New-Object System.Windows.Forms.ComboBox
+    $cboSmartQty.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
+    foreach ($q in @(10, 100, 200, 400)) { [void]$cboSmartQty.Items.Add([string]$q) }
+    $cboSmartQty.Location = New-Object System.Drawing.Point(160, 47)
+    $cboSmartQty.Size = New-Object System.Drawing.Size(100, 24)
+    $pnlSmart.Controls.Add($cboSmartQty)
+
+    $lblSmartNote = New-Object System.Windows.Forms.Label
+    $lblSmartNote.Text = "tambah 1 lembar -> rumus = harga + 5000"
+    $lblSmartNote.Location = New-Object System.Drawing.Point(10, 85)
+    $lblSmartNote.AutoSize = $true
+    $lblSmartNote.ForeColor = [System.Drawing.Color]::Gray
+    $pnlSmart.Controls.Add($lblSmartNote)
+
     # Isi awal dari preferensi tersimpan (per-profil)
     $curCard = Get-PrefCardGraph
     if ($curCard -eq "manual") { $rbManual.Checked = $true } elseif ($curCard -eq "off") { $rbOff.Checked = $true } elseif ($curCard -eq "auto") { $rbAuto.Checked = $true } else { $rbLive.Checked = $true }
     $txtAutoSec.Text = [string](Get-PrefCardAutoSec)
     if ((Get-PrefChartStyle) -eq "candle") { $rbCandle.Checked = $true } else { $rbLine.Checked = $true }
+    $smartPrice = Get-MetaValue 'SmartTradingPrice'
+    if ($null -eq $smartPrice) { $smartPrice = 50000.0 }
+    $txtSmartPrice.Text = [string][double]$smartPrice
+    $smartQty = Get-MetaValue 'SmartTradingDefaultQty'
+    if ($null -eq $smartQty) { $smartQty = 100 }
+    $cboSmartQty.SelectedItem = [string][int]$smartQty
+    if ($null -eq $cboSmartQty.SelectedItem) { $cboSmartQty.SelectedIndex = 1 }
 
     $lst.Add_SelectedIndexChanged({
         try {
-            if ($lst.SelectedIndex -eq 0) { $pnlCard.Visible = $true; $pnlChart.Visible = $false }
-            else { $pnlCard.Visible = $false; $pnlChart.Visible = $true }
+            $pnlCard.Visible = ($lst.SelectedIndex -eq 0)
+            $pnlChart.Visible = ($lst.SelectedIndex -eq 1)
+            $pnlSmart.Visible = ($lst.SelectedIndex -eq 2)
         } catch { }
     })
     $lst.SelectedIndex = 0
@@ -395,6 +442,14 @@ function Show-PrefStockDialog {
             if ($rbCandle.Checked) { $style = "candle" }
             Set-MetaValue "PrefCardGraph" $mode
             Set-MetaValue "PrefChartStyle" $style
+            $sp = 50000.0
+            try { $sp = [double]$txtSmartPrice.Text.Trim() } catch { }
+            if ($sp -le 0) { $sp = 50000.0 }
+            Set-MetaValue 'SmartTradingPrice' $sp
+            $sq = 100
+            try { $sq = [int]$cboSmartQty.SelectedItem } catch { }
+            if ($sq -le 0) { $sq = 100 }
+            Set-MetaValue 'SmartTradingDefaultQty' $sq
             if ($mode -eq "auto") {
                 $nSec = 10
                 try { $nSec = [int]$txtAutoSec.Text.Trim() } catch { $nSec = 10 }
@@ -1404,12 +1459,16 @@ function Invoke-SmartTrading([string]$ticker) {
         [System.Windows.Forms.MessageBox]::Show("Smart Trading sudah aktif untuk $ticker.")
         return
     }
-    $fee = [double](Get-Cfg 'SmartTradingPricePerShare' 50000.0)
-    if ((Get-PlayerMoney) -lt $fee) {
+    $harga = [double](Get-MetaValue 'SmartTradingPrice')
+    if ($null -eq $harga -or $harga -le 0) { $harga = 50000.0 }
+    $qty = [int](Get-MetaValue 'SmartTradingDefaultQty')
+    if ($null -eq $qty -or $qty -le 0) { $qty = 100 }
+    $totalCost = $harga + ($qty - 1) * 5000.0
+    if ((Get-PlayerMoney) -lt $totalCost) {
         [System.Windows.Forms.MessageBox]::Show("Cash tidak cukup untuk Smart Trading.")
         return
     }
-    Add-PlayerMoney (-$fee) "SmartTrading" ("smart trading $ticker - biaya fitur")
+    Add-PlayerMoney (-$totalCost) "SmartTrading" ("smart trading $ticker $qty lembar - total Rp $totalCost")
     if ($null -eq $Global:GameState.PSObject.Properties['Portfolio']) {
         $Global:GameState | Add-Member -MemberType NoteProperty -Name "Portfolio" -Value (New-Object PSObject)
     }
@@ -1418,8 +1477,8 @@ function Invoke-SmartTrading([string]$ticker) {
     }
     $port = $Global:GameState.Portfolio.$ticker
     $oldTotal = $port.AvgPrice * $port.Shares
-    $port.Shares += 1
-    $port.AvgPrice = ($oldTotal + [double]$stock.Price) / $port.Shares
+    $port.Shares += $qty
+    $port.AvgPrice = ($oldTotal + $totalCost) / $port.Shares
     Set-FlagValue ("PremST_" + $ticker) "Pending"
     Set-FlagValue ("PremSTBuy_" + $ticker) ([double]$stock.Price)
     Set-FlagValue ("PremSTPeak_" + $ticker) ([double]$stock.Price)
@@ -1431,7 +1490,7 @@ function Invoke-SmartTrading([string]$ticker) {
         Set-FlagValue 'SmartCooldownUntil' $until.ToString("o")
     }
     Update-AllUI
-    [System.Windows.Forms.MessageBox]::Show("Smart Trading aktif untuk $ticker (biaya fitur Rp $fee). Sisa penggunaan: $newUses.")
+    [System.Windows.Forms.MessageBox]::Show("Smart Trading aktif untuk $ticker ($qty lembar, total Rp $totalCost). Sisa penggunaan: $newUses.")
 }
 
 function Update-SmartTrading($stocks) {
