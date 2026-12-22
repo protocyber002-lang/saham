@@ -2753,7 +2753,7 @@ $btnGoodsPabrik = Create-ActionButton "4. Pabrik" 10 190 240 50 $ColorAccent
 $btnGoodsTambang = Create-ActionButton "5. Tambang" 10 250 240 50 $ColorAccent
 $btnGoodsWorker = Create-ActionButton "6. Pekerja" 10 310 240 50 $ColorAccent
 $lblGoodsSoon = New-Object System.Windows.Forms.Label
-$lblGoodsSoon.Text = "Buka usaha: biaya cash sesuai konfigurasi, maks 1 per jenis. Rantai pasok menyusul."
+$lblGoodsSoon.Text = "Buka usaha: pilih produk; kode, tanggal, dan rantai pasok dicatat otomatis. Produksi/harga menyusul."
 $lblGoodsSoon.Font = New-Object System.Drawing.Font("Segoe UI", 8)
 $lblGoodsSoon.ForeColor = [System.Drawing.Color]::Gray
 $lblGoodsSoon.Location = New-Object System.Drawing.Point(10, 375)
@@ -2785,28 +2785,67 @@ $lblGoodsOpenTitle = New-Object System.Windows.Forms.Label
 $lblGoodsOpenTitle.Text = "Buka Usaha"
 $lblGoodsOpenTitle.Font = New-Object System.Drawing.Font("Segoe UI", 16, [System.Drawing.FontStyle]::Bold)
 $lblGoodsOpenTitle.ForeColor = $ColorSuccess
-$lblGoodsOpenTitle.Location = New-Object System.Drawing.Point(20, 30)
+$lblGoodsOpenTitle.Location = New-Object System.Drawing.Point(20, 20)
 $lblGoodsOpenTitle.AutoSize = $true
 $panelGoodsOpen.Controls.Add($lblGoodsOpenTitle)
+
+$lblGoodsOpenDate = New-Object System.Windows.Forms.Label
+$lblGoodsOpenDate.Text = "Tanggal buka: -"
+$lblGoodsOpenDate.Font = New-Object System.Drawing.Font("Segoe UI", 10)
+$lblGoodsOpenDate.ForeColor = $ColorText
+$lblGoodsOpenDate.Location = New-Object System.Drawing.Point(20, 58)
+$lblGoodsOpenDate.AutoSize = $true
+$panelGoodsOpen.Controls.Add($lblGoodsOpenDate)
+
+$lblGoodsOpenCode = New-Object System.Windows.Forms.Label
+$lblGoodsOpenCode.Text = "Kode badan usaha: -"
+$lblGoodsOpenCode.Font = New-Object System.Drawing.Font("Segoe UI", 10)
+$lblGoodsOpenCode.ForeColor = $ColorText
+$lblGoodsOpenCode.Location = New-Object System.Drawing.Point(20, 82)
+$lblGoodsOpenCode.AutoSize = $true
+$panelGoodsOpen.Controls.Add($lblGoodsOpenCode)
 
 $lblGoodsOpenInfo = New-Object System.Windows.Forms.Label
 $lblGoodsOpenInfo.Text = ""
 $lblGoodsOpenInfo.Font = New-Object System.Drawing.Font("Segoe UI", 10)
-$lblGoodsOpenInfo.Location = New-Object System.Drawing.Point(20, 100)
+$lblGoodsOpenInfo.Location = New-Object System.Drawing.Point(20, 110)
 $lblGoodsOpenInfo.AutoSize = $false
 $lblGoodsOpenInfo.Size = New-Object System.Drawing.Size(600, 60)
 $panelGoodsOpen.Controls.Add($lblGoodsOpenInfo)
+
+$lblGoodsProduct = New-Object System.Windows.Forms.Label
+$lblGoodsProduct.Text = "Pilih produk:"
+$lblGoodsProduct.Font = New-Object System.Drawing.Font("Segoe UI", 10)
+$lblGoodsProduct.ForeColor = $ColorText
+$lblGoodsProduct.Location = New-Object System.Drawing.Point(20, 180)
+$lblGoodsProduct.AutoSize = $true
+$panelGoodsOpen.Controls.Add($lblGoodsProduct)
+
+$cboGoodsProduct = New-Object System.Windows.Forms.ComboBox
+$cboGoodsProduct.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
+$cboGoodsProduct.Location = New-Object System.Drawing.Point(100, 176)
+$cboGoodsProduct.Size = New-Object System.Drawing.Size(500, 24)
+$panelGoodsOpen.Controls.Add($cboGoodsProduct)
+
+$lblGoodsChain = New-Object System.Windows.Forms.Label
+$lblGoodsChain.Text = "Rantai pasok: -"
+$lblGoodsChain.Font = New-Object System.Drawing.Font("Segoe UI", 9)
+$lblGoodsChain.ForeColor = $ColorAccent
+$lblGoodsChain.Location = New-Object System.Drawing.Point(20, 215)
+$lblGoodsChain.AutoSize = $false
+$lblGoodsChain.Size = New-Object System.Drawing.Size(600, 55)
+$panelGoodsOpen.Controls.Add($lblGoodsChain)
 
 $lblGoodsOpenOwned = New-Object System.Windows.Forms.Label
 $lblGoodsOpenOwned.Text = ""
 $lblGoodsOpenOwned.Font = New-Object System.Drawing.Font("Segoe UI", 10)
 $lblGoodsOpenOwned.ForeColor = [System.Drawing.Color]::Gray
-$lblGoodsOpenOwned.Location = New-Object System.Drawing.Point(20, 170)
+$lblGoodsOpenOwned.Location = New-Object System.Drawing.Point(20, 285)
 $lblGoodsOpenOwned.AutoSize = $false
-$lblGoodsOpenOwned.Size = New-Object System.Drawing.Size(600, 120)
+$lblGoodsOpenOwned.Size = New-Object System.Drawing.Size(600, 60)
 $panelGoodsOpen.Controls.Add($lblGoodsOpenOwned)
 
-$btnGoodsOpen = Create-ActionButton "Buka Usaha" 20 300 180 40 $ColorSuccess
+$btnGoodsOpen = Create-ActionButton "Buka Usaha" 20 370 180 40 $ColorSuccess
 $panelGoodsOpen.Controls.Add($btnGoodsOpen)
 
 $Global:GoodsOpenJenis = ""
@@ -2844,6 +2883,69 @@ function Get-GoodsBiayaBuka([string]$jenis) {
     return (Get-Cfg ("Goods_" + $jenis + "BiayaBuka") 1000000.0)
 }
 
+function Get-GoodsProductOptions([string]$jenis) {
+    if ($jenis -eq 'TAMBANG') { return @('Pasir', 'Besi Diameter 8 mm', 'Besi Diameter 10 mm', 'Besi Diameter 12 mm') }
+    if ($jenis -eq 'PABRIK') { return @('Hebel', 'Semen', 'Rangka Baja') }
+    if ($jenis -eq 'TOKO') { return @('Hebel', 'Semen', 'Besi Diameter 8 mm', 'Besi Diameter 10 mm', 'Besi Diameter 12 mm', 'Pasir', 'Rangka Baja') }
+    return @()
+}
+
+function Get-GoodsProductSource([string]$produk) {
+    if ([string]::IsNullOrWhiteSpace($produk)) { return 'PABRIK' }
+    if ($produk -eq 'Pasir') { return 'TAMBANG' }
+    if ($produk.StartsWith('Besi Diameter')) { return 'TAMBANG' }
+    return 'PABRIK'
+}
+
+function Get-GoodsSupplyChain([string]$jenis,[string]$produk) {
+    if ([string]::IsNullOrWhiteSpace($produk)) { return '' }
+    $source = $jenis
+    if ($jenis -eq 'TOKO') { $source = Get-GoodsProductSource $produk }
+    $sourceLabel = 'Pabrik'
+    if ($source -eq 'TAMBANG') { $sourceLabel = 'Tambang' }
+    return ($sourceLabel + ' ' + $produk + ' -> Toko Bangunan -> Developer Bangunan')
+}
+
+function Get-GoodsBusinessCode([string]$jenis,[string]$profile,[int]$sequence,[DateTime]$openedAt) {
+    $safeProfile = $profile -replace '[^A-Za-z0-9]', ''
+    $safeProfile = $safeProfile.ToUpper()
+    if ($safeProfile -eq '') { $safeProfile = 'PROFIL' }
+    $stamp = $openedAt.ToString('yyyyMMddHHmmss')
+    return ('BU-{0}-{1}-{2}-{3}' -f $jenis, $stamp, $safeProfile, $sequence)
+}
+
+function Get-GoodsBusinessDateText($entry) {
+    $opened = [string](Get-EntryField $entry 'OpenedAt')
+    if ([string]::IsNullOrWhiteSpace($opened)) { return '-' }
+    try {
+        $dt = [DateTime]::Parse($opened, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind)
+        return $dt.ToLocalTime().ToString('dd/MM/yyyy HH:mm')
+    } catch { return $opened }
+}
+
+function Set-GoodsProductOptions([string]$jenis,[string]$selectedProduct = '') {
+    $cboGoodsProduct.Items.Clear()
+    foreach ($p in @(Get-GoodsProductOptions $jenis)) { [void]$cboGoodsProduct.Items.Add($p) }
+    $cboGoodsProduct.SelectedIndex = -1
+    try { if ($selectedProduct -ne '') { $cboGoodsProduct.SelectedItem = $selectedProduct } } catch { }
+}
+
+function Update-GoodsOpenButton {
+    $jenis = [string]$Global:GoodsOpenJenis
+    $owned = @(Get-GoodsBusinesses | Where-Object { [string]$_.Jenis -eq $jenis })
+    $cash = 0.0
+    try { $cash = [double]$Global:GameState.Player.Money } catch { }
+    $biaya = Get-GoodsBiayaBuka $jenis
+    $btnGoodsOpen.Enabled = ($owned.Count -eq 0 -and $cash -ge $biaya -and $cboGoodsProduct.SelectedIndex -ge 0)
+}
+
+function Update-GoodsChainUi {
+    $produk = [string]$cboGoodsProduct.SelectedItem
+    if ([string]::IsNullOrWhiteSpace($produk)) { $lblGoodsChain.Text = 'Rantai pasok: pilih produk' }
+    else { $lblGoodsChain.Text = 'Rantai pasok: ' + (Get-GoodsSupplyChain $Global:GoodsOpenJenis $produk) }
+    Update-GoodsOpenButton
+}
+
 # Isi panel Buka Usaha utk satu jenis usaha
 function Set-GoodsOpenUi([string]$jenis) {
     $Global:GoodsOpenJenis = $jenis
@@ -2855,13 +2957,34 @@ function Set-GoodsOpenUi([string]$jenis) {
     $lblGoodsOpenInfo.Text = ("Biaya buka : Rp {0:N0}`nCash Anda : Rp {1:N0}`nMaksimal 1 usaha per jenis per profil. Biaya diatur di konfigurasi (Goods_{2}BiayaBuka)." -f $biaya, $cash, $jenis)
     $owned = @(Get-GoodsBusinesses | Where-Object { [string]$_.Jenis -eq $jenis })
     if ($owned.Count -gt 0) {
+        $selected = $owned[0]
         $names = @()
         foreach ($b in $owned) { $names += [string]$b.Nama }
         $lblGoodsOpenOwned.Text = ("Usaha Anda (" + $lbl + "): " + ($names -join ", "))
+        $lblGoodsOpenDate.Text = 'Tanggal buka: ' + (Get-GoodsBusinessDateText $selected)
+        $code = [string](Get-EntryField $selected 'KodeBadanUsaha')
+        if ([string]::IsNullOrWhiteSpace($code)) { $code = '-' }
+        $lblGoodsOpenCode.Text = 'Kode badan usaha: ' + $code
+        $product = [string](Get-EntryField $selected 'Produk')
+        if ([string]::IsNullOrWhiteSpace($product)) {
+            $cboGoodsProduct.Items.Clear()
+            $cboGoodsProduct.SelectedIndex = -1
+        } else {
+            Set-GoodsProductOptions $jenis $product
+        }
+        $cboGoodsProduct.Enabled = $false
+        $chain = [string](Get-EntryField $selected 'RantaiPasok')
+        if ([string]::IsNullOrWhiteSpace($chain) -and $product -ne '') { $chain = Get-GoodsSupplyChain $jenis $product }
+        if ([string]::IsNullOrWhiteSpace($chain)) { $chain = '-' }
+        $lblGoodsChain.Text = 'Rantai pasok: ' + $chain
         $btnGoodsOpen.Enabled = $false
     } else {
+        $lblGoodsOpenDate.Text = 'Tanggal buka: belum dibuka'
+        $lblGoodsOpenCode.Text = 'Kode badan usaha: dibuat otomatis saat buka'
         $lblGoodsOpenOwned.Text = ("Usaha Anda (" + $lbl + "): belum ada")
-        $btnGoodsOpen.Enabled = ($cash -ge $biaya)
+        Set-GoodsProductOptions $jenis
+        $cboGoodsProduct.Enabled = $true
+        Update-GoodsChainUi
     }
 }
 
@@ -2883,17 +3006,39 @@ function Open-GoodsBusiness {
         [System.Windows.Forms.MessageBox]::Show(("Cash kurang. Butuh Rp {0:N0}, cash Anda Rp {1:N0}." -f $biaya, $cash)) | Out-Null
         return
     }
-    $conf = [System.Windows.Forms.MessageBox]::Show(("Buka " + $lbl + " dengan biaya Rp {0:N0}?" -f $biaya), "Konfirmasi Buka Usaha", [System.Windows.Forms.MessageBoxButtons]::YesNo)
+    $produk = [string]$cboGoodsProduct.SelectedItem
+    if ([string]::IsNullOrWhiteSpace($produk)) {
+        [System.Windows.Forms.MessageBox]::Show("Pilih produk dahulu sebelum membuka usaha.") | Out-Null
+        return
+    }
+    $validProduct = $false
+    foreach ($p in @(Get-GoodsProductOptions $jenis)) { if ($p -eq $produk) { $validProduct = $true; break } }
+    if (-not $validProduct) {
+        [System.Windows.Forms.MessageBox]::Show(("Produk tidak valid untuk " + $lbl + ".")) | Out-Null
+        return
+    }
+    $chain = Get-GoodsSupplyChain $jenis $produk
+    $confirmText = ("Buka " + $lbl + " untuk " + $produk + " dengan biaya Rp {0:N0}?" -f $biaya) + "`n" + $chain
+    $conf = [System.Windows.Forms.MessageBox]::Show($confirmText, "Konfirmasi Buka Usaha", [System.Windows.Forms.MessageBoxButtons]::YesNo)
     if ($conf -ne [System.Windows.Forms.DialogResult]::Yes) { return }
     $list = @(Get-GoodsBusinesses)
     $no = $list.Count + 1
     $nama = ("{0} {1} #{2}" -f $lbl, $Global:ActiveProfileName, $no)
-    $entry = [pscustomobject]@{ Jenis = $jenis; Nama = $nama; OpenedAt = [DateTime]::UtcNow.ToString("o") }
+    $openedAt = [DateTime]::UtcNow
+    $code = Get-GoodsBusinessCode $jenis $Global:ActiveProfileName $no $openedAt
+    $entry = [pscustomobject]@{
+        Jenis = $jenis
+        Nama = $nama
+        KodeBadanUsaha = $code
+        OpenedAt = $openedAt.ToString("o")
+        Produk = $produk
+        RantaiPasok = $chain
+    }
     $newList = @()
     foreach ($b in $list) { $newList += $b }
     $newList += $entry
     Set-GoodsBusinesses $newList
-    Add-PlayerMoney (-$biaya) "BukaUsaha" ("buka " + $jenis + " - " + $nama)
+    Add-PlayerMoney (-$biaya) "BukaUsaha" ("buka " + $jenis + " - " + $nama + " | kode " + $code + " | produk " + $produk)
     Save-GameData
     try { Add-SeAnnouncement ("Profil {0} membuka usaha {1} ({2}) - biaya Rp {3:N0}" -f $Global:ActiveProfileName, $lbl, $nama, $biaya) } catch { }
     Set-GoodsOpenUi $jenis
@@ -3937,6 +4082,7 @@ $btnGoodsWorker.Add_Click({ Show-GoodsPanel $panelWorker; Update-WorkerUI })
 $btnGoodsToko.Add_Click({ Show-GoodsPanel $panelGoodsOpen; Set-GoodsOpenUi "TOKO" })
 $btnGoodsPabrik.Add_Click({ Show-GoodsPanel $panelGoodsOpen; Set-GoodsOpenUi "PABRIK" })
 $btnGoodsTambang.Add_Click({ Show-GoodsPanel $panelGoodsOpen; Set-GoodsOpenUi "TAMBANG" })
+$cboGoodsProduct.Add_SelectedIndexChanged({ Update-GoodsChainUi })
 $btnGoodsOpen.Add_Click({ Open-GoodsBusiness })
 # Buka tab Barang & Jasa -> tampilkan panel terakhir (default: Pasar Rumah)
 $tabGoods.Add_Enter({
