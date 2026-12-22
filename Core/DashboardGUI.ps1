@@ -1403,18 +1403,22 @@ function Get-SmartTradingAvailability {
     $maxUses = [int](Get-Cfg 'SmartTradingMaxUses' 10)
     $uses = [int](Get-FlagValue 'SmartUses' $maxUses)
     $cooldownUntil = Get-FlagValue 'SmartCooldownUntil' $null
+    $onCooldown = $false
     if ($null -ne $cooldownUntil) {
         try {
             $until = [DateTime]::Parse([string]$cooldownUntil)
-            if ([DateTime]::UtcNow -ge $until) {
+            $onCooldown = [DateTime]::UtcNow -lt $until
+            if (-not $onCooldown) {
                 Set-FlagValue 'SmartUses' $maxUses
                 Set-FlagValue 'SmartCooldownUntil' $null
                 $uses = $maxUses
                 $cooldownUntil = $null
             }
-        } catch { }
+        } catch {
+            $cooldownUntil = $null
+            $onCooldown = $false
+        }
     }
-    $onCooldown = ($null -ne $cooldownUntil -and [DateTime]::UtcNow -lt [DateTime]::Parse([string]$cooldownUntil))
     return @{ Uses = $uses; MaxUses = $maxUses; CooldownUntil = $cooldownUntil; OnCooldown = $onCooldown }
 }
 
@@ -5355,6 +5359,8 @@ function Update-AllUI {
         Update-ClickerUI
         
         $baseRate = [double]$Global:GameState.Sectors.Clicker.AutoRate
+        $miStats.Text = ("Cash: Rp {0:N0}  |  Lv {1}  |  Auto: Rp {2:N2}/s  |  Stock: -  |  Click: -" -f `
+            [double]$Global:GameState.Player.Money, $lvl, $baseRate)
         $buffMult = 1.0
         $buffActive = $false
         $timeStr = ""
