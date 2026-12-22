@@ -986,6 +986,15 @@ foreach ($q in @(1, 10, 50, 100, 200, 400)) {
     })
 }
 
+$null = $Global:menuCardBuy.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
+$Global:miSmart = $Global:menuCardBuy.Items.Add("Smart Trading")
+$Global:miSmart.Tag = "SmartTrading"
+$Global:miSmart.Add_Click({
+    $tk = $Global:CardSelTicker
+    if ($tk -eq "") { return }
+    Invoke-SmartTrading $tk
+})
+
 # --- PENDING BUY (klik kanan kartu): beli saham yg masuk tabel dgn status DIAM ---
 # Posisi PENDING BUY tidak dihitung ke total portofolio. Tanpa premium -> otomatis
 # dihitung saat profit > Premium_WaitProfitPct (GRATIS). Dengan fitur [Menunggu Profit]
@@ -1227,6 +1236,22 @@ function Set-PremFlag([string]$key, [bool]$on) {
     } catch { }
 }
 
+function Get-FlagValue([string]$key, $default = $null) {
+    try {
+        if ($null -eq $Global:GameState -or $null -eq $Global:GameState.PSObject.Properties['Flags']) { return $default }
+        $p = $Global:GameState.Flags.PSObject.Properties[$key]
+        if ($null -eq $p) { return $default }
+        return $p.Value
+    } catch { return $default }
+}
+function Set-FlagValue([string]$key, $value) {
+    try {
+        $fl = $Global:GameState.Flags
+        if ($null -eq $fl) { return }
+        $fl | Add-Member -MemberType NoteProperty -Name $key -Value $value -Force
+    } catch { }
+}
+
 # Profit puncak (Rp) & harga puncak per ticker selama Stop Loss aktif.
 # Biaya = Premium_StopLossFeePct % dari profit puncak; pemicu = turun > Premium_StopLossDropPct dari harga puncak.
 $Global:PremSLPeak = @{}
@@ -1344,6 +1369,105 @@ function Update-PremiumStocks($stocks) {
     }
 }
 
+function Get-SmartTradingAvailability {
+    $maxUses = [int](Get-Cfg 'SmartTradingMaxUses' 10)
+    $uses = [int](Get-FlagValue 'SmartUses' $maxUses)
+    $cooldownUntil = Get-FlagValue 'SmartCooldownUntil' $null
+    if ($null -ne $cooldownUntil) {
+        try {
+            $until = [DateTime]::Parse([string]$cooldownUntil)
+            if ([DateTime]::UtcNow -ge $until) {
+                Set-FlagValue 'SmartUses' $maxUses
+                Set-FlagValue 'SmartCooldownUntil' $null
+                $uses = $maxUses
+                $cooldownUntil = $null
+            }
+        } catch { }
+    }
+    $onCooldown = ($null -ne $cooldownUntil -and [DateTime]::UtcNow -lt [DateTime]::Parse([string]$cooldownUntil))
+    return @{ Uses = $uses; MaxUses = $maxUses; CooldownUntil = $cooldownUntil; OnCooldown = $onCooldown }
+}
+
+function Invoke-SmartTrading([string]$ticker) {
+    if ($ticker -eq "") { return }
+    $stocks = Load-StocksData
+    $stock = $stocks | Where-Object { $_.Ticker -eq $ticker } | Select-Object -First 1
+    if (-not $stock) { return }
+    $avail = Get-SmartTradingAvailability
+    if ($avail.Uses -le 0 -or $avail.OnCooldown) {
+        [System.Windows.Forms.MessageBox]::Show("Smart Trading sedang cooldown atau habis penggunaan.")
+        return
+    }
+    $maxUses = $avail.MaxUses
+    $uses = $avail.Uses
+    if ($null -ne (Get-FlagValue ("PremST_" + $ticker) $null)) {
+        [System.Windows.Forms.MessageBox]::Show("Smart Trading sudah aktif untuk $ticker.")
+        return
+    }
+    $price = [double](Get-Cfg 'SmartTradingPricePerShare' 50000.0)
+    if ((Get-PlayerMoney) -lt $price) {
+        [System.Windows.Forms.MessageBox]::Show("Cash tidak cukup untuk Smart Trading.")
+        return
+    }
+    Add-PlayerMoney (-$price) "SmartTrading" ("smart trading $ticker 1 lembar @ Rp $price")
+    if ($null -eq $Global:GameState.PSObject.Properties['Portfolio']) {
+        $Global:GameState | Add-Member -MemberType NoteProperty -Name "Portfolio" -Value (New-Object PSObject)
+    }
+    if ($null -eq $Global:GameState.Portfolio.PSObject.Properties[$ticker]) {
+        $Global:GameState.Portfolio | Add-Member -MemberType NoteProperty -Name $ticker -Value ([PSCustomObject]@{ Shares = 0; AvgPrice = 0.0 })
+    }
+    $port = $Global:GameState.Portfolio.$ticker
+    $oldTotal = $port.AvgPrice * $port.Shares
+    $port.Shares += 1
+    $port.AvgPrice = ($oldTotal + $price) / $port.Shares
+    Set-FlagValue ("PremST_" + $ticker) "Pending"
+    Set-FlagValue ("PremSTBuy_" + $ticker) $price
+    Set-FlagValue ("PremSTPeak_" + $ticker) ([double]$stock.Price)
+    $newUses = $uses - 1
+    Set-FlagValue 'SmartUses' $newUses
+    if ($newUses -le 0) {
+        $cooldownSec = [double](Get-Cfg 'SmartTradingCooldownSec' 3600.0)
+        $until = [DateTime]::UtcNow.AddSeconds($cooldownSec)
+        Set-FlagValue 'SmartCooldownUntil' $until.ToString("o")
+    }
+    Update-AllUI
+    [System.Windows.Forms.MessageBox]::Show("Smart Trading aktif untuk $ticker (1 lembar @ Rp $price). Sisa penggunaan: $newUses.")
+}
+
+function Update-SmartTrading($stocks) {
+    if ($null -eq $Global:GameState) { return }
+    $riseTrig = [double](Get-Cfg 'SmartTradingRiseTrigger' 5.0)
+    $dropTrig = [double](Get-Cfg 'SmartTradingDropTrigger' 5.0)
+    foreach ($s in @($stocks)) {
+        $tk = [string]$s.Ticker
+        $status = Get-FlagValue ("PremST_" + $tk) $null
+        if ($null -eq $status) { continue }
+        $buyPrice = [double](Get-FlagValue ("PremSTBuy_" + $tk) 0.0)
+        $peakPrice = [double](Get-FlagValue ("PremSTPeak_" + $tk) 0.0)
+        $currentPrice = [double]$s.Price
+        if ($status -eq "Pending") {
+            if ($currentPrice -ge $buyPrice + $riseTrig) {
+                Set-FlagValue ("PremST_" + $tk) "Running"
+                Set-FlagValue ("PremSTPeak_" + $tk) $currentPrice
+            }
+        } elseif ($status -eq "Running") {
+            if ($currentPrice -gt $peakPrice) {
+                Set-FlagValue ("PremSTPeak_" + $tk) $currentPrice
+                $peakPrice = $currentPrice
+            }
+            if ($currentPrice -le $peakPrice - $dropTrig) {
+                Set-FlagValue ("PremST_" + $tk) $null
+                Set-FlagValue ("PremSTBuy_" + $tk) $null
+                Set-FlagValue ("PremSTPeak_" + $tk) $null
+                $prevTk = $Global:SelectedTicker
+                $Global:SelectedTicker = $tk
+                try { Do-Sell 1 } finally { $Global:SelectedTicker = $prevTk }
+                [System.Windows.Forms.MessageBox]::Show("Smart Trading $tk: grafik turun Rp $dropTrig dari puncak -> 1 lembar dijual.")
+            }
+        }
+    }
+}
+
 $Global:LedgerAccum = @{}
 $Global:LedgerAccumDetail = @{}
 $Global:LedgerLastFlushUtc = [DateTime]::UtcNow
@@ -1404,6 +1528,17 @@ $Global:menuCardBuy.Add_Opening({
                 $mi.ForeColor = [System.Windows.Forms.SystemColors]::ControlText
                 $mi.Text = ("Beli {0} lembar" -f [int]$mi.Tag)
             } catch { }
+        }
+    }
+    # Update Smart Trading menu item
+    if ($null -ne $Global:miSmart) {
+        $avail = Get-SmartTradingAvailability
+        if ($avail.Uses -le 0 -or $avail.OnCooldown) {
+            $Global:miSmart.Enabled = $false
+            $Global:miSmart.Text = "Smart Trading (habis/cooldown)"
+        } else {
+            $Global:miSmart.Enabled = $true
+            $Global:miSmart.Text = ("Smart Trading (sisa {0}/{1})" -f $avail.Uses, $avail.MaxUses)
         }
     }
 })
@@ -1741,19 +1876,6 @@ function Show-PremiumDialog {
         Write-Host "[STOCK][ERROR] Show-PremiumDialog: $($_.Exception.Message)" -ForegroundColor Yellow
     }
 }
-
-$btnPrem = New-Object System.Windows.Forms.Button
-$btnPrem.Text = "Fitur Premium"
-$btnPrem.Location = New-Object System.Drawing.Point(605, 5)
-$btnPrem.Size = New-Object System.Drawing.Size(110, 30)
-$btnPrem.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$btnPrem.FlatAppearance.BorderSize = 0
-$btnPrem.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
-$btnPrem.ForeColor = [System.Drawing.Color]::White
-$btnPrem.BackColor = [System.Drawing.Color]::FromArgb(50, 50, 50)
-$btnPrem.Cursor = [System.Windows.Forms.Cursors]::Hand
-$btnPrem.Add_Click({ Show-PremiumDialog })
-$panelToolbar.Controls.Add($btnPrem)
 
 $btn1H.BackColor = [System.Drawing.Color]::Purple
 foreach ($b in @($btn1M, $btn5M, $btn15M, $btn12H, $btn1D)) { $b.BackColor = [System.Drawing.Color]::FromArgb(50, 50, 50) }
@@ -5259,13 +5381,22 @@ function Update-AllUI {
                 if ($effClickLeft -lt 60) { $mbClick = "" + $effClickMult + "x (" + $effClickLeft + "s)" }
                 else { $tsM = [TimeSpan]::FromSeconds($effClickLeft); $mbClick = "" + $effClickMult + "x (" + [int]$tsM.TotalMinutes + "m " + $tsM.Seconds + "s)" }
             }
-            $miStats.Text = ("Cash: Rp {0:N0}  |  Lv {1}  |  Auto: Rp {2:N2}/s  |  Stock: {3}  |  Click: {4}" -f `
-                [double]$Global:GameState.Player.Money, $lvl, $baseRate, $mbStock, $mbClick)
+            $avail = Get-SmartTradingAvailability
+            $smartText = ""
+            if ($avail.OnCooldown) {
+                $remain = [int]([DateTime]::Parse([string]$avail.CooldownUntil) - [DateTime]::UtcNow).TotalSeconds
+                $smartText = ("Smart: {0:00}:{1:00}" -f [int]($remain/60), $remain%60)
+            } else {
+                $smartText = ("Smart: {0}" -f $avail.Uses)
+            }
+            $miStats.Text = ("Cash: Rp {0:N0}  |  Lv {1}  |  Auto: Rp {2:N2}/s  |  Stock: {3}  |  Click: {4}  |  {5}" -f `
+                [double]$Global:GameState.Player.Money, $lvl, $baseRate, $mbStock, $mbClick, $smartText)
         } catch { }
     }
     
     $stocks = Load-StocksData
     Update-PremiumStocks $stocks
+    Update-SmartTrading $stocks
     $totalVal = 0.0; $totalCost = 0.0
     
     foreach ($row in $dgvStocks.Rows) {
@@ -5307,6 +5438,11 @@ function Update-AllUI {
             $sinyal = ("[PENDING BUY {0:F2}% / target {1:F1}%]" -f $pctNow, [double](Get-Cfg 'Premium_WaitProfitPct' 1.0))
         } elseif ($slArmed) {
             $sinyal = "[STOP LOSS AKTIF]"
+        }
+        $stStatus = Get-FlagValue ("PremST_" + [string]$ticker) $null
+        if ($null -ne $stStatus) {
+            if ($stStatus -eq "Pending") { $sinyal = "[SMART PENDING]" }
+            elseif ($stStatus -eq "Running") { $sinyal = "[SMART RUNNING]" }
         }
         
         $avgStr = if ($owned -gt 0) { "Rp " + ("{0:N2}" -f $avg) } else { "-" }
