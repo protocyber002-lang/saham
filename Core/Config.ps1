@@ -120,6 +120,11 @@ $Global:Config = @{
     Premium_WaitProfitPct    = 1.0     # menunggu profit: profit > 1% dari harga beli -> pending selesai (dihitung)
     Premium_WaitProfitFeePct = 10.77   # menunggu profit: biaya = 10.77% dari profit saat pending selesai
 
+    # --- SMART TRADING ---
+    SmartTradingPrice        = 50000.0  # harga 1 lembar pertama (default)
+    SmartTradingDefaultQty   = 100      # default smart buy (lembar)
+    SmartTradingPriceStep    = 5000.0   # tambahan harga per lembar tambahan
+
     # --- JENIS RUMAH (Developer Bangunan) ---
     # Cost = harga jual dasar. Wait = lama (tidak dipakai utk bangun baru, pekerja yg menentukan)
     HouseType21_Cost  = 500000.0
