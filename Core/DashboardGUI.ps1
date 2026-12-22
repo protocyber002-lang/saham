@@ -1404,12 +1404,12 @@ function Invoke-SmartTrading([string]$ticker) {
         [System.Windows.Forms.MessageBox]::Show("Smart Trading sudah aktif untuk $ticker.")
         return
     }
-    $price = [double](Get-Cfg 'SmartTradingPricePerShare' 50000.0)
-    if ((Get-PlayerMoney) -lt $price) {
+    $fee = [double](Get-Cfg 'SmartTradingPricePerShare' 50000.0)
+    if ((Get-PlayerMoney) -lt $fee) {
         [System.Windows.Forms.MessageBox]::Show("Cash tidak cukup untuk Smart Trading.")
         return
     }
-    Add-PlayerMoney (-$price) "SmartTrading" ("smart trading $ticker 1 lembar @ Rp $price")
+    Add-PlayerMoney (-$fee) "SmartTrading" ("smart trading $ticker - biaya fitur")
     if ($null -eq $Global:GameState.PSObject.Properties['Portfolio']) {
         $Global:GameState | Add-Member -MemberType NoteProperty -Name "Portfolio" -Value (New-Object PSObject)
     }
@@ -1419,9 +1419,9 @@ function Invoke-SmartTrading([string]$ticker) {
     $port = $Global:GameState.Portfolio.$ticker
     $oldTotal = $port.AvgPrice * $port.Shares
     $port.Shares += 1
-    $port.AvgPrice = ($oldTotal + $price) / $port.Shares
+    $port.AvgPrice = ($oldTotal + [double]$stock.Price) / $port.Shares
     Set-FlagValue ("PremST_" + $ticker) "Pending"
-    Set-FlagValue ("PremSTBuy_" + $ticker) $price
+    Set-FlagValue ("PremSTBuy_" + $ticker) ([double]$stock.Price)
     Set-FlagValue ("PremSTPeak_" + $ticker) ([double]$stock.Price)
     $newUses = $uses - 1
     Set-FlagValue 'SmartUses' $newUses
@@ -1431,7 +1431,7 @@ function Invoke-SmartTrading([string]$ticker) {
         Set-FlagValue 'SmartCooldownUntil' $until.ToString("o")
     }
     Update-AllUI
-    [System.Windows.Forms.MessageBox]::Show("Smart Trading aktif untuk $ticker (1 lembar @ Rp $price). Sisa penggunaan: $newUses.")
+    [System.Windows.Forms.MessageBox]::Show("Smart Trading aktif untuk $ticker (biaya fitur Rp $fee). Sisa penggunaan: $newUses.")
 }
 
 function Update-SmartTrading($stocks) {
