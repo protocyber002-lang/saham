@@ -286,6 +286,7 @@ function Show-PrefStockDialog {
     $lst.Font = New-Object System.Drawing.Font("Segoe UI", 10)
     [void]$lst.Items.Add("Grafik Kartu Saham")
     [void]$lst.Items.Add("Grafik Besar")
+    [void]$lst.Items.Add("Smart Trading")
     $dlg.Controls.Add($lst)
 
     # Panel kanan 1: mode grafik kartu
@@ -362,16 +363,41 @@ function Show-PrefStockDialog {
     $rbCandle.Font = New-Object System.Drawing.Font("Segoe UI", 9.5)
     $pnlChart.Controls.Add($rbCandle)
 
+    # Panel kanan 3: Smart Trading (per profil)
+    $pnlSmart = New-Object System.Windows.Forms.Panel
+    $pnlSmart.Location = New-Object System.Drawing.Point(190, 10)
+    $pnlSmart.Size = New-Object System.Drawing.Size(330, 170)
+    $pnlSmart.Visible = $false
+    $dlg.Controls.Add($pnlSmart)
+
+    $lblSmartQty = New-Object System.Windows.Forms.Label
+    $lblSmartQty.Text = "Default jumlah lembar tiap beli (lembar):"
+    $lblSmartQty.Location = New-Object System.Drawing.Point(10, 15)
+    $lblSmartQty.AutoSize = $true
+    $pnlSmart.Controls.Add($lblSmartQty)
+
+    $cboSmartQty = New-Object System.Windows.Forms.ComboBox
+    $cboSmartQty.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
+    foreach ($q in @(10, 100, 200, 400)) { [void]$cboSmartQty.Items.Add([string]$q) }
+    $cboSmartQty.Location = New-Object System.Drawing.Point(10, 45)
+    $cboSmartQty.Size = New-Object System.Drawing.Size(120, 24)
+    $pnlSmart.Controls.Add($cboSmartQty)
+
     # Isi awal dari preferensi tersimpan (per-profil)
     $curCard = Get-PrefCardGraph
     if ($curCard -eq "manual") { $rbManual.Checked = $true } elseif ($curCard -eq "off") { $rbOff.Checked = $true } elseif ($curCard -eq "auto") { $rbAuto.Checked = $true } else { $rbLive.Checked = $true }
     $txtAutoSec.Text = [string](Get-PrefCardAutoSec)
     if ((Get-PrefChartStyle) -eq "candle") { $rbCandle.Checked = $true } else { $rbLine.Checked = $true }
+    $smartQty = Get-MetaValue 'SmartTradingDefaultQty'
+    if ($null -eq $smartQty) { $smartQty = 100 }
+    $cboSmartQty.SelectedItem = [string][int]$smartQty
+    if ($null -eq $cboSmartQty.SelectedItem) { $cboSmartQty.SelectedIndex = 1 }
 
     $lst.Add_SelectedIndexChanged({
         try {
-            if ($lst.SelectedIndex -eq 0) { $pnlCard.Visible = $true; $pnlChart.Visible = $false }
-            else { $pnlCard.Visible = $false; $pnlChart.Visible = $true }
+            $pnlCard.Visible = ($lst.SelectedIndex -eq 0)
+            $pnlChart.Visible = ($lst.SelectedIndex -eq 1)
+            $pnlSmart.Visible = ($lst.SelectedIndex -eq 2)
         } catch { }
     })
     $lst.SelectedIndex = 0
@@ -395,6 +421,10 @@ function Show-PrefStockDialog {
             if ($rbCandle.Checked) { $style = "candle" }
             Set-MetaValue "PrefCardGraph" $mode
             Set-MetaValue "PrefChartStyle" $style
+            $sq = 100
+            try { $sq = [int]$cboSmartQty.SelectedItem } catch { }
+            if ($sq -le 0) { $sq = 100 }
+            Set-MetaValue 'SmartTradingDefaultQty' $sq
             if ($mode -eq "auto") {
                 $nSec = 10
                 try { $nSec = [int]$txtAutoSec.Text.Trim() } catch { $nSec = 10 }
@@ -1405,7 +1435,8 @@ function Invoke-SmartTrading([string]$ticker) {
         return
     }
     $harga = [double](Get-Cfg 'SmartTradingPrice' 50000.0)
-    $qty = [int](Get-Cfg 'SmartTradingDefaultQty' 100)
+    $qty = [int](Get-MetaValue 'SmartTradingDefaultQty')
+    if ($null -eq $qty -or $qty -le 0) { $qty = 100 }
     $step = [double](Get-Cfg 'SmartTradingPriceStep' 5000.0)
     $totalCost = $harga + ($qty - 1) * $step
     if ((Get-PlayerMoney) -lt $totalCost) {
