@@ -4093,12 +4093,13 @@ function Advance-Houses {
         if (Test-HouseDone $h) { continue }
         # Isi slot pekerja rumah dgn pekerja acak yang bebas (kompat rumah lama & penambahan pekerja)
         $wids = @(Get-HouseWorkerIds $h)
+        $busy = Get-BusyWorkerIds
         while ($wids.Count -lt ([int]$h.Workers) -and $roster.Count -gt 0) {
-            $busy = Get-BusyWorkerIds
             $free = @($roster | Where-Object { -not $busy.ContainsKey([string]$_.Id) })
             if ($free.Count -gt 0) { $pick = $free[(Get-Random -Minimum 0 -Maximum $free.Count)] }
             else { break }   # tidak ada pekerja bebas: slot dibiarkan kosong (jangan double-booking lintas rumah)
             $wids = @($wids) + [string]$pick.Id
+            $busy[[string]$pick.Id] = $true
         }
         if ($wids.Count -gt 0) { $h | Add-Member -MemberType NoteProperty -Name WorkerIds -Value $wids -Force }
         $prev = [double]$h.WorkDone
