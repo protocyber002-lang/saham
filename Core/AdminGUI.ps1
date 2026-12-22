@@ -103,6 +103,11 @@ $GroupDefs = @(
         @{ K = 'Saham_DividenPct'; D = 'Fee dividen dari nilai beli saham IPO (%)' }
         @{ K = 'Saham_DividenIntervalSec'; D = 'Interval pembagian dividen (detik)' }
     ) }
+    @{ Nama = "Smart Trading"; Baris = @(
+        @{ K = 'SmartTradingPrice'; D = 'Harga 1 lembar pertama (Rp)' }
+        @{ K = 'SmartTradingDefaultQty'; D = 'Default smart buy (lembar)' }
+        @{ K = 'SmartTradingPriceStep'; D = 'Tambahan harga per lembar tambahan (Rp)' }
+    ) }
     @{ Nama = "Sewa & Fasilitas"; Baris = @(
         @{ K = 'RentYieldPctPerHour'; D = 'Sewa dasar per jam (% nilai rumah)' }
         @{ K = 'Facility_Carport_Cost'; D = 'Carport: biaya pasang (Rp)' }
