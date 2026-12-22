@@ -91,6 +91,17 @@ function Get-Cfg([string]$key, [double]$def) {
     return $def
 }
 
+function Set-WorkConfigValue([string]$key, $value) {
+    try {
+        $obj = $null
+        if (Test-Path $Global:WorkConfigPath) { $obj = Read-JsonSafe $Global:WorkConfigPath $null }
+        if ($null -eq $obj) { $obj = [pscustomobject]@{} }
+        $obj | Add-Member -MemberType NoteProperty -Name $key -Value $value -Force
+        Write-JsonSafe $Global:WorkConfigPath $obj 10 | Out-Null
+        if ($Global:Config.ContainsKey($key)) { $Global:Config[$key] = [double]$value }
+    } catch { }
+}
+
 # Waktu Indonesia Barat (UTC+7) - dipakai untuk log kerja & batas waktu bonus.
 function Get-WibNow {
     try { return [System.TimeZoneInfo]::ConvertTimeBySystemTimeZoneId([DateTime]::UtcNow, "SE Asia Standard Time") }
@@ -406,12 +417,10 @@ function Show-PrefStockDialog {
     if ($curCard -eq "manual") { $rbManual.Checked = $true } elseif ($curCard -eq "off") { $rbOff.Checked = $true } elseif ($curCard -eq "auto") { $rbAuto.Checked = $true } else { $rbLive.Checked = $true }
     $txtAutoSec.Text = [string](Get-PrefCardAutoSec)
     if ((Get-PrefChartStyle) -eq "candle") { $rbCandle.Checked = $true } else { $rbLine.Checked = $true }
-    $smartPrice = Get-MetaValue 'SmartTradingPrice'
-    if ($null -eq $smartPrice) { $smartPrice = 50000.0 }
+    $smartPrice = Get-Cfg 'SmartTradingPrice' 50000.0
     $txtSmartPrice.Text = [string][double]$smartPrice
-    $smartQty = Get-MetaValue 'SmartTradingDefaultQty'
-    if ($null -eq $smartQty) { $smartQty = 100 }
-    $cboSmartQty.SelectedItem = [string][int]$smartQty
+    $smartQty = [int](Get-Cfg 'SmartTradingDefaultQty' 100)
+    $cboSmartQty.SelectedItem = [string]$smartQty
     if ($null -eq $cboSmartQty.SelectedItem) { $cboSmartQty.SelectedIndex = 1 }
 
     $lst.Add_SelectedIndexChanged({
@@ -445,11 +454,11 @@ function Show-PrefStockDialog {
             $sp = 50000.0
             try { $sp = [double]$txtSmartPrice.Text.Trim() } catch { }
             if ($sp -le 0) { $sp = 50000.0 }
-            Set-MetaValue 'SmartTradingPrice' $sp
+            Set-WorkConfigValue 'SmartTradingPrice' $sp
             $sq = 100
             try { $sq = [int]$cboSmartQty.SelectedItem } catch { }
             if ($sq -le 0) { $sq = 100 }
-            Set-MetaValue 'SmartTradingDefaultQty' $sq
+            Set-WorkConfigValue 'SmartTradingDefaultQty' $sq
             if ($mode -eq "auto") {
                 $nSec = 10
                 try { $nSec = [int]$txtAutoSec.Text.Trim() } catch { $nSec = 10 }
@@ -1459,11 +1468,10 @@ function Invoke-SmartTrading([string]$ticker) {
         [System.Windows.Forms.MessageBox]::Show("Smart Trading sudah aktif untuk $ticker.")
         return
     }
-    $harga = [double](Get-MetaValue 'SmartTradingPrice')
-    if ($null -eq $harga -or $harga -le 0) { $harga = 50000.0 }
-    $qty = [int](Get-MetaValue 'SmartTradingDefaultQty')
-    if ($null -eq $qty -or $qty -le 0) { $qty = 100 }
-    $totalCost = $harga + ($qty - 1) * 5000.0
+    $harga = [double](Get-Cfg 'SmartTradingPrice' 50000.0)
+    $qty = [int](Get-Cfg 'SmartTradingDefaultQty' 100)
+    $step = [double](Get-Cfg 'SmartTradingPriceStep' 5000.0)
+    $totalCost = $harga + ($qty - 1) * $step
     if ((Get-PlayerMoney) -lt $totalCost) {
         [System.Windows.Forms.MessageBox]::Show("Cash tidak cukup untuk Smart Trading.")
         return
