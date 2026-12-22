@@ -105,7 +105,6 @@ $GroupDefs = @(
     ) }
     @{ Nama = "Smart Trading"; Baris = @(
         @{ K = 'SmartTradingPrice'; D = 'Harga 1 lembar pertama (Rp)' }
-        @{ K = 'SmartTradingDefaultQty'; D = 'Default smart buy (lembar)' }
         @{ K = 'SmartTradingPriceStep'; D = 'Tambahan harga per lembar tambahan (Rp)' }
     ) }
     @{ Nama = "Sewa & Fasilitas"; Baris = @(
