@@ -1462,7 +1462,7 @@ function Update-SmartTrading($stocks) {
                 $prevTk = $Global:SelectedTicker
                 $Global:SelectedTicker = $tk
                 try { Do-Sell 1 } finally { $Global:SelectedTicker = $prevTk }
-                [System.Windows.Forms.MessageBox]::Show("Smart Trading $tk: grafik turun Rp $dropTrig dari puncak -> 1 lembar dijual.")
+                [System.Windows.Forms.MessageBox]::Show("Smart Trading ${tk}: grafik turun Rp $dropTrig dari puncak -> 1 lembar dijual.")
             }
         }
     }
