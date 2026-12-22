@@ -151,6 +151,7 @@ $Global:Config = @{
     HebelPrice = 300.0           # per pcs
     SemenPrice = 2000.0          # per sak
     PasirPrice = 15000.0         # per m3
+    BajaBetonPrice = 50000.0
 
     # --- KONTRAK HARIAN ---
     ContractRewardBase  = 5000.0    # (lama) fallback jika nilai per jenis tidak ada; nilai klaim = nilai jenis x pengali kesulitan
@@ -187,6 +188,16 @@ $Global:Config = @{
     Goods_TokoBiayaBuka      = 2500000.0   # Biaya buka Toko Bangunan
     Goods_PabrikBiayaBuka    = 5000000.0   # Biaya buka Pabrik
     Goods_TambangBiayaBuka   = 8000000.0   # Biaya buka Tambang
+    Mining_PasirFilterOpenCost = 10000000.0
+    Mining_HebelOpenCost = 35000000.0
+    Mining_BajaBetonOpenCost = 500000000.0
+    Mining_SemenOpenCost = 1500000000.0
+    Mining_WarehouseCapacity = 500.0
+    Mining_BaseOutput = 10.0
+    Mining_UpgradeCostPct = 5.0
+    Mining_AutoRequiredLevel = 5.0
+    Mining_AutoCostPct = 10.0
+    Mining_AutoIntervalSec = 5.0
 }
 
 # --- OVERRIDE TAB KERJA dari Data\work_config.json (diedit via AdminGUI) ---

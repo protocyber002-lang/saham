@@ -69,6 +69,7 @@ $GroupDefs = @(
         @{ K = 'HebelPrice'; D = 'Harga hebel (Rp/pcs)' }
         @{ K = 'SemenPrice'; D = 'Harga semen (Rp/sak)' }
         @{ K = 'PasirPrice'; D = 'Harga pasir (Rp/m3)' }
+        @{ K = 'BajaBetonPrice'; D = 'Harga baja beton (Rp/ton)' }
     ) }
     @{ Nama = "Rumah"; Baris = @() }
     @{ Nama = "Pekerja"; Baris = @(
@@ -107,6 +108,18 @@ $GroupDefs = @(
         @{ K = 'SmartTradingPrice'; D = 'Harga 1 lembar pertama (Rp)' }
         @{ K = 'SmartTradingPriceStep'; D = 'Tambahan harga per lembar tambahan (Rp)' }
         @{ K = 'SmartTradingCooldownSec'; D = 'Lama cooldown' }
+    ) }
+    @{ Nama = "Tambang"; Baris = @(
+        @{ K = 'Mining_PasirFilterOpenCost'; D = 'Harga buka Pasir Filter (Rp)' }
+        @{ K = 'Mining_HebelOpenCost'; D = 'Harga buka paket Hebel (Rp)' }
+        @{ K = 'Mining_BajaBetonOpenCost'; D = 'Harga buka paket Baja Beton (Rp)' }
+        @{ K = 'Mining_SemenOpenCost'; D = 'Harga buka paket Semen (Rp)' }
+        @{ K = 'Mining_WarehouseCapacity'; D = 'Kapasitas gudang (unit)' }
+        @{ K = 'Mining_BaseOutput'; D = 'Output dasar per stage/klik' }
+        @{ K = 'Mining_UpgradeCostPct'; D = 'Upgrade dasar (% harga buka)' }
+        @{ K = 'Mining_AutoRequiredLevel'; D = 'Level stage untuk otomatisasi' }
+        @{ K = 'Mining_AutoCostPct'; D = 'Biaya otomatisasi (% harga buka)' }
+        @{ K = 'Mining_AutoIntervalSec'; D = 'Interval otomatisasi (detik)' }
     ) }
     @{ Nama = "Sewa & Fasilitas"; Baris = @(
         @{ K = 'RentYieldPctPerHour'; D = 'Sewa dasar per jam (% nilai rumah)' }
