@@ -124,6 +124,7 @@ $Global:Config = @{
     SmartTradingPrice        = 50000.0  # harga 1 lembar pertama (default)
     SmartTradingDefaultQty   = 100      # default smart buy (lembar)
     SmartTradingPriceStep    = 5000.0   # tambahan harga per lembar tambahan
+    SmartTradingCooldownSec  = 3600.0
 
     # --- JENIS RUMAH (Developer Bangunan) ---
     # Cost = harga jual dasar. Wait = lama (tidak dipakai utk bangun baru, pekerja yg menentukan)

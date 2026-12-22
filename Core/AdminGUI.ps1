@@ -106,6 +106,7 @@ $GroupDefs = @(
     @{ Nama = "Smart Trading"; Baris = @(
         @{ K = 'SmartTradingPrice'; D = 'Harga 1 lembar pertama (Rp)' }
         @{ K = 'SmartTradingPriceStep'; D = 'Tambahan harga per lembar tambahan (Rp)' }
+        @{ K = 'SmartTradingCooldownSec'; D = 'Lama cooldown' }
     ) }
     @{ Nama = "Sewa & Fasilitas"; Baris = @(
         @{ K = 'RentYieldPctPerHour'; D = 'Sewa dasar per jam (% nilai rumah)' }
@@ -142,6 +143,16 @@ function Convert-AdminNumber([string]$txt) {
     $txt2 = $txt -replace ',', '.'
     if ([double]::TryParse($txt2, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$val)) { return $val }
     return [double]::NaN
+}
+
+function Set-AdminComboValue($box, [double]$value) {
+    foreach ($item in $box.Items) {
+        if ([double]$item.Value -eq $value) {
+            $box.SelectedItem = $item
+            return
+        }
+    }
+    if ($box.Items.Count -gt 0) { $box.SelectedIndex = $box.Items.Count - 1 }
 }
 
 function Save-WorkConfig([hashtable]$obj) {
@@ -225,7 +236,13 @@ function Fill-Boxes {
     foreach ($k in $Global:AdminBoxes.Keys) {
         $box = $Global:AdminBoxes[$k]
         $lbl = $box.Tag
-        if ($Global:Config.ContainsKey($k)) { $box.Text = Format-AdminNumber ([double]$Global:Config[$k]) }
+        if ($box -is [System.Windows.Forms.ComboBox]) {
+            $value = [double]$Global:ConfigDefaults[$k]
+            if ($Global:Config.ContainsKey($k)) { $value = [double]$Global:Config[$k] }
+            Set-AdminComboValue $box $value
+        } elseif ($Global:Config.ContainsKey($k)) {
+            $box.Text = Format-AdminNumber ([double]$Global:Config[$k])
+        }
         if ($ov.ContainsKey($k)) {
             $box.BackColor = $ColorWarn
             if ($null -ne $lbl) {
@@ -253,11 +270,20 @@ function Reload-Config {
 function Save-FromBoxes {
     $obj = @{}
     foreach ($k in $Global:AdminBoxes.Keys) {
-        $txt = $Global:AdminBoxes[$k].Text.Trim()
-        $val = Convert-AdminNumber $txt
-        if ([double]::IsNaN($val)) {
-            [System.Windows.Forms.MessageBox]::Show(("Nilai tidak valid untuk " + $k + ": '" + $txt + "'. Harus angka (titik atau koma = desimal)."))
-            return
+        $box = $Global:AdminBoxes[$k]
+        $txt = ([string]$box.Text).Trim()
+        if ($box -is [System.Windows.Forms.ComboBox]) {
+            if ($null -eq $box.SelectedItem) {
+                [System.Windows.Forms.MessageBox]::Show(("Pilihan tidak valid untuk " + $k))
+                return
+            }
+            $val = [double]$box.SelectedItem.Value
+        } else {
+            $val = Convert-AdminNumber $txt
+            if ([double]::IsNaN($val)) {
+                [System.Windows.Forms.MessageBox]::Show(("Nilai tidak valid untuk " + $k + ": '" + $txt + "'. Harus angka (titik atau koma = desimal)."))
+                return
+            }
         }
         if ($val -le 0) {
             [System.Windows.Forms.MessageBox]::Show(("Nilai untuk " + $k + " harus lebih dari 0 (ditemukan: " + $txt + ")."))
@@ -267,7 +293,7 @@ function Save-FromBoxes {
         if ([Math]::Abs($val - $defVal) -gt 0.000001) { $obj[$k] = $val }
     }
     Save-WorkConfig $obj
-    Fill-Boxes
+    Reload-Config
     [System.Windows.Forms.MessageBox]::Show(("Tersimpan! Override aktif: " + $obj.Count + " nilai. Game GUI/TUI yang sedang jalan akan memuatnya otomatis dalam 3 detik."))
 }
 
@@ -479,7 +505,19 @@ foreach ($g in $GroupDefs) {
             $lbl.Location = New-Object System.Drawing.Point(15, $yy)
             $lbl.AutoSize = $true
             $page.Controls.Add($lbl)
-            $box = New-Object System.Windows.Forms.TextBox
+            if ($b.K -eq 'SmartTradingCooldownSec') {
+                $box = New-Object System.Windows.Forms.ComboBox
+                $box.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
+                $box.DisplayMember = 'Text'
+                $box.ValueMember = 'Value'
+                [void]$box.Items.Add([PSCustomObject]@{ Text = '15 menit'; Value = 900.0 })
+                [void]$box.Items.Add([PSCustomObject]@{ Text = '30 menit'; Value = 1800.0 })
+                [void]$box.Items.Add([PSCustomObject]@{ Text = '45 menit'; Value = 2700.0 })
+                [void]$box.Items.Add([PSCustomObject]@{ Text = '1 jam'; Value = 3600.0 })
+                $box.SelectedIndex = 3
+            } else {
+                $box = New-Object System.Windows.Forms.TextBox
+            }
             $box.Location = New-Object System.Drawing.Point(540, $y)
             $box.Size = New-Object System.Drawing.Size(120, 24)
             $box.Tag = $lbl
