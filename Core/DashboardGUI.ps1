@@ -56,6 +56,7 @@ $Global:RootPath = Split-Path -Parent $PSScriptRoot
 . (Join-Path $Global:RootPath "Modules\Storage.ps1")
 . (Join-Path $Global:RootPath "Modules\HouseMarket.ps1")
 . (Join-Path $Global:RootPath "Modules\StockEconomy.ps1")
+. (Join-Path $Global:RootPath "Modules\Mining.ps1")
 $Global:ProfilesDir = Join-Path $Global:RootPath "Data\profiles"
 $Global:StocksPath  = Join-Path $Global:RootPath "Data\stocks.json"
 $Global:QueuePath   = Join-Path $Global:RootPath "Data\queue.json"
@@ -2753,7 +2754,7 @@ $btnGoodsPabrik = Create-ActionButton "4. Pabrik" 10 190 240 50 $ColorAccent
 $btnGoodsTambang = Create-ActionButton "5. Tambang" 10 250 240 50 $ColorAccent
 $btnGoodsWorker = Create-ActionButton "6. Pekerja" 10 310 240 50 $ColorAccent
 $lblGoodsSoon = New-Object System.Windows.Forms.Label
-$lblGoodsSoon.Text = "Buka usaha: pilih produk; kode, tanggal, dan rantai pasok dicatat otomatis. Produksi/harga menyusul."
+$lblGoodsSoon.Text = "Buka usaha: pilih produk/paket. Tambang memiliki produksi dan otomatisasi; harga dapat diatur di AdminGUI."
 $lblGoodsSoon.Font = New-Object System.Drawing.Font("Segoe UI", 8)
 $lblGoodsSoon.ForeColor = [System.Drawing.Color]::Gray
 $lblGoodsSoon.Location = New-Object System.Drawing.Point(10, 375)
@@ -2848,11 +2849,90 @@ $panelGoodsOpen.Controls.Add($lblGoodsOpenOwned)
 $btnGoodsOpen = Create-ActionButton "Buka Usaha" 20 370 180 40 $ColorSuccess
 $panelGoodsOpen.Controls.Add($btnGoodsOpen)
 
+$panelGoodsMine = New-Object System.Windows.Forms.Panel
+$panelGoodsMine.Dock = [System.Windows.Forms.DockStyle]::Fill
+$panelGoodsMine.Visible = $false
+$panelGoodsContent.Controls.Add($panelGoodsMine)
+
+$lblMineTitle = New-Object System.Windows.Forms.Label
+$lblMineTitle.Text = "TAMBANG"
+$lblMineTitle.Font = New-Object System.Drawing.Font("Segoe UI", 16, [System.Drawing.FontStyle]::Bold)
+$lblMineTitle.ForeColor = $ColorSuccess
+$lblMineTitle.Location = New-Object System.Drawing.Point(20, 20)
+$lblMineTitle.AutoSize = $true
+$panelGoodsMine.Controls.Add($lblMineTitle)
+
+$lblMineStatus = New-Object System.Windows.Forms.Label
+$lblMineStatus.Font = New-Object System.Drawing.Font("Segoe UI", 11, [System.Drawing.FontStyle]::Bold)
+$lblMineStatus.ForeColor = $ColorText
+$lblMineStatus.Location = New-Object System.Drawing.Point(20, 60)
+$lblMineStatus.AutoSize = $true
+$panelGoodsMine.Controls.Add($lblMineStatus)
+
+$lblMineMeta = New-Object System.Windows.Forms.Label
+$lblMineMeta.Font = New-Object System.Drawing.Font("Segoe UI", 9)
+$lblMineMeta.ForeColor = [System.Drawing.Color]::Gray
+$lblMineMeta.Location = New-Object System.Drawing.Point(20, 90)
+$lblMineMeta.AutoSize = $true
+$panelGoodsMine.Controls.Add($lblMineMeta)
+
+$lblMineChain = New-Object System.Windows.Forms.Label
+$lblMineChain.Font = New-Object System.Drawing.Font("Segoe UI", 9)
+$lblMineChain.ForeColor = $ColorAccent
+$lblMineChain.Location = New-Object System.Drawing.Point(20, 120)
+$lblMineChain.AutoSize = $false
+$lblMineChain.Size = New-Object System.Drawing.Size(600, 40)
+$panelGoodsMine.Controls.Add($lblMineChain)
+
+$Global:MiningStageLabels = @()
+$Global:MiningProduceButtons = @()
+$Global:MiningUpgradeButtons = @()
+for ($i = 0; $i -lt 3; $i++) {
+    $y = 170 + ($i * 90)
+    $stageLabel = New-Object System.Windows.Forms.Label
+    $stageLabel.Font = New-Object System.Drawing.Font("Segoe UI", 10)
+    $stageLabel.ForeColor = $ColorText
+    $stageLabel.Location = New-Object System.Drawing.Point(20, $y)
+    $stageLabel.AutoSize = $false
+    $stageLabel.Size = New-Object System.Drawing.Size(400, 50)
+    $panelGoodsMine.Controls.Add($stageLabel)
+    $Global:MiningStageLabels += $stageLabel
+
+    $produceButton = Create-ActionButton "" 430 $y 130 32 $ColorAccent
+    $produceButton.Tag = $i
+    $produceButton.Add_Click({ Invoke-MiningProduction $Global:MiningCurrentKey ([int]$this.Tag) })
+    $panelGoodsMine.Controls.Add($produceButton)
+    $Global:MiningProduceButtons += $produceButton
+
+    $upgradeButton = Create-ActionButton "" 430 ($y + 36) 130 32 $ColorSuccess
+    $upgradeButton.Tag = $i
+    $upgradeButton.Add_Click({ Invoke-MiningUpgrade $Global:MiningCurrentKey ([int]$this.Tag) })
+    $panelGoodsMine.Controls.Add($upgradeButton)
+    $Global:MiningUpgradeButtons += $upgradeButton
+}
+
+$btnMineAutomation = Create-ActionButton "BUKA OTOMATISASI" 20 450 320 40 $ColorWarn
+$btnMineAutomation.Add_Click({ Invoke-MiningAutomation $Global:MiningCurrentKey })
+$panelGoodsMine.Controls.Add($btnMineAutomation)
+
+$btnMineSell = Create-ActionButton "JUAL HASIL" 360 450 180 40 $ColorSuccess
+$btnMineSell.Add_Click({ Invoke-MiningSell $Global:MiningCurrentKey })
+$panelGoodsMine.Controls.Add($btnMineSell)
+
+$lblMineAutomation = New-Object System.Windows.Forms.Label
+$lblMineAutomation.Font = New-Object System.Drawing.Font("Segoe UI", 9)
+$lblMineAutomation.ForeColor = [System.Drawing.Color]::Gray
+$lblMineAutomation.Location = New-Object System.Drawing.Point(20, 505)
+$lblMineAutomation.AutoSize = $false
+$lblMineAutomation.Size = New-Object System.Drawing.Size(600, 40)
+$panelGoodsMine.Controls.Add($lblMineAutomation)
+
 $Global:GoodsOpenJenis = ""
 function Show-GoodsPanel($panel) {
     $panelBuild.Visible = $false
     $panelMarket.Visible = $false
     $panelGoodsOpen.Visible = $false
+    $panelGoodsMine.Visible = $false
     $panelWorker.Visible = $false
     $panel.Visible = $true
     $Global:GoodsPanelLast = $panel
@@ -2879,12 +2959,20 @@ function Get-GoodsJenisLabel([string]$jenis) {
     return $jenis
 }
 
-function Get-GoodsBiayaBuka([string]$jenis) {
+function Get-GoodsBiayaBuka([string]$jenis,[string]$produk = '') {
+    if ($jenis -eq 'TAMBANG' -and $produk -ne '') {
+        $package = Get-MiningPackageByProduct $produk
+        if ($null -ne $package) { return [double](Get-Cfg $package.CostKey 8000000.0) }
+    }
     return (Get-Cfg ("Goods_" + $jenis + "BiayaBuka") 1000000.0)
 }
 
 function Get-GoodsProductOptions([string]$jenis) {
-    if ($jenis -eq 'TAMBANG') { return @('Pasir', 'Besi Diameter 8 mm', 'Besi Diameter 10 mm', 'Besi Diameter 12 mm') }
+    if ($jenis -eq 'TAMBANG') {
+        $names = @()
+        foreach ($p in @(Get-MiningPackages)) { $names += $p.Name }
+        return $names
+    }
     if ($jenis -eq 'PABRIK') { return @('Hebel', 'Semen', 'Rangka Baja') }
     if ($jenis -eq 'TOKO') { return @('Hebel', 'Semen', 'Besi Diameter 8 mm', 'Besi Diameter 10 mm', 'Besi Diameter 12 mm', 'Pasir', 'Rangka Baja') }
     return @()
@@ -2899,6 +2987,10 @@ function Get-GoodsProductSource([string]$produk) {
 
 function Get-GoodsSupplyChain([string]$jenis,[string]$produk) {
     if ([string]::IsNullOrWhiteSpace($produk)) { return '' }
+    if ($jenis -eq 'TAMBANG') {
+        $package = Get-MiningPackageByProduct $produk
+        if ($null -ne $package) { return $package.Chain }
+    }
     $source = $jenis
     if ($jenis -eq 'TOKO') { $source = Get-GoodsProductSource $produk }
     $sourceLabel = 'Pabrik'
@@ -2935,7 +3027,8 @@ function Update-GoodsOpenButton {
     $owned = @(Get-GoodsBusinesses | Where-Object { [string]$_.Jenis -eq $jenis })
     $cash = 0.0
     try { $cash = [double]$Global:GameState.Player.Money } catch { }
-    $biaya = Get-GoodsBiayaBuka $jenis
+    $produk = [string]$cboGoodsProduct.SelectedItem
+    $biaya = Get-GoodsBiayaBuka $jenis $produk
     $btnGoodsOpen.Enabled = ($owned.Count -eq 0 -and $cash -ge $biaya -and $cboGoodsProduct.SelectedIndex -ge 0)
 }
 
@@ -2943,6 +3036,16 @@ function Update-GoodsChainUi {
     $produk = [string]$cboGoodsProduct.SelectedItem
     if ([string]::IsNullOrWhiteSpace($produk)) { $lblGoodsChain.Text = 'Rantai pasok: pilih produk' }
     else { $lblGoodsChain.Text = 'Rantai pasok: ' + (Get-GoodsSupplyChain $Global:GoodsOpenJenis $produk) }
+    if ($Global:GoodsOpenJenis -eq 'TAMBANG') {
+        $cash = 0.0
+        try { $cash = [double]$Global:GameState.Player.Money } catch { }
+        if ([string]::IsNullOrWhiteSpace($produk)) {
+            $lblGoodsOpenInfo.Text = "Pilih paket tambang. Harga buka mengikuti paket yang dipilih."
+        } else {
+            $biaya = Get-GoodsBiayaBuka $Global:GoodsOpenJenis $produk
+            $lblGoodsOpenInfo.Text = ("Paket: {0}`nHarga buka: Rp {1:N0}`nCash Anda: Rp {2:N0}" -f $produk, $biaya, $cash)
+        }
+    }
     Update-GoodsOpenButton
 }
 
@@ -2999,13 +3102,6 @@ function Open-GoodsBusiness {
         [System.Windows.Forms.MessageBox]::Show(("Anda sudah memiliki " + $lbl + " - maksimal 1 per jenis.")) | Out-Null
         return
     }
-    $biaya = Get-GoodsBiayaBuka $jenis
-    $cash = 0.0
-    try { $cash = [double]$Global:GameState.Player.Money } catch { }
-    if ($cash -lt $biaya) {
-        [System.Windows.Forms.MessageBox]::Show(("Cash kurang. Butuh Rp {0:N0}, cash Anda Rp {1:N0}." -f $biaya, $cash)) | Out-Null
-        return
-    }
     $produk = [string]$cboGoodsProduct.SelectedItem
     if ([string]::IsNullOrWhiteSpace($produk)) {
         [System.Windows.Forms.MessageBox]::Show("Pilih produk dahulu sebelum membuka usaha.") | Out-Null
@@ -3015,6 +3111,13 @@ function Open-GoodsBusiness {
     foreach ($p in @(Get-GoodsProductOptions $jenis)) { if ($p -eq $produk) { $validProduct = $true; break } }
     if (-not $validProduct) {
         [System.Windows.Forms.MessageBox]::Show(("Produk tidak valid untuk " + $lbl + ".")) | Out-Null
+        return
+    }
+    $biaya = Get-GoodsBiayaBuka $jenis $produk
+    $cash = 0.0
+    try { $cash = [double]$Global:GameState.Player.Money } catch { }
+    if ($cash -lt $biaya) {
+        [System.Windows.Forms.MessageBox]::Show(("Cash kurang. Butuh Rp {0:N0}, cash Anda Rp {1:N0}." -f $biaya, $cash)) | Out-Null
         return
     }
     $chain = Get-GoodsSupplyChain $jenis $produk
@@ -3034,6 +3137,17 @@ function Open-GoodsBusiness {
         Produk = $produk
         RantaiPasok = $chain
     }
+    if ($jenis -eq 'TAMBANG') {
+        $package = Get-MiningPackageByProduct $produk
+        if ($null -ne $package) {
+            Set-MiningEntryField $entry 'Paket' $package.Id
+            Set-MiningEntryField $entry 'Warehouse' 0.0
+            Set-MiningEntryField $entry 'Capacity' ([double](Get-Cfg 'Mining_WarehouseCapacity' 500.0))
+            $mineStages = @(New-MiningStages $package)
+            Set-MiningEntryField $entry 'Stages' $mineStages
+            Set-MiningEntryField $entry 'AutoEnabled' $false
+        }
+    }
     $newList = @()
     foreach ($b in $list) { $newList += $b }
     $newList += $entry
@@ -3041,7 +3155,13 @@ function Open-GoodsBusiness {
     Add-PlayerMoney (-$biaya) "BukaUsaha" ("buka " + $jenis + " - " + $nama + " | kode " + $code + " | produk " + $produk)
     Save-GameData
     try { Add-SeAnnouncement ("Profil {0} membuka usaha {1} ({2}) - biaya Rp {3:N0}" -f $Global:ActiveProfileName, $lbl, $nama, $biaya) } catch { }
-    Set-GoodsOpenUi $jenis
+    if ($jenis -eq 'TAMBANG') {
+        $mineEntry = Get-MiningBusinessByKey $code
+        Show-GoodsPanel $panelGoodsMine
+        Update-MiningUi $mineEntry
+    } else {
+        Set-GoodsOpenUi $jenis
+    }
     try { Update-WorkStatsUI } catch { }
 }
 
@@ -4081,7 +4201,16 @@ $btnGoodsBuild.Add_Click({ Show-GoodsPanel $panelBuild; Update-BuildUI })
 $btnGoodsWorker.Add_Click({ Show-GoodsPanel $panelWorker; Update-WorkerUI })
 $btnGoodsToko.Add_Click({ Show-GoodsPanel $panelGoodsOpen; Set-GoodsOpenUi "TOKO" })
 $btnGoodsPabrik.Add_Click({ Show-GoodsPanel $panelGoodsOpen; Set-GoodsOpenUi "PABRIK" })
-$btnGoodsTambang.Add_Click({ Show-GoodsPanel $panelGoodsOpen; Set-GoodsOpenUi "TAMBANG" })
+$btnGoodsTambang.Add_Click({
+    $mines = @(Get-GoodsBusinesses | Where-Object { [string]$_.Jenis -eq 'TAMBANG' })
+    if ($mines.Count -gt 0) {
+        Show-GoodsPanel $panelGoodsMine
+        Update-MiningUi $mines[0]
+    } else {
+        Show-GoodsPanel $panelGoodsOpen
+        Set-GoodsOpenUi "TAMBANG"
+    }
+})
 $cboGoodsProduct.Add_SelectedIndexChanged({ Update-GoodsChainUi })
 $btnGoodsOpen.Add_Click({ Open-GoodsBusiness })
 # Buka tab Barang & Jasa -> tampilkan panel terakhir (default: Pasar Rumah)
@@ -4090,7 +4219,16 @@ $tabGoods.Add_Enter({
     try {
         if ($splitGoods.Width -ge 800 -and $splitGoods.SplitterDistance -ne 260) { $splitGoods.SplitterDistance = 260 }
     } catch { }
-    if ($null -ne $Global:GoodsPanelLast) { Show-GoodsPanel $Global:GoodsPanelLast }
+    if ($Global:GoodsPanelLast -eq $panelGoodsMine) {
+        $mines = @(Get-GoodsBusinesses | Where-Object { [string]$_.Jenis -eq 'TAMBANG' })
+        if ($mines.Count -gt 0) {
+            Show-GoodsPanel $panelGoodsMine
+            Update-MiningUi $mines[0]
+        } else {
+            Show-GoodsPanel $panelGoodsOpen
+            Set-GoodsOpenUi "TAMBANG"
+        }
+    } elseif ($null -ne $Global:GoodsPanelLast) { Show-GoodsPanel $Global:GoodsPanelLast }
     else { Show-GoodsPanel $panelMarket }
 })
 $btnMarketBuy.Add_Click({ Buy-MarketHouse })
@@ -5587,6 +5725,10 @@ function Update-AllUI {
     $stocks = Load-StocksData
     Update-PremiumStocks $stocks
     Update-SmartTrading $stocks
+    if ($null -ne $panelGoodsMine -and $panelGoodsMine.Visible -and $null -ne $Global:MiningCurrentKey) {
+        $mineEntry = Get-MiningBusinessByKey $Global:MiningCurrentKey
+        if ($null -ne $mineEntry) { Update-MiningUi $mineEntry }
+    }
     $totalVal = 0.0; $totalCost = 0.0
     
     foreach ($row in $dgvStocks.Rows) {
@@ -7031,6 +7173,7 @@ $timer.Add_Tick({
         $swTick = [System.Diagnostics.Stopwatch]::StartNew()
         $swStage = [System.Diagnostics.Stopwatch]::StartNew()
         Process-WebQueue
+        try { Invoke-MiningAutomationTick } catch { }
         Process-HousePayout
         Process-HouseBuyer
         Process-DividendPayout
