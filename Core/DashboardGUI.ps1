@@ -179,6 +179,9 @@ function Load-GameData {
 
 function Save-GameData {
     if ($null -ne $Global:GameState -and $Global:ProfilePath -ne "") {
+        if (Get-Command Flush-LedgerBuffers -ErrorAction SilentlyContinue) {
+            try { Flush-LedgerBuffers } catch { }
+        }
         try {
             $Global:GameState.Meta.LastSaveUtc = [DateTime]::UtcNow.ToString('o')
             Write-JsonSafe $Global:ProfilePath $Global:GameState 10 | Out-Null
@@ -2608,6 +2611,7 @@ function ConvertTo-FinLocalTime([string]$iso) {
 
 # Muat data ledger on-demand (sumber sama dengan FinancialGUI: Get-LedgerRecent/Get-LedgerSummary).
 function Update-FinEmbedData {
+    try { Flush-LedgerBuffers } catch { }
     $dirSel = ""
     if ($cboFinDirection.SelectedIndex -ge 1) { $dirSel = [string]$cboFinDirection.SelectedItem }
     $limitSel = 20
