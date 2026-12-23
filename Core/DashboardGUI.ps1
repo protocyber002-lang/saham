@@ -2863,6 +2863,7 @@ $lblMineTitle.AutoSize = $true
 $panelGoodsMine.Controls.Add($lblMineTitle)
 
 $lblMineStatus = New-Object System.Windows.Forms.Label
+$lblMineStatus.Text = "Saldo: - | Gudang: -"
 $lblMineStatus.Font = New-Object System.Drawing.Font("Segoe UI", 11, [System.Drawing.FontStyle]::Bold)
 $lblMineStatus.ForeColor = $ColorText
 $lblMineStatus.Location = New-Object System.Drawing.Point(20, 60)
@@ -2870,6 +2871,7 @@ $lblMineStatus.AutoSize = $true
 $panelGoodsMine.Controls.Add($lblMineStatus)
 
 $lblMineMeta = New-Object System.Windows.Forms.Label
+$lblMineMeta.Text = "Memuat data tambang..."
 $lblMineMeta.Font = New-Object System.Drawing.Font("Segoe UI", 9)
 $lblMineMeta.ForeColor = [System.Drawing.Color]::Gray
 $lblMineMeta.Location = New-Object System.Drawing.Point(20, 90)
@@ -2877,6 +2879,7 @@ $lblMineMeta.AutoSize = $true
 $panelGoodsMine.Controls.Add($lblMineMeta)
 
 $lblMineChain = New-Object System.Windows.Forms.Label
+$lblMineChain.Text = "Memuat rantai pasok..."
 $lblMineChain.Font = New-Object System.Drawing.Font("Segoe UI", 9)
 $lblMineChain.ForeColor = $ColorAccent
 $lblMineChain.Location = New-Object System.Drawing.Point(20, 120)
@@ -2890,6 +2893,7 @@ $Global:MiningUpgradeButtons = @()
 for ($i = 0; $i -lt 3; $i++) {
     $y = 170 + ($i * 90)
     $stageLabel = New-Object System.Windows.Forms.Label
+    $stageLabel.Text = ("Stage {0}" -f ($i + 1))
     $stageLabel.Font = New-Object System.Drawing.Font("Segoe UI", 10)
     $stageLabel.ForeColor = $ColorText
     $stageLabel.Location = New-Object System.Drawing.Point(20, $y)
@@ -2898,13 +2902,13 @@ for ($i = 0; $i -lt 3; $i++) {
     $panelGoodsMine.Controls.Add($stageLabel)
     $Global:MiningStageLabels += $stageLabel
 
-    $produceButton = Create-ActionButton "" 430 $y 130 32 $ColorAccent
+    $produceButton = Create-ActionButton "PRODUKSI" 430 $y 130 32 $ColorAccent
     $produceButton.Tag = $i
     $produceButton.Add_Click({ Invoke-MiningProduction $Global:MiningCurrentKey ([int]$this.Tag) })
     $panelGoodsMine.Controls.Add($produceButton)
     $Global:MiningProduceButtons += $produceButton
 
-    $upgradeButton = Create-ActionButton "" 430 ($y + 36) 130 32 $ColorSuccess
+    $upgradeButton = Create-ActionButton "UPGRADE" 430 ($y + 36) 130 32 $ColorSuccess
     $upgradeButton.Tag = $i
     $upgradeButton.Add_Click({ Invoke-MiningUpgrade $Global:MiningCurrentKey ([int]$this.Tag) })
     $panelGoodsMine.Controls.Add($upgradeButton)
@@ -2926,6 +2930,16 @@ $lblMineAutomation.Location = New-Object System.Drawing.Point(20, 505)
 $lblMineAutomation.AutoSize = $false
 $lblMineAutomation.Size = New-Object System.Drawing.Size(600, 40)
 $panelGoodsMine.Controls.Add($lblMineAutomation)
+
+$Global:MiningControls = @{
+    Title = $lblMineTitle
+    Status = $lblMineStatus
+    Meta = $lblMineMeta
+    Chain = $lblMineChain
+    AutomationButton = $btnMineAutomation
+    AutomationLabel = $lblMineAutomation
+    SellButton = $btnMineSell
+}
 
 $Global:GoodsOpenJenis = ""
 function Show-GoodsPanel($panel) {
@@ -3156,9 +3170,8 @@ function Open-GoodsBusiness {
     Save-GameData
     try { Add-SeAnnouncement ("Profil {0} membuka usaha {1} ({2}) - biaya Rp {3:N0}" -f $Global:ActiveProfileName, $lbl, $nama, $biaya) } catch { }
     if ($jenis -eq 'TAMBANG') {
-        $mineEntry = Get-MiningBusinessByKey $code
         Show-GoodsPanel $panelGoodsMine
-        Update-MiningUi $mineEntry
+        Update-MiningUi $entry
     } else {
         Set-GoodsOpenUi $jenis
     }
