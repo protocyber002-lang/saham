@@ -286,19 +286,19 @@ function Invoke-MiningAutomationTick {
 }
 
 function Update-MiningUi($entry) {
-    if ($null -eq $entry -or $null -eq $lblMineTitle -or $null -eq $Global:MiningStageLabels -or $Global:MiningStageLabels.Count -lt 3) { return }
+    if ($null -eq $entry -or $null -eq $Global:MiningControls -or $null -eq $Global:MiningStageLabels -or $Global:MiningStageLabels.Count -lt 3) { return }
+    $controls = $Global:MiningControls
     $state = Get-MiningBusinessState $entry
     $package = $state.Package
     $key = Get-MiningBusinessKey $entry
     $Global:MiningCurrentKey = $key
     $money = [double]$Global:GameState.Player.Money
-    $lblMineTitle.Text = $package.ShortName + ' (AKTIF)'
-    $lblMineStatus.Text = ("Saldo: Rp {0:N0} | Gudang: {1:N0} / {2:N0} {3}" -f $money, $state.Warehouse, $state.Capacity, $package.Unit)
+    $controls.Title.Text = $package.ShortName + ' (AKTIF)'
+    $controls.Status.Text = ("Saldo: Rp {0:N0} | Gudang: {1:N0} / {2:N0} {3}" -f $money, $state.Warehouse, $state.Capacity, $package.Unit)
     $code = [string](Get-EntryField $entry 'KodeBadanUsaha')
     if ($code -eq '') { $code = '-' }
-    $lblMineMeta.Text = ("Kode: {0} | Buka: {1}" -f $code, (Get-GoodsBusinessDateText $entry))
-    $chain = $package.Chain
-    $lblMineChain.Text = $chain
+    $controls.Meta.Text = ("Kode: {0} | Buka: {1}" -f $code, (Get-GoodsBusinessDateText $entry))
+    $controls.Chain.Text = $package.Chain
     for ($i = 0; $i -lt 3; $i++) {
         $stage = $state.Stages[$i]
         $Global:MiningStageLabels[$i].Text = ("{0}. {1} (Lv.{2}) : {3:N0} {4}/klik" -f ($i + 1), $stage.Name, $stage.Level, $stage.Output, $package.Unit)
@@ -314,17 +314,17 @@ function Update-MiningUi($entry) {
     foreach ($stage in $state.Stages) { if ($stage.Level -lt $required) { $ready = $false } }
     $autoCost = Get-MiningAutoCost $package
     if ($state.AutoEnabled) {
-        $btnMineAutomation.Text = 'OTOMATISASI AKTIF (Mandor/Conveyor)'
-        $btnMineAutomation.Enabled = $false
-        $lblMineAutomation.Text = 'Mandor/Conveyor berjalan otomatis.'
+        $controls.AutomationButton.Text = 'OTOMATISASI AKTIF (Mandor/Conveyor)'
+        $controls.AutomationButton.Enabled = $false
+        $controls.AutomationLabel.Text = 'Mandor/Conveyor berjalan otomatis.'
     } else {
-        $btnMineAutomation.Text = ("BUKA OTOMATISASI: Rp {0:N0}" -f $autoCost)
-        $btnMineAutomation.Enabled = ($ready -and $money -ge $autoCost)
-        $lblMineAutomation.Text = ("Butuh semua stage Lv.{0} | biaya Rp {1:N0}" -f $required, $autoCost)
+        $controls.AutomationButton.Text = ("BUKA OTOMATISASI: Rp {0:N0}" -f $autoCost)
+        $controls.AutomationButton.Enabled = ($ready -and $money -ge $autoCost)
+        $controls.AutomationLabel.Text = ("Butuh semua stage Lv.{0} | biaya Rp {1:N0}" -f $required, $autoCost)
     }
     $saleValue = [Math]::Round($state.Warehouse * (Get-MiningUnitPrice $package), 2)
-    $btnMineSell.Text = ("JUAL HASIL: Rp {0:N0}" -f $saleValue)
-    $btnMineSell.Enabled = ($state.Warehouse -gt 0)
-    Set-MenuButtonFont $btnMineAutomation
-    Set-MenuButtonFont $btnMineSell
+    $controls.SellButton.Text = ("JUAL HASIL: Rp {0:N0}" -f $saleValue)
+    $controls.SellButton.Enabled = ($state.Warehouse -gt 0)
+    Set-MenuButtonFont $controls.AutomationButton
+    Set-MenuButtonFont $controls.SellButton
 }
