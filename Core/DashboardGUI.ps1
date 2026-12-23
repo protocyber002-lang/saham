@@ -3063,46 +3063,79 @@ function Update-GoodsChainUi {
     Update-GoodsOpenButton
 }
 
-# Isi panel Buka Usaha utk satu jenis usaha
+function Get-GoodsLastStageText($entry) {
+    $current = [string](Get-EntryField $entry 'CurrentStage')
+    if ([string]::IsNullOrWhiteSpace($current)) { $current = [string](Get-EntryField $entry 'LastStage') }
+    if (-not [string]::IsNullOrWhiteSpace($current)) { return $current }
+    $stored = Get-EntryField $entry 'Stages'
+    if ($null -ne $stored) {
+        $stages = @($stored)
+        if ($stages.Count -gt 0) {
+            $last = $stages[$stages.Count - 1]
+            $name = [string](Get-EntryField $last 'Name')
+            if (-not [string]::IsNullOrWhiteSpace($name)) {
+                $level = [int](Get-EntryField $last 'Level')
+                if ($level -gt 0) { return ($name + ' (Lv.' + $level + ')') }
+                return $name
+            }
+        }
+    }
+    return 'Usaha aktif'
+}
+
+function Show-GoodsActiveUi($entry) {
+    $jenis = [string](Get-EntryField $entry 'Jenis')
+    if ([string]::IsNullOrWhiteSpace($jenis)) { $jenis = [string]$Global:GoodsOpenJenis }
+    $lbl = Get-GoodsJenisLabel $jenis
+    $product = [string](Get-EntryField $entry 'Produk')
+    if ([string]::IsNullOrWhiteSpace($product)) { $product = '-' }
+    $chain = [string](Get-EntryField $entry 'RantaiPasok')
+    if ([string]::IsNullOrWhiteSpace($chain) -and $product -ne '-') { $chain = Get-GoodsSupplyChain $jenis $product }
+    if ([string]::IsNullOrWhiteSpace($chain)) { $chain = '-' }
+    $code = [string](Get-EntryField $entry 'KodeBadanUsaha')
+    if ([string]::IsNullOrWhiteSpace($code)) { $code = '-' }
+    $Global:GoodsOpenJenis = $jenis
+    $lblGoodsOpenTitle.Text = ($lbl + ' (AKTIF)')
+    $lblGoodsOpenDate.Text = 'Tanggal buka: ' + (Get-GoodsBusinessDateText $entry)
+    $lblGoodsOpenCode.Text = 'Kode badan usaha: ' + $code
+    $lblGoodsOpenInfo.Text = ("Produk: {0}`nTahap terakhir: {1}" -f $product, (Get-GoodsLastStageText $entry))
+    $lblGoodsChain.Text = 'Rantai pasok: ' + $chain
+    $lblGoodsProduct.Visible = $false
+    $cboGoodsProduct.Visible = $false
+    $lblGoodsOpenOwned.Visible = $false
+    $btnGoodsOpen.Visible = $false
+    $btnGoodsOpen.Enabled = $false
+}
+
 function Set-GoodsOpenUi([string]$jenis) {
     $Global:GoodsOpenJenis = $jenis
+    $owned = @(Get-GoodsBusinesses | Where-Object { [string]$_.Jenis -eq $jenis })
+    if ($owned.Count -gt 0) {
+        if ($jenis -eq 'TAMBANG') {
+            Show-GoodsPanel $panelGoodsMine
+            Update-MiningUi $owned[0]
+        } else {
+            Show-GoodsPanel $panelGoodsOpen
+            Show-GoodsActiveUi $owned[0]
+        }
+        return
+    }
     $lbl = Get-GoodsJenisLabel $jenis
     $biaya = Get-GoodsBiayaBuka $jenis
     $cash = 0.0
     try { $cash = [double]$Global:GameState.Player.Money } catch { }
     $lblGoodsOpenTitle.Text = ("Buka Usaha - " + $lbl)
     $lblGoodsOpenInfo.Text = ("Biaya buka : Rp {0:N0}`nCash Anda : Rp {1:N0}`nMaksimal 1 usaha per jenis per profil. Biaya diatur di konfigurasi (Goods_{2}BiayaBuka)." -f $biaya, $cash, $jenis)
-    $owned = @(Get-GoodsBusinesses | Where-Object { [string]$_.Jenis -eq $jenis })
-    if ($owned.Count -gt 0) {
-        $selected = $owned[0]
-        $names = @()
-        foreach ($b in $owned) { $names += [string]$b.Nama }
-        $lblGoodsOpenOwned.Text = ("Usaha Anda (" + $lbl + "): " + ($names -join ", "))
-        $lblGoodsOpenDate.Text = 'Tanggal buka: ' + (Get-GoodsBusinessDateText $selected)
-        $code = [string](Get-EntryField $selected 'KodeBadanUsaha')
-        if ([string]::IsNullOrWhiteSpace($code)) { $code = '-' }
-        $lblGoodsOpenCode.Text = 'Kode badan usaha: ' + $code
-        $product = [string](Get-EntryField $selected 'Produk')
-        if ([string]::IsNullOrWhiteSpace($product)) {
-            $cboGoodsProduct.Items.Clear()
-            $cboGoodsProduct.SelectedIndex = -1
-        } else {
-            Set-GoodsProductOptions $jenis $product
-        }
-        $cboGoodsProduct.Enabled = $false
-        $chain = [string](Get-EntryField $selected 'RantaiPasok')
-        if ([string]::IsNullOrWhiteSpace($chain) -and $product -ne '') { $chain = Get-GoodsSupplyChain $jenis $product }
-        if ([string]::IsNullOrWhiteSpace($chain)) { $chain = '-' }
-        $lblGoodsChain.Text = 'Rantai pasok: ' + $chain
-        $btnGoodsOpen.Enabled = $false
-    } else {
-        $lblGoodsOpenDate.Text = 'Tanggal buka: belum dibuka'
-        $lblGoodsOpenCode.Text = 'Kode badan usaha: dibuat otomatis saat buka'
-        $lblGoodsOpenOwned.Text = ("Usaha Anda (" + $lbl + "): belum ada")
-        Set-GoodsProductOptions $jenis
-        $cboGoodsProduct.Enabled = $true
-        Update-GoodsChainUi
-    }
+    $lblGoodsOpenDate.Text = 'Tanggal buka: belum dibuka'
+    $lblGoodsOpenCode.Text = 'Kode badan usaha: dibuat otomatis saat buka'
+    $lblGoodsOpenOwned.Text = ("Usaha Anda (" + $lbl + "): belum ada")
+    $lblGoodsProduct.Visible = $true
+    $cboGoodsProduct.Visible = $true
+    $lblGoodsOpenOwned.Visible = $true
+    $btnGoodsOpen.Visible = $true
+    Set-GoodsProductOptions $jenis
+    $cboGoodsProduct.Enabled = $true
+    Update-GoodsChainUi
 }
 
 # Buka usaha baru: bayar biaya cash (config), simpan ke profil, umumkan
@@ -3113,7 +3146,7 @@ function Open-GoodsBusiness {
     $lbl = Get-GoodsJenisLabel $jenis
     $owned = @(Get-GoodsBusinesses | Where-Object { [string]$_.Jenis -eq $jenis })
     if ($owned.Count -gt 0) {
-        [System.Windows.Forms.MessageBox]::Show(("Anda sudah memiliki " + $lbl + " - maksimal 1 per jenis.")) | Out-Null
+        Set-GoodsOpenUi $jenis
         return
     }
     $produk = [string]$cboGoodsProduct.SelectedItem
@@ -3173,7 +3206,8 @@ function Open-GoodsBusiness {
         Show-GoodsPanel $panelGoodsMine
         Update-MiningUi $entry
     } else {
-        Set-GoodsOpenUi $jenis
+        Show-GoodsPanel $panelGoodsOpen
+        Show-GoodsActiveUi $entry
     }
     try { Update-WorkStatsUI } catch { }
 }
