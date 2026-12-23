@@ -166,6 +166,15 @@ function Ensure-GameStateShape($state) {
     if ($null -eq $state.PSObject.Properties['Flags']) {
         $state | Add-Member -MemberType NoteProperty -Name 'Flags' -Value ([PSCustomObject]@{}) -Force
     }
+    $metaProperty = $state.PSObject.Properties['Meta']
+    if ($null -eq $metaProperty -or $null -eq $metaProperty.Value) {
+        $state | Add-Member -MemberType NoteProperty -Name 'Meta' -Value ([PSCustomObject]@{
+            SaveVersion = 1
+            CreatedUtc = [DateTime]::UtcNow.ToString("o")
+            LastSaveUtc = [DateTime]::UtcNow.ToString("o")
+            Sessions = @()
+        }) -Force
+    }
     return $state
 }
 
@@ -2955,15 +2964,22 @@ function Show-GoodsPanel($panel) {
 # --- Data usaha per-profil: disimpan di GameState.Meta (ikut save profil + cermin SQLite) ---
 function Get-GoodsBusinesses {
     $raw = Get-MetaValue "GoodsBusinesses"
-    if ($null -eq $raw -or [string]::IsNullOrWhiteSpace([string]$raw)) { return @() }
+    if ($null -eq $raw) { return @() }
+    if ($raw -isnot [string]) { return @($raw) }
+    if ([string]::IsNullOrWhiteSpace($raw)) { return @() }
     try {
-        $parsed = ConvertFrom-JsonCompat ([string]$raw)
+        $parsed = ConvertFrom-Json -InputObject $raw
+        if ($null -eq $parsed) { return @() }
         return @($parsed)
     } catch { return @() }
 }
 
 function Set-GoodsBusinesses($list) {
-    try { Set-MetaValue "GoodsBusinesses" (ConvertTo-JsonCompat @($list)) } catch { }
+    try {
+        if ($null -ne $Global:GameState) { $null = Ensure-GameStateShape $Global:GameState }
+        $json = ConvertTo-Json -InputObject @($list) -Depth 20 -Compress
+        Set-MetaValue "GoodsBusinesses" $json
+    } catch { }
 }
 
 function Get-GoodsJenisLabel([string]$jenis) {
@@ -3038,7 +3054,7 @@ function Set-GoodsProductOptions([string]$jenis,[string]$selectedProduct = '') {
 
 function Update-GoodsOpenButton {
     $jenis = [string]$Global:GoodsOpenJenis
-    $owned = @(Get-GoodsBusinesses | Where-Object { [string]$_.Jenis -eq $jenis })
+    $owned = @(Get-GoodsBusinesses | Where-Object { [string](Get-EntryField $_ 'Jenis') -eq $jenis })
     $cash = 0.0
     try { $cash = [double]$Global:GameState.Player.Money } catch { }
     $produk = [string]$cboGoodsProduct.SelectedItem
@@ -3109,7 +3125,7 @@ function Show-GoodsActiveUi($entry) {
 
 function Set-GoodsOpenUi([string]$jenis) {
     $Global:GoodsOpenJenis = $jenis
-    $owned = @(Get-GoodsBusinesses | Where-Object { [string]$_.Jenis -eq $jenis })
+    $owned = @(Get-GoodsBusinesses | Where-Object { [string](Get-EntryField $_ 'Jenis') -eq $jenis })
     if ($owned.Count -gt 0) {
         if ($jenis -eq 'TAMBANG') {
             Show-GoodsPanel $panelGoodsMine
@@ -3144,7 +3160,7 @@ function Open-GoodsBusiness {
     if ([string]::IsNullOrWhiteSpace($jenis)) { return }
     if (-not ($jenis -eq "TOKO" -or $jenis -eq "PABRIK" -or $jenis -eq "TAMBANG")) { return }
     $lbl = Get-GoodsJenisLabel $jenis
-    $owned = @(Get-GoodsBusinesses | Where-Object { [string]$_.Jenis -eq $jenis })
+    $owned = @(Get-GoodsBusinesses | Where-Object { [string](Get-EntryField $_ 'Jenis') -eq $jenis })
     if ($owned.Count -gt 0) {
         Set-GoodsOpenUi $jenis
         return
@@ -4249,7 +4265,7 @@ $btnGoodsWorker.Add_Click({ Show-GoodsPanel $panelWorker; Update-WorkerUI })
 $btnGoodsToko.Add_Click({ Show-GoodsPanel $panelGoodsOpen; Set-GoodsOpenUi "TOKO" })
 $btnGoodsPabrik.Add_Click({ Show-GoodsPanel $panelGoodsOpen; Set-GoodsOpenUi "PABRIK" })
 $btnGoodsTambang.Add_Click({
-    $mines = @(Get-GoodsBusinesses | Where-Object { [string]$_.Jenis -eq 'TAMBANG' })
+    $mines = @(Get-GoodsBusinesses | Where-Object { [string](Get-EntryField $_ 'Jenis') -eq 'TAMBANG' })
     if ($mines.Count -gt 0) {
         Show-GoodsPanel $panelGoodsMine
         Update-MiningUi $mines[0]
@@ -4267,7 +4283,7 @@ $tabGoods.Add_Enter({
         if ($splitGoods.Width -ge 800 -and $splitGoods.SplitterDistance -ne 260) { $splitGoods.SplitterDistance = 260 }
     } catch { }
     if ($Global:GoodsPanelLast -eq $panelGoodsMine) {
-        $mines = @(Get-GoodsBusinesses | Where-Object { [string]$_.Jenis -eq 'TAMBANG' })
+        $mines = @(Get-GoodsBusinesses | Where-Object { [string](Get-EntryField $_ 'Jenis') -eq 'TAMBANG' })
         if ($mines.Count -gt 0) {
             Show-GoodsPanel $panelGoodsMine
             Update-MiningUi $mines[0]
