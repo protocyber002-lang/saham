@@ -166,6 +166,14 @@ function Ensure-GameStateShape($state) {
     if ($null -eq $state.PSObject.Properties['Flags']) {
         $state | Add-Member -MemberType NoteProperty -Name 'Flags' -Value ([PSCustomObject]@{}) -Force
     }
+    if ($null -eq $state.PSObject.Properties['Meta']) {
+        $state | Add-Member -MemberType NoteProperty -Name 'Meta' -Value ([PSCustomObject]@{
+            SaveVersion = 1
+            CreatedUtc = [DateTime]::UtcNow.ToString("o")
+            LastSaveUtc = [DateTime]::UtcNow.ToString("o")
+            Sessions = @()
+        }) -Force
+    }
     return $state
 }
 
