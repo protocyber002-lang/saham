@@ -43,7 +43,16 @@ function Get-MiningPackageByProduct([string]$produk) {
     return $null
 }
 
+function Get-HebelFactoryPackage($entry) {
+    if ([string](Get-EntryField $entry 'Jenis') -ne 'PABRIK') { return $null }
+    $product = [string](Get-EntryField $entry 'Produk')
+    if ($product -eq 'Hebel' -or $product -eq 'Pabrik Hebel' -or $product -eq 'Paket untuk Pabrik Hebel') { return Get-MiningPackageById 'HEBEL' }
+    return $null
+}
+
 function Get-MiningBusinessPackage($entry) {
+    $factoryPackage = Get-HebelFactoryPackage $entry
+    if ($null -ne $factoryPackage) { return $factoryPackage }
     $id = [string](Get-EntryField $entry 'Paket')
     if ($id -ne '') {
         $package = Get-MiningPackageById $id
@@ -70,6 +79,15 @@ function Get-MiningBusinessByKey([string]$key) {
     return $null
 }
 
+function Get-MiningBusinessByPackageId([string]$packageId) {
+    foreach ($entry in @(Get-GoodsBusinesses)) {
+        if ([string](Get-EntryField $entry 'Jenis') -ne 'TAMBANG') { continue }
+        $package = Get-MiningBusinessPackage $entry
+        if ($null -ne $package -and $package.Id -eq $packageId) { return $entry }
+    }
+    return $null
+}
+
 function Set-MiningEntryField($entry,[string]$name,$value) {
     if ($entry -is [System.Collections.IDictionary]) { $entry[$name] = $value }
     else { $entry | Add-Member -MemberType NoteProperty -Name $name -Value $value -Force }
@@ -81,6 +99,16 @@ function New-MiningStages($package) {
         $stages += [pscustomobject]@{ Name = $package.StageNames[$i]; Level = 1 }
     }
     return $stages
+}
+
+function Get-MiningStageIndices($entry) {
+    $package = Get-MiningBusinessPackage $entry
+    $jenis = [string](Get-EntryField $entry 'Jenis')
+    if ($null -ne $package -and $package.Id -eq 'HEBEL') {
+        if ($jenis -eq 'TAMBANG') { return @(0) }
+        if ($jenis -eq 'PABRIK') { return @(1, 2) }
+    }
+    return @(0, 1, 2)
 }
 
 function Get-MiningUpgradeCost($package,[int]$index,[int]$level) {
@@ -166,8 +194,65 @@ function Save-MiningBusiness($entry) {
     Save-GameData
 }
 
+function Initialize-HebelFactoryBusiness($entry) {
+    $package = Get-HebelFactoryPackage $entry
+    if ($null -eq $package) { return $false }
+    $changed = $false
+    if ([string](Get-EntryField $entry 'Paket') -ne $package.Id) {
+        Set-MiningEntryField $entry 'Paket' $package.Id
+        $changed = $true
+    }
+    if ([string]::IsNullOrWhiteSpace([string](Get-EntryField $entry 'RantaiPasok'))) {
+        Set-MiningEntryField $entry 'RantaiPasok' $package.Chain
+        $changed = $true
+    }
+    if ($null -eq (Get-EntryField $entry 'Warehouse')) {
+        Set-MiningEntryField $entry 'Warehouse' 0.0
+        $changed = $true
+    }
+    $capacity = [double](Get-Cfg 'Mining_WarehouseCapacity' 500.0)
+    if ([double](Get-EntryField $entry 'Capacity') -ne $capacity) {
+        Set-MiningEntryField $entry 'Capacity' $capacity
+        $changed = $true
+    }
+    $storedStages = Get-EntryField $entry 'Stages'
+    $stages = @()
+    if ($null -ne $storedStages) { $stages = @($storedStages) }
+    $isNew = ($stages.Count -eq 0)
+    if ($isNew) { $stages = @(New-MiningStages $package) }
+    while ($stages.Count -lt 3) {
+        $stages += [pscustomobject]@{ Name = $package.StageNames[$stages.Count]; Level = 1 }
+        $changed = $true
+    }
+    if ($isNew) {
+        $miningEntry = Get-MiningBusinessByPackageId $package.Id
+        if ($null -ne $miningEntry) {
+            $sourceStages = @(Get-EntryField $miningEntry 'Stages')
+            for ($i = 1; $i -lt 3; $i++) {
+                if ($i -lt $sourceStages.Count) {
+                    $level = [int](Get-EntryField $sourceStages[$i] 'Level')
+                    if ($level -lt 1) { $level = 1 }
+                    $stages[$i] = [pscustomobject]@{
+                        Name = [string](Get-EntryField $sourceStages[$i] 'Name')
+                        Level = $level
+                    }
+                }
+            }
+        }
+        $changed = $true
+    }
+    Set-MiningEntryField $entry 'Stages' $stages
+    if ($null -eq (Get-EntryField $entry 'AutoEnabled')) {
+        Set-MiningEntryField $entry 'AutoEnabled' $false
+        $changed = $true
+    }
+    return $changed
+}
+
 function Add-MiningProduction($entry,[int]$stageIndex) {
     $state = Get-MiningBusinessState $entry
+    $stageIndices = @(Get-MiningStageIndices $entry)
+    if (-not ($stageIndices -contains $stageIndex)) { return 0.0 }
     if ($stageIndex -lt 0 -or $stageIndex -ge $state.Stages.Count) { return 0.0 }
     $space = $state.Capacity - $state.Warehouse
     if ($space -le 0) { return 0.0 }
@@ -180,20 +265,25 @@ function Add-MiningProduction($entry,[int]$stageIndex) {
 function Invoke-MiningProduction([string]$key,[int]$stageIndex) {
     $entry = Get-MiningBusinessByKey $key
     if ($null -eq $entry) { return $false }
+    if ($null -ne (Get-HebelFactoryPackage $entry)) { $null = Initialize-HebelFactoryBusiness $entry }
     $produced = Add-MiningProduction $entry $stageIndex
     if ($produced -le 0) {
         [System.Windows.Forms.MessageBox]::Show("Gudang penuh atau stage tidak valid.") | Out-Null
         return $false
     }
     Save-MiningBusiness $entry
-    Update-MiningUi $entry
+    if ($null -ne (Get-HebelFactoryPackage $entry)) { Update-HebelFactoryUi $entry }
+    else { Update-MiningUi $entry }
     return $true
 }
 
 function Invoke-MiningUpgrade([string]$key,[int]$stageIndex) {
     $entry = Get-MiningBusinessByKey $key
     if ($null -eq $entry) { return $false }
+    if ($null -ne (Get-HebelFactoryPackage $entry)) { $null = Initialize-HebelFactoryBusiness $entry }
     $state = Get-MiningBusinessState $entry
+    $stageIndices = @(Get-MiningStageIndices $entry)
+    if (-not ($stageIndices -contains $stageIndex)) { return $false }
     if ($stageIndex -lt 0 -or $stageIndex -ge $state.Stages.Count) { return $false }
     $stage = $state.Stages[$stageIndex]
     $cost = [double]$stage.UpgradeCost
@@ -202,7 +292,10 @@ function Invoke-MiningUpgrade([string]$key,[int]$stageIndex) {
         [System.Windows.Forms.MessageBox]::Show(("Cash kurang untuk upgrade. Butuh Rp {0:N0}." -f $cost)) | Out-Null
         return $false
     }
-    Add-PlayerMoney (-$cost) "UpgradeTambang" ("$key $($stage.Name) Lv.$($stage.Level + 1)")
+    $isFactory = ($null -ne (Get-HebelFactoryPackage $entry))
+    $category = 'UpgradeTambang'
+    if ($isFactory) { $category = 'UpgradePabrik' }
+    Add-PlayerMoney (-$cost) $category ("$key $($stage.Name) Lv.$($stage.Level + 1)")
     $storedStages = Get-EntryField $entry 'Stages'
     $stages = @()
     if ($null -ne $storedStages) { $stages = @($storedStages) }
@@ -216,7 +309,8 @@ function Invoke-MiningUpgrade([string]$key,[int]$stageIndex) {
     Set-MiningEntryField $stageObject 'Level' ($level + 1)
     Set-MiningEntryField $entry 'Stages' $stages
     Save-MiningBusiness $entry
-    Update-MiningUi $entry
+    if ($isFactory) { Update-HebelFactoryUi $entry }
+    else { Update-MiningUi $entry }
     return $true
 }
 
@@ -244,8 +338,9 @@ function Invoke-MiningAutomation([string]$key) {
         return $false
     }
     $required = [int](Get-Cfg 'Mining_AutoRequiredLevel' 5)
+    $stageIndices = @(Get-MiningStageIndices $entry)
     $ready = $true
-    foreach ($stage in $state.Stages) { if ($stage.Level -lt $required) { $ready = $false } }
+    foreach ($stageIndex in $stageIndices) { if ($state.Stages[$stageIndex].Level -lt $required) { $ready = $false } }
     if (-not $ready) {
         [System.Windows.Forms.MessageBox]::Show(("Semua stage harus minimal Lv.{0} untuk otomatisasi." -f $required)) | Out-Null
         return $false
@@ -278,7 +373,7 @@ function Invoke-MiningAutomationTick {
             $next = [DateTime]::Parse([string](Get-EntryField $entry 'AutoNextUtc'), [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind)
         } catch { }
         if ($next -gt $now) { continue }
-        for ($i = 0; $i -lt 3; $i++) { $null = Add-MiningProduction $entry $i }
+        foreach ($stageIndex in @(Get-MiningStageIndices $entry)) { $null = Add-MiningProduction $entry $stageIndex }
         Set-MiningEntryField $entry 'AutoNextUtc' $now.AddSeconds($interval).ToString('o')
         Save-MiningBusiness $entry
         if ($Global:MiningCurrentKey -eq (Get-MiningBusinessKey $entry)) { Update-MiningUi $entry }
@@ -299,19 +394,39 @@ function Update-MiningUi($entry) {
     if ($code -eq '') { $code = '-' }
     $controls.Meta.Text = ("Kode: {0} | Buka: {1}" -f $code, (Get-GoodsBusinessDateText $entry))
     $controls.Chain.Text = $package.Chain
+    $stageIndices = @(Get-MiningStageIndices $entry)
     for ($i = 0; $i -lt 3; $i++) {
+        $stageLabel = $Global:MiningStageLabels[$i]
+        $produceButton = $Global:MiningProduceButtons[$i]
+        $upgradeButton = $Global:MiningUpgradeButtons[$i]
+        if (-not ($stageIndices -contains $i)) {
+            $stageLabel.Visible = $false
+            $produceButton.Visible = $false
+            $upgradeButton.Visible = $false
+            $produceButton.Enabled = $false
+            $upgradeButton.Enabled = $false
+            continue
+        }
         $stage = $state.Stages[$i]
-        $Global:MiningStageLabels[$i].Text = ("{0}. {1} (Lv.{2}) : {3:N0} {4}/klik" -f ($i + 1), $stage.Name, $stage.Level, $stage.Output, $package.Unit)
-        $Global:MiningProduceButtons[$i].Text = $stage.Action
-        $Global:MiningProduceButtons[$i].Enabled = ($state.Warehouse -lt $state.Capacity)
-        $Global:MiningUpgradeButtons[$i].Text = ("UPGRADE: Rp {0:N0}" -f $stage.UpgradeCost)
-        $Global:MiningUpgradeButtons[$i].Enabled = ($money -ge $stage.UpgradeCost)
-        Set-MenuButtonFont $Global:MiningProduceButtons[$i]
-        Set-MenuButtonFont $Global:MiningUpgradeButtons[$i]
+        $stageLabel.Visible = $true
+        $produceButton.Visible = $true
+        $upgradeButton.Visible = $true
+        $stageLabel.Text = ("{0}. {1} (Lv.{2}) : {3:N0} {4}/klik" -f ($i + 1), $stage.Name, $stage.Level, $stage.Output, $package.Unit)
+        $produceButton.Text = $stage.Action
+        $produceButton.Enabled = ($state.Warehouse -lt $state.Capacity)
+        $upgradeButton.Text = ("UPGRADE: Rp {0:N0}" -f $stage.UpgradeCost)
+        $upgradeButton.Enabled = ($money -ge $stage.UpgradeCost)
+        Set-MenuButtonFont $produceButton
+        Set-MenuButtonFont $upgradeButton
     }
+    $bottomY = 180 + ($stageIndices.Count * 90)
+    $labelY = $bottomY + 55
+    $controls.AutomationButton.Location = New-Object System.Drawing.Point(20, $bottomY)
+    $controls.SellButton.Location = New-Object System.Drawing.Point(360, $bottomY)
+    $controls.AutomationLabel.Location = New-Object System.Drawing.Point(20, $labelY)
     $required = [int](Get-Cfg 'Mining_AutoRequiredLevel' 5)
     $ready = $true
-    foreach ($stage in $state.Stages) { if ($stage.Level -lt $required) { $ready = $false } }
+    foreach ($stageIndex in $stageIndices) { if ($state.Stages[$stageIndex].Level -lt $required) { $ready = $false } }
     $autoCost = Get-MiningAutoCost $package
     if ($state.AutoEnabled) {
         $controls.AutomationButton.Text = 'OTOMATISASI AKTIF (Mandor/Conveyor)'
@@ -327,4 +442,40 @@ function Update-MiningUi($entry) {
     $controls.SellButton.Enabled = ($state.Warehouse -gt 0)
     Set-MenuButtonFont $controls.AutomationButton
     Set-MenuButtonFont $controls.SellButton
+}
+
+function Update-HebelFactoryUi($entry) {
+    if ($null -eq $entry -or $null -eq $Global:FactoryControls -or $null -eq $Global:FactoryStageLabels -or $Global:FactoryStageLabels.Count -lt 2 -or $Global:FactoryProduceButtons.Count -lt 2 -or $Global:FactoryUpgradeButtons.Count -lt 2) { return }
+    $package = Get-HebelFactoryPackage $entry
+    if ($null -eq $package) { return }
+    $controls = $Global:FactoryControls
+    $state = Get-MiningBusinessState $entry
+    $key = Get-MiningBusinessKey $entry
+    $Global:FactoryCurrentKey = $key
+    $money = [double]$Global:GameState.Player.Money
+    $controls.Title.Text = $package.Factory.ToUpper() + ' (AKTIF)'
+    $controls.Status.Text = ("Saldo: Rp {0:N0} | Gudang pabrik: {1:N0} / {2:N0} {3}" -f $money, $state.Warehouse, $state.Capacity, $package.Unit)
+    $code = [string](Get-EntryField $entry 'KodeBadanUsaha')
+    if ($code -eq '') { $code = '-' }
+    $controls.Meta.Text = ("Kode: {0} | Buka: {1}" -f $code, (Get-GoodsBusinessDateText $entry))
+    $controls.Chain.Text = $package.Chain
+    $stageIndices = @(Get-MiningStageIndices $entry)
+    if ($stageIndices.Count -lt 2) { return }
+    for ($row = 0; $row -lt 2; $row++) {
+        $stageIndex = $stageIndices[$row]
+        $stage = $state.Stages[$stageIndex]
+        $stageLabel = $Global:FactoryStageLabels[$row]
+        $produceButton = $Global:FactoryProduceButtons[$row]
+        $upgradeButton = $Global:FactoryUpgradeButtons[$row]
+        $stageLabel.Visible = $true
+        $produceButton.Visible = $true
+        $upgradeButton.Visible = $true
+        $stageLabel.Text = ("{0}. {1} (Lv.{2}) : {3:N0} {4}/klik" -f ($stageIndex + 1), $stage.Name, $stage.Level, $stage.Output, $package.Unit)
+        $produceButton.Text = $stage.Action
+        $produceButton.Enabled = ($state.Warehouse -lt $state.Capacity)
+        $upgradeButton.Text = ("UPGRADE: Rp {0:N0}" -f $stage.UpgradeCost)
+        $upgradeButton.Enabled = ($money -ge $stage.UpgradeCost)
+        Set-MenuButtonFont $produceButton
+        Set-MenuButtonFont $upgradeButton
+    }
 }
