@@ -2950,12 +2950,88 @@ $Global:MiningControls = @{
     SellButton = $btnMineSell
 }
 
+$panelGoodsFactory = New-Object System.Windows.Forms.Panel
+$panelGoodsFactory.Dock = [System.Windows.Forms.DockStyle]::Fill
+$panelGoodsFactory.Visible = $false
+$panelGoodsContent.Controls.Add($panelGoodsFactory)
+
+$lblFactoryTitle = New-Object System.Windows.Forms.Label
+$lblFactoryTitle.Text = "PABRIK HEBEL"
+$lblFactoryTitle.Font = New-Object System.Drawing.Font("Segoe UI", 16, [System.Drawing.FontStyle]::Bold)
+$lblFactoryTitle.ForeColor = $ColorSuccess
+$lblFactoryTitle.Location = New-Object System.Drawing.Point(20, 20)
+$lblFactoryTitle.AutoSize = $true
+$panelGoodsFactory.Controls.Add($lblFactoryTitle)
+
+$lblFactoryStatus = New-Object System.Windows.Forms.Label
+$lblFactoryStatus.Text = "Saldo: - | Gudang pabrik: -"
+$lblFactoryStatus.Font = New-Object System.Drawing.Font("Segoe UI", 11, [System.Drawing.FontStyle]::Bold)
+$lblFactoryStatus.ForeColor = $ColorText
+$lblFactoryStatus.Location = New-Object System.Drawing.Point(20, 60)
+$lblFactoryStatus.AutoSize = $true
+$panelGoodsFactory.Controls.Add($lblFactoryStatus)
+
+$lblFactoryMeta = New-Object System.Windows.Forms.Label
+$lblFactoryMeta.Text = "Memuat data pabrik..."
+$lblFactoryMeta.Font = New-Object System.Drawing.Font("Segoe UI", 9)
+$lblFactoryMeta.ForeColor = [System.Drawing.Color]::Gray
+$lblFactoryMeta.Location = New-Object System.Drawing.Point(20, 90)
+$lblFactoryMeta.AutoSize = $true
+$panelGoodsFactory.Controls.Add($lblFactoryMeta)
+
+$lblFactoryChain = New-Object System.Windows.Forms.Label
+$lblFactoryChain.Text = "Memuat rantai pasok..."
+$lblFactoryChain.Font = New-Object System.Drawing.Font("Segoe UI", 9)
+$lblFactoryChain.ForeColor = $ColorAccent
+$lblFactoryChain.Location = New-Object System.Drawing.Point(20, 120)
+$lblFactoryChain.AutoSize = $false
+$lblFactoryChain.Size = New-Object System.Drawing.Size(600, 40)
+$panelGoodsFactory.Controls.Add($lblFactoryChain)
+
+$Global:FactoryCurrentKey = ""
+$Global:FactoryStageLabels = @()
+$Global:FactoryProduceButtons = @()
+$Global:FactoryUpgradeButtons = @()
+for ($i = 0; $i -lt 2; $i++) {
+    $stageIndex = $i + 1
+    $y = 170 + ($i * 90)
+    $stageLabel = New-Object System.Windows.Forms.Label
+    $stageLabel.Text = ("Stage {0}" -f $stageIndex)
+    $stageLabel.Font = New-Object System.Drawing.Font("Segoe UI", 10)
+    $stageLabel.ForeColor = $ColorText
+    $stageLabel.Location = New-Object System.Drawing.Point(20, $y)
+    $stageLabel.AutoSize = $false
+    $stageLabel.Size = New-Object System.Drawing.Size(400, 50)
+    $panelGoodsFactory.Controls.Add($stageLabel)
+    $Global:FactoryStageLabels += $stageLabel
+
+    $produceButton = Create-ActionButton "PRODUKSI" 430 $y 130 32 $ColorAccent
+    $produceButton.Tag = $stageIndex
+    $produceButton.Add_Click({ Invoke-MiningProduction $Global:FactoryCurrentKey ([int]$this.Tag) })
+    $panelGoodsFactory.Controls.Add($produceButton)
+    $Global:FactoryProduceButtons += $produceButton
+
+    $upgradeButton = Create-ActionButton "UPGRADE" 430 ($y + 36) 130 32 $ColorSuccess
+    $upgradeButton.Tag = $stageIndex
+    $upgradeButton.Add_Click({ Invoke-MiningUpgrade $Global:FactoryCurrentKey ([int]$this.Tag) })
+    $panelGoodsFactory.Controls.Add($upgradeButton)
+    $Global:FactoryUpgradeButtons += $upgradeButton
+}
+
+$Global:FactoryControls = @{
+    Title = $lblFactoryTitle
+    Status = $lblFactoryStatus
+    Meta = $lblFactoryMeta
+    Chain = $lblFactoryChain
+}
+
 $Global:GoodsOpenJenis = ""
 function Show-GoodsPanel($panel) {
     $panelBuild.Visible = $false
     $panelMarket.Visible = $false
     $panelGoodsOpen.Visible = $false
     $panelGoodsMine.Visible = $false
+    $panelGoodsFactory.Visible = $false
     $panelWorker.Visible = $false
     $panel.Visible = $true
     $Global:GoodsPanelLast = $panel
@@ -3123,10 +3199,31 @@ function Show-GoodsActiveUi($entry) {
     $btnGoodsOpen.Enabled = $false
 }
 
+function Show-HebelFactoryBusiness($entry) {
+    if ($null -eq $entry) { return }
+    $package = Get-HebelFactoryPackage $entry
+    if ($null -eq $package) {
+        Show-GoodsPanel $panelGoodsOpen
+        Show-GoodsActiveUi $entry
+        return
+    }
+    $changed = Initialize-HebelFactoryBusiness $entry
+    if ($changed) { Save-MiningBusiness $entry }
+    Show-GoodsPanel $panelGoodsFactory
+    Update-HebelFactoryUi $entry
+}
+
 function Set-GoodsOpenUi([string]$jenis) {
     $Global:GoodsOpenJenis = $jenis
     $owned = @(Get-GoodsBusinesses | Where-Object { [string](Get-EntryField $_ 'Jenis') -eq $jenis })
     if ($owned.Count -gt 0) {
+        if ($jenis -eq 'PABRIK') {
+            $factoryPackage = Get-HebelFactoryPackage $owned[0]
+            if ($null -ne $factoryPackage) {
+                Show-HebelFactoryBusiness $owned[0]
+                return
+            }
+        }
         if ($jenis -eq 'TAMBANG') {
             Show-GoodsPanel $panelGoodsMine
             Update-MiningUi $owned[0]
@@ -3211,6 +3308,11 @@ function Open-GoodsBusiness {
             Set-MiningEntryField $entry 'AutoEnabled' $false
         }
     }
+    $factoryPackage = $null
+    if ($jenis -eq 'PABRIK') {
+        $factoryPackage = Get-HebelFactoryPackage $entry
+        if ($null -ne $factoryPackage) { $null = Initialize-HebelFactoryBusiness $entry }
+    }
     $newList = @()
     foreach ($b in $list) { $newList += $b }
     $newList += $entry
@@ -3221,6 +3323,8 @@ function Open-GoodsBusiness {
     if ($jenis -eq 'TAMBANG') {
         Show-GoodsPanel $panelGoodsMine
         Update-MiningUi $entry
+    } elseif ($null -ne $factoryPackage) {
+        Show-HebelFactoryBusiness $entry
     } else {
         Show-GoodsPanel $panelGoodsOpen
         Show-GoodsActiveUi $entry
@@ -5791,6 +5895,10 @@ function Update-AllUI {
     if ($null -ne $panelGoodsMine -and $panelGoodsMine.Visible -and $null -ne $Global:MiningCurrentKey) {
         $mineEntry = Get-MiningBusinessByKey $Global:MiningCurrentKey
         if ($null -ne $mineEntry) { Update-MiningUi $mineEntry }
+    }
+    if ($null -ne $panelGoodsFactory -and $panelGoodsFactory.Visible -and $null -ne $Global:FactoryCurrentKey) {
+        $factoryEntry = Get-MiningBusinessByKey $Global:FactoryCurrentKey
+        if ($null -ne $factoryEntry) { Update-HebelFactoryUi $factoryEntry }
     }
     $totalVal = 0.0; $totalCost = 0.0
     
