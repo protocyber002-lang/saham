@@ -177,7 +177,7 @@ if (@($errors).Count -gt 0) {
     exit 1
 }
 Check 'Parser DashboardGUI.ps1' $true
-$functionNames = @('Enqueue-HistoryRefresh', 'Get-HistoryFor', 'Restore-HistoryFromMain', 'Process-HistRefreshQ', 'Stop-HistoryRefreshWorker', 'Fetch-HistoryPts', 'Load-StocksData', 'Get-HistPointTime', 'Get-OldChartPoints', 'Get-ChartHistoryFor')
+$functionNames = @('Enqueue-HistoryRefresh', 'Get-HistoryFor', 'Restore-HistoryFromMain', 'Process-HistRefreshQ', 'Stop-HistoryRefreshWorker', 'Fetch-HistoryPts', 'Load-StocksData', 'Get-HistPointTime', 'Get-ChartWindowCutoff', 'Get-OldChartPoints', 'Get-ChartHistoryFor')
 $functions = $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)
 foreach ($function in $functions) {
     if ($functionNames -contains $function.Name) { Invoke-Expression $function.Extent.Text }
@@ -197,6 +197,17 @@ $utcPoint = [PSCustomObject]@{ Time = $utcExpected.ToString('o'); Price = 100.0 
 $utcParsed = Get-HistPointTime $utcPoint $null
 $utcTimeOk = ($null -ne $utcParsed -and $utcParsed.Kind -eq [DateTimeKind]::Local -and [Math]::Abs(($utcParsed.ToUniversalTime() - $utcExpected).TotalSeconds) -lt 1.0)
 Check 'Timestamp UTC dinormalisasi ke waktu lokal untuk renderer' $utcTimeOk
+$windowLatestUtc = [DateTime]::UtcNow.AddMinutes(-90)
+$windowOldPoints = @(
+    [PSCustomObject]@{ Time = [DateTime]::UtcNow.AddHours(-2).ToString('o'); Price = 100.0 },
+    [PSCustomObject]@{ Time = $windowLatestUtc.ToString('o'); Price = 110.0 }
+)
+$windowCutoff = Get-ChartWindowCutoff $windowOldPoints ([DateTime]::Now) 1.0
+$windowExpected = $windowLatestUtc.ToLocalTime().AddMinutes(-1.0)
+Check 'Window chart memakai data terbaru saat timeframe lebih kecil dari umur data' ([Math]::Abs(($windowCutoff - $windowExpected).TotalSeconds) -lt 2.0)
+$windowCurrentPoint = [PSCustomObject]@{ Time = [DateTime]::Now.AddSeconds(-30).ToString('o'); Price = 110.0 }
+$windowCurrentCutoff = Get-ChartWindowCutoff @($windowCurrentPoint) ([DateTime]::Now) 1.0
+Check 'Window chart tetap memakai cutoff sekarang saat data masih segar' ([Math]::Abs(($windowCurrentCutoff - [DateTime]::Now.AddMinutes(-1.0)).TotalSeconds) -lt 2.0)
 try {
     Invoke-ChartScenario -Root $jsonRoot -Ticker 'SMOKECHART' -ExpectedOldPrice 100.0 -ExpectedFreshPrice 110.0 -RealDelay:$WaitRealDelay -Label 'JSON fallback'
     Check 'Skenario JSON fallback worker-to-chart' $true

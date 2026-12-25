@@ -6608,6 +6608,18 @@ function Get-HistPointTime($pt, $fallback) {
     return $fallback
 }
 
+function Get-ChartWindowCutoff($Points, [DateTime]$Now, [double]$Minutes) {
+    $cutoff = $Now.AddMinutes(-$Minutes)
+    $latest = $null
+    foreach ($point in @($Points)) {
+        $time = Get-HistPointTime $point $null
+        if ($null -eq $time -or $time -ge $cutoff) { return $cutoff }
+        if ($null -eq $latest -or $time -gt $latest) { $latest = $time }
+    }
+    if ($null -ne $latest) { return $latest.AddMinutes(-$Minutes) }
+    return $cutoff
+}
+
 function Get-OldChartPoints($Points, [DateTime]$Cutoff) {
     $old = New-Object System.Collections.Generic.List[object]
     foreach ($point in @($Points)) {
@@ -6786,6 +6798,7 @@ function Update-StockCards([object[]]$stocks = $null) {
             try {
                 if ($forceHist) { Enqueue-HistoryRefresh $tk }
                 $hist = @(Get-ChartHistoryFor $s)
+                $cutoff = Get-ChartWindowCutoff $hist $now 60.0
                 if ($hist.Count -gt 0) {
                     $total = $hist.Count
                     if ($total -gt 0) {
@@ -6915,12 +6928,12 @@ function Update-Chart {
         $minPrice = [double]::MaxValue
         $maxPrice = [double]::MinValue
         $now = [DateTime]::Now
-        $cutoff = $now.AddMinutes(-$Global:CurrentTimeframe)
+        $selHistArr = @($selHist)
+        $cutoff = Get-ChartWindowCutoff $selHistArr $now $Global:CurrentTimeframe
         # buffer candle utk agregasi (digambar setelah loop)
         $cBuf = @()
 
         # hemat parse: data urut waktu naik - cari titik pertama dalam window dr belakang
-        $selHistArr = @($selHist)
         $startIdx = 0
         for ($si = $selHistArr.Count - 1; $si -ge 0; $si--) {
             $dt0 = Get-HistPointTime $selHistArr[$si] $null
