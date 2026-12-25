@@ -124,6 +124,9 @@ $Global:Config = @{
     SmartTradingPrice        = 50000.0  # harga 1 lembar pertama (default)
     SmartTradingDefaultQty   = 100      # default smart buy (lembar)
     SmartTradingPriceStep    = 5000.0   # tambahan harga per lembar tambahan
+    SmartTradingMaxUses      = 10.0
+    SmartTradingRiseTrigger  = 1.0
+    SmartTradingDropTrigger  = 1.0
     SmartTradingCooldownSec  = 3600.0
 
     # --- JENIS RUMAH (Developer Bangunan) ---
@@ -229,6 +232,14 @@ function Import-WorkConfigOverride {
 }
 
 $Global:ConfigDefaults = $Global:Config.Clone()
+function Reset-ConfigToDefaults {
+    param($Target)
+    if ($null -eq $Target -or $null -eq $Global:ConfigDefaults) { return }
+    $Target.Clear()
+    foreach ($key in $Global:ConfigDefaults.Keys) {
+        $Target[$key] = $Global:ConfigDefaults[$key]
+    }
+}
 $cfgRoot = ""
 try { $cfgRoot = Split-Path -Parent $PSScriptRoot } catch { }
 if ([string]::IsNullOrEmpty($cfgRoot)) { $cfgRoot = (Get-Location).Path }

@@ -107,7 +107,10 @@ $GroupDefs = @(
     @{ Nama = "Smart Trading"; Baris = @(
         @{ K = 'SmartTradingPrice'; D = 'Harga 1 lembar pertama (Rp)' }
         @{ K = 'SmartTradingPriceStep'; D = 'Tambahan harga per lembar tambahan (Rp)' }
-        @{ K = 'SmartTradingCooldownSec'; D = 'Lama cooldown' }
+        @{ K = 'SmartTradingMaxUses'; D = 'Maksimal penggunaan sebelum cooldown' }
+        @{ K = 'SmartTradingRiseTrigger'; D = 'Trigger naik dari harga beli (Rp)' }
+        @{ K = 'SmartTradingDropTrigger'; D = 'Trigger turun dari puncak (Rp)' }
+        @{ K = 'SmartTradingCooldownSec'; D = 'Lama cooldown (detik; preset tersedia)' }
     ) }
     @{ Nama = "Tambang"; Baris = @(
         @{ K = 'Mining_PasirFilterOpenCost'; D = 'Harga buka Pasir Filter (Rp)' }
@@ -160,17 +163,19 @@ function Convert-AdminNumber([string]$txt) {
 
 function Set-AdminComboValue($box, [double]$value) {
     foreach ($item in $box.Items) {
-        if ([double]$item.Value -eq $value) {
+        if ([Math]::Abs([double]$item.Value - $value) -lt 0.000001) {
             $box.SelectedItem = $item
             return
         }
     }
-    if ($box.Items.Count -gt 0) { $box.SelectedIndex = $box.Items.Count - 1 }
+    $box.SelectedItem = $null
+    $box.Text = Format-AdminNumber $value
 }
 
 function Save-WorkConfig([hashtable]$obj) {
-    if (Write-JsonSafe $AdminWorkCfgPath $obj 3) { return }
+    if (Write-JsonSafe $AdminWorkCfgPath $obj 10) { return $true }
     [System.Windows.Forms.MessageBox]::Show("Gagal menulis work_config.json setelah 10 percobaan (file mungkin terkunci proses lain).")
+    return $false
 }
 
 function Read-AdminStocksRaw {
@@ -244,6 +249,85 @@ function Test-AdminProfileLock($name) {
     return $null
 }
 
+function Test-AdminSmartTradingFlag([string]$name) {
+    return ($name -eq 'SmartUses' -or $name -eq 'SmartCooldownUntil' -or $name -eq 'SmartCooldownStartedUtc' -or $name.StartsWith('PremST_') -or $name.StartsWith('PremSTBuy_') -or $name.StartsWith('PremSTPeak_'))
+}
+
+function Reset-AdminSmartTradingFlags($data) {
+    $flags = Get-EntryField $data 'Flags'
+    if ($null -eq $flags) { return 0 }
+    $removed = 0
+    if ($flags -is [System.Collections.IDictionary]) {
+        foreach ($key in @($flags.Keys)) {
+            if (Test-AdminSmartTradingFlag ([string]$key)) {
+                $null = $flags.Remove($key)
+                $removed++
+            }
+        }
+    } else {
+        foreach ($property in @($flags.PSObject.Properties)) {
+            if (Test-AdminSmartTradingFlag ([string]$property.Name)) {
+                $flags.PSObject.Properties.Remove($property.Name)
+                $removed++
+            }
+        }
+    }
+    return $removed
+}
+
+function Read-AdminProfileForReset([string]$Path) {
+    $raw = [System.IO.File]::ReadAllText($Path, [System.Text.Encoding]::UTF8)
+    $clean = $raw -replace "^\uFEFF", ""
+    if ([string]::IsNullOrWhiteSpace($clean)) { throw "File profil kosong" }
+    $data = ConvertFrom-Json -InputObject $clean
+    if ($null -eq $data -or $data -is [System.Array]) { throw "Format profil tidak valid" }
+    return $data
+}
+
+function Reset-AllProfilesSmartTrading {
+    $updated = @()
+    $skipped = @()
+    $failed = @()
+    $warnings = @()
+    $files = @()
+    if (Test-Path $AdminProfilesDir) {
+        $files = @(Get-ChildItem $AdminProfilesDir -Filter "*.json" -File -ErrorAction SilentlyContinue)
+    }
+    foreach ($file in $files) {
+        $name = $file.BaseName
+        $lock = Test-AdminProfileLock $name
+        if ($lock) {
+            $skipped += ("{0} (PID {1})" -f $name, $lock.Pid)
+            continue
+        }
+        try {
+            $data = Read-AdminProfileForReset $file.FullName
+            $null = Reset-AdminSmartTradingFlags $data
+            $lockAgain = Test-AdminProfileLock $name
+            if ($lockAgain) {
+                $skipped += ("{0} (PID {1})" -f $name, $lockAgain.Pid)
+                continue
+            }
+            if (-not (Write-JsonSafe $file.FullName $data 10)) {
+                $failed += $name
+                continue
+            }
+            try {
+                Copy-Item -LiteralPath $file.FullName -Destination ($file.FullName + ".bak") -Force -ErrorAction Stop
+            } catch {
+                if (-not (Write-JsonSafe ($file.FullName + ".bak") $data 10)) {
+                    $warnings += $name
+                    $failed += ("{0} (backup)" -f $name)
+                }
+            }
+            $updated += $name
+        } catch {
+            $failed += ("{0} ({1})" -f $name, $_.Exception.Message)
+        }
+    }
+    return @{ Total = $files.Count; Updated = $updated; Skipped = $skipped; Failed = $failed; Warnings = $warnings }
+}
+
 function Fill-Boxes {
     $ov = Get-OverrideKeys
     foreach ($k in $Global:AdminBoxes.Keys) {
@@ -282,15 +366,33 @@ function Reload-Config {
 
 function Save-FromBoxes {
     $obj = @{}
+    $existing = Read-JsonSafe $AdminWorkCfgPath $null
+    if ($null -ne $existing) {
+        if ($existing -is [System.Collections.IDictionary]) {
+            foreach ($key in $existing.Keys) { $obj[[string]$key] = $existing[$key] }
+        } else {
+            foreach ($property in $existing.PSObject.Properties) { $obj[[string]$property.Name] = $property.Value }
+        }
+    }
+    foreach ($key in @($Global:AdminBoxes.Keys)) { $null = $obj.Remove($key) }
+    $overrideCount = 0
     foreach ($k in $Global:AdminBoxes.Keys) {
         $box = $Global:AdminBoxes[$k]
         $txt = ([string]$box.Text).Trim()
         if ($box -is [System.Windows.Forms.ComboBox]) {
-            if ($null -eq $box.SelectedItem) {
-                [System.Windows.Forms.MessageBox]::Show(("Pilihan tidak valid untuk " + $k))
+            $val = [double]::NaN
+            foreach ($item in $box.Items) {
+                $itemValue = [double]$item.Value
+                if ([string]$item.Text -eq $txt -or (Format-AdminNumber $itemValue) -eq $txt) {
+                    $val = $itemValue
+                    break
+                }
+            }
+            if ([double]::IsNaN($val)) { $val = Convert-AdminNumber $txt }
+            if ([double]::IsNaN($val)) {
+                [System.Windows.Forms.MessageBox]::Show(("Nilai cooldown tidak valid untuk " + $k + ". Pilih preset atau masukkan angka detik."))
                 return
             }
-            $val = [double]$box.SelectedItem.Value
         } else {
             $val = Convert-AdminNumber $txt
             if ([double]::IsNaN($val)) {
@@ -303,11 +405,14 @@ function Save-FromBoxes {
             return
         }
         $defVal = [double]$Global:ConfigDefaults[$k]
-        if ([Math]::Abs($val - $defVal) -gt 0.000001) { $obj[$k] = $val }
+        if ([Math]::Abs($val - $defVal) -gt 0.000001) {
+            $obj[$k] = $val
+            $overrideCount++
+        }
     }
-    Save-WorkConfig $obj
+    if (-not (Save-WorkConfig $obj)) { return }
     Reload-Config
-    [System.Windows.Forms.MessageBox]::Show(("Tersimpan! Override aktif: " + $obj.Count + " nilai. Game GUI/TUI yang sedang jalan akan memuatnya otomatis dalam 3 detik."))
+    [System.Windows.Forms.MessageBox]::Show(("Tersimpan! Override AdminGUI: " + $overrideCount + " nilai. Pengaturan lain dipertahankan; Dashboard akan memuat ulang dalam 3 detik."))
 }
 
 $form = New-Object System.Windows.Forms.Form
@@ -520,7 +625,7 @@ foreach ($g in $GroupDefs) {
             $page.Controls.Add($lbl)
             if ($b.K -eq 'SmartTradingCooldownSec') {
                 $box = New-Object System.Windows.Forms.ComboBox
-                $box.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
+                $box.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDown
                 $box.DisplayMember = 'Text'
                 $box.ValueMember = 'Value'
                 [void]$box.Items.Add([PSCustomObject]@{ Text = '15 menit'; Value = 900.0 })
@@ -852,18 +957,46 @@ $panelBottom.Controls.Add($btnSave)
 
 $btnReset = Create-AdminButton "Hapus Semua Override" 260 190 ([System.Drawing.Color]::FromArgb(180, 60, 60))
 $btnReset.Add_Click({
-    Save-WorkConfig @{}
-    Reload-Config
-    [System.Windows.Forms.MessageBox]::Show("Semua override dihapus - kembali ke default Config.ps1.")
+    if (Save-WorkConfig @{}) {
+        Reload-Config
+        [System.Windows.Forms.MessageBox]::Show("Semua override dihapus - kembali ke default Config.ps1.")
+    }
 })
 $panelBottom.Controls.Add($btnReset)
+
+$btnSmartReset = Create-AdminButton "Reset Smart Trading" 460 190 ([System.Drawing.Color]::FromArgb(180, 60, 60))
+$btnSmartReset.Add_Click({
+    $files = @()
+    if (Test-Path $AdminProfilesDir) { $files = @(Get-ChildItem $AdminProfilesDir -Filter "*.json" -File -ErrorAction SilentlyContinue) }
+    if ($files.Count -eq 0) {
+        [System.Windows.Forms.MessageBox]::Show("Belum ada file profil di Data\profiles.")
+        return
+    }
+    $answer = [System.Windows.Forms.MessageBox]::Show(("Reset usage Smart Trading untuk SEMUA profil?" + [Environment]::NewLine + [Environment]::NewLine + "Dihapus: sisa penggunaan, cooldown (termasuk cooldown lama), dan flag Smart Trading aktif." + [Environment]::NewLine + "Dipertahankan: cash, saham, preferensi jumlah lembar, flag lain, dan ledger/history." + [Environment]::NewLine + [Environment]::NewLine + "Profil yang sedang terbuka akan dilewati; tutup profil tersebut lalu jalankan Reset lagi."), "Konfirmasi Reset Smart Trading", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
+    if ($answer -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+    $result = Reset-AllProfilesSmartTrading
+    Update-ProfilTabUI
+    $updatedCount = @($result.Updated).Count
+    $skippedCount = @($result.Skipped).Count
+    $failedCount = @($result.Failed).Count
+    $warningCount = @($result.Warnings).Count
+    $lines = @(("Total profil: {0}" -f $result.Total), ("Diperbarui: {0} profil" -f $updatedCount), ("Dilewati karena sedang terbuka: {0}" -f $skippedCount), ("Gagal: {0}" -f $failedCount))
+    if ($skippedCount -gt 0) { $lines += ("Dilewati: " + ($result.Skipped -join ", ")) }
+    if ($failedCount -gt 0) { $lines += ("Gagal: " + ($result.Failed -join ", ")) }
+    if ($warningCount -gt 0) { $lines += ("Backup perlu diperiksa: " + ($result.Warnings -join ", ")) }
+    $lines += "Cash, saham, preferensi jumlah lembar, flag lain, dan ledger/history tidak diubah."
+    if ($skippedCount -gt 0) { $lines += "Tutup profil yang dilewati lalu jalankan Reset lagi." }
+    [System.Windows.Forms.MessageBox]::Show(($lines -join [Environment]::NewLine), "Hasil Reset Smart Trading", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Information)
+})
+$panelBottom.Controls.Add($btnSmartReset)
 
 $lblStatus = New-Object System.Windows.Forms.Label
 $lblStatus.Text = ""
 $lblStatus.Font = New-Object System.Drawing.Font("Segoe UI", 8)
 $lblStatus.ForeColor = [System.Drawing.Color]::Gray
-$lblStatus.Location = New-Object System.Drawing.Point(460, 18)
-$lblStatus.AutoSize = $true
+$lblStatus.Location = New-Object System.Drawing.Point(660, 18)
+$lblStatus.Size = New-Object System.Drawing.Size(170, 34)
+$lblStatus.AutoSize = $false
 $panelBottom.Controls.Add($lblStatus)
 
 Fill-Boxes
