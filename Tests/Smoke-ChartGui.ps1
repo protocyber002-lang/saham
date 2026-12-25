@@ -91,9 +91,21 @@ try {
     Assert-Gui ($series.MarkerStyle -ne [System.Windows.Forms.DataVisualization.Charting.MarkerStyle]::None) 'Marker satu titik tidak aktif'
     Write-Host 'PASS: Grafik besar satu titik tetap memiliki axis dan marker'
 
+    $Global:CurrentTimeframe = 1
     $script:TestHistory = @(
         [PSCustomObject]@{ Time = $nowUtc.AddMinutes(-5).ToString('o'); C = 100.0; Price = 100.0 },
-        [PSCustomObject]@{ Time = $nowUtc.AddMinutes(-1).ToString('o'); C = 110.0; Price = 110.0 }
+        [PSCustomObject]@{ Time = $nowUtc.AddMinutes(-2).ToString('o'); C = 110.0; Price = 110.0 }
+    )
+    $script:ChartForceDraw = $true
+    Update-Chart
+    Assert-Gui ($chart.Series[0].Points.Count -ge 1) 'Grafik besar kosong saat seluruh data lebih tua dari timeframe'
+    Assert-Gui ($chartArea.AxisX.Minimum -lt $chartArea.AxisX.Maximum) 'Axis data lama kolaps'
+    Write-Host 'PASS: Grafik besar memakai jendela data lama yang tersedia'
+    $Global:CurrentTimeframe = 60
+
+    $script:TestHistory = @(
+        [PSCustomObject]@{ Time = $nowUtc.AddHours(-2).ToString('o'); C = 100.0; Price = 100.0 },
+        [PSCustomObject]@{ Time = $nowUtc.AddMinutes(-90).ToString('o'); C = 110.0; Price = 110.0 }
     )
     $parent = New-Object System.Windows.Forms.Panel
     $parent.Size = New-Object System.Drawing.Size(300, 200)
@@ -137,7 +149,7 @@ try {
     Assert-Gui ($dashboardText.Contains('$series.XValueType = [System.Windows.Forms.DataVisualization.Charting.ChartValueType]::DateTime')) 'Series grafik besar tidak deklaratif DateTime'
     Assert-Gui ($dashboardText.Contains('$miniSeries.XValueType = [System.Windows.Forms.DataVisualization.Charting.ChartValueType]::DateTime')) 'Series kartu tidak deklaratif DateTime'
     Write-Host 'PASS: Inisialisasi produksi deklaratif DateTime untuk kedua series'
-    Write-Host 'GUI SMOKE RESULT: 4/4 PASS'
+    Write-Host 'GUI SMOKE RESULT: 5/5 PASS'
 } finally {
     try { $chart.Dispose() } catch { }
     try { $mini.Dispose() } catch { }
