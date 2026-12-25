@@ -28,6 +28,43 @@ function Convert-WorkerPoint($point) {
     return [PSCustomObject]@{ Time = $timeText; O = $oValue; H = $hValue; L = $lValue; C = $cValue; Price = $priceValue }
 }
 
+function Get-WorkerHistory([string]$Ticker) {
+    $connection = $null
+    $command = $null
+    $reader = $null
+    try {
+        $database = Join-Path $Root "Data\game.db"
+        if (-not (Test-Path $database)) { return $null }
+        Import-DbAssembly | Out-Null
+        $connection = New-Object System.Data.SQLite.SQLiteConnection
+        $connection.ConnectionString = ("Data Source={0};Version=3;Read Only=True;" -f $database)
+        $connection.Open()
+        $command = $connection.CreateCommand()
+        $command.CommandText = "SELECT TimeIso, O, H, L, C FROM stock_history WHERE Ticker = @ticker ORDER BY TimeIso DESC LIMIT 1000;"
+        $command.CommandTimeout = 10
+        $null = $command.Parameters.AddWithValue("@ticker", $Ticker)
+        $reader = $command.ExecuteReader()
+        $rows = New-Object System.Collections.Generic.List[object]
+        while ($reader.Read()) {
+            $rows.Add([PSCustomObject]@{
+                Time = [string]$reader.GetValue(0)
+                O = [double]$reader.GetValue(1)
+                H = [double]$reader.GetValue(2)
+                L = [double]$reader.GetValue(3)
+                C = [double]$reader.GetValue(4)
+            })
+        }
+        $ordered = New-Object System.Collections.Generic.List[object]
+        for ($i = $rows.Count - 1; $i -ge 0; $i--) { $ordered.Add($rows[$i]) }
+        $result = $ordered.ToArray()
+        return ,$result
+    } catch { return $null } finally {
+        if ($null -ne $reader) { try { $reader.Dispose() } catch { } }
+        if ($null -ne $command) { try { $command.Dispose() } catch { } }
+        if ($null -ne $connection) { try { $connection.Dispose() } catch { } }
+    }
+}
+
 $stocks = @()
 try { $stocks = Read-JsonSafe (Join-Path $Root "Data\stocks.json") @() } catch { $stocks = @() }
 if ($null -eq $stocks) { $stocks = @() }
@@ -40,12 +77,23 @@ foreach ($stock in $stocks) {
 }
 
 $result = @{}
+$failed = @{}
+$database = Join-Path $Root "Data\game.db"
+$databaseExists = Test-Path $database
 foreach ($ticker in @($TickerCsv -split ',')) {
     $ticker = [string]$ticker.Trim()
     if ([string]::IsNullOrWhiteSpace($ticker)) { continue }
     $points = $null
+    $readFailed = $false
     try {
-        $rows = Get-StockHistoryDB -Ticker $ticker -Limit 1000
+        $rows = $null
+        for ($attempt = 0; $attempt -lt 3; $attempt++) {
+            $rows = Get-WorkerHistory $ticker
+            if ($null -ne $rows) { break }
+            if (-not $databaseExists -or $attempt -eq 2) { break }
+            Start-Sleep -Milliseconds 200
+        }
+        if ($null -eq $rows -and $databaseExists) { $readFailed = $true }
         if ($null -ne $rows -and @($rows).Count -gt 0) {
             $list = New-Object System.Collections.Generic.List[object]
             foreach ($row in @($rows)) {
@@ -71,7 +119,10 @@ foreach ($ticker in @($TickerCsv -split ',')) {
             } catch { $points = @() }
         }
     }
+    if (@($points).Count -gt 0) { $readFailed = $false }
+    if ($readFailed -and @($points).Count -eq 0) { $failed[$ticker] = $true }
+    elseif ($failed.ContainsKey($ticker)) { $null = $failed.Remove($ticker) }
     $result[$ticker] = $points
 }
 
-return @{ Result = $result }
+return @{ Result = $result; Failed = $failed }
