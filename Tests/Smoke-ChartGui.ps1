@@ -69,6 +69,13 @@ $Global:IsZoomed = $false
 $Global:ZoomLevel = 1.0
 $script:ChartForceDraw = $true
 $script:ChartLastKey = ''
+$ColorBg = [System.Drawing.Color]::FromArgb(24, 24, 28)
+$ColorPanel = [System.Drawing.Color]::FromArgb(36, 36, 42)
+$ColorText = [System.Drawing.Color]::FromArgb(220, 220, 225)
+$ColorAccent = [System.Drawing.Color]::FromArgb(0, 150, 255)
+$ColorSuccess = [System.Drawing.Color]::FromArgb(0, 200, 100)
+$ColorDanger = [System.Drawing.Color]::FromArgb(255, 60, 60)
+$ColorGrid = [System.Drawing.Color]::FromArgb(45, 45, 55)
 
 try {
     Update-Chart
@@ -119,9 +126,6 @@ try {
     $Global:CardStaggerDue = $true
     $Global:CardAutoLast = $null
     $lblCardCountdown = New-Object System.Windows.Forms.Label
-    $ColorSuccess = [System.Drawing.Color]::Green
-    $ColorDanger = [System.Drawing.Color]::Red
-    $ColorText = [System.Drawing.Color]::White
 
     Update-StockCards -stocks @($script:TestStock)
     Assert-Gui ($miniSeries.Points.Count -ge 1) 'Kartu saham tidak memiliki titik series'
