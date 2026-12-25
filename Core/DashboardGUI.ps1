@@ -2003,6 +2003,7 @@ $chart.ChartAreas.Add($chartArea)
 
 $series = New-Object System.Windows.Forms.DataVisualization.Charting.Series
 $series.ChartType = [System.Windows.Forms.DataVisualization.Charting.SeriesChartType]::Line
+$series.XValueType = [System.Windows.Forms.DataVisualization.Charting.ChartValueType]::DateTime
 $series.BorderWidth = 2
 $series.Color = $ColorAccent
 $series.MarkerStyle = [System.Windows.Forms.DataVisualization.Charting.MarkerStyle]::Circle
@@ -5852,6 +5853,19 @@ function Log-Perf([string]$stage, [double]$ms) {
     } catch { }
 }
 
+function Write-ChartError([string]$Key, $Err) {
+    try {
+        if ($null -eq $script:ChartErrorKeys) { $script:ChartErrorKeys = @{} }
+        if ($script:ChartErrorKeys.ContainsKey($Key)) { return }
+        $script:ChartErrorKeys[$Key] = $true
+        $message = [string]$Err
+        if ($null -ne $Err -and $null -ne $Err.Exception) { $message = $Err.Exception.Message }
+        $logPath = Join-Path (Join-Path $Global:RootPath 'Data') 'chart_gui.log'
+        $line = "[{0:o}] {1}: {2}" -f [DateTime]::Now, $Key, $message
+        [IO.File]::AppendAllText($logPath, $line + [Environment]::NewLine, [Text.Encoding]::UTF8)
+    } catch { }
+}
+
 function Update-AllUI {
     $swAll = [System.Diagnostics.Stopwatch]::StartNew()
     $swSub = [System.Diagnostics.Stopwatch]::StartNew()
@@ -6151,13 +6165,14 @@ function New-StockCard([string]$tk) {
         $mini.ChartAreas.Add($miniArea)
         $miniSeries = New-Object System.Windows.Forms.DataVisualization.Charting.Series
         $miniSeries.ChartType = [System.Windows.Forms.DataVisualization.Charting.SeriesChartType]::Line
+        $miniSeries.XValueType = [System.Windows.Forms.DataVisualization.Charting.ChartValueType]::DateTime
         $miniSeries.BorderWidth = 1
         $miniSeries.Color = $ColorAccent
         $miniSeries.MarkerStyle = [System.Windows.Forms.DataVisualization.Charting.MarkerStyle]::Circle
         $miniSeries.MarkerSize = 3
         $miniSeries.MarkerColor = $ColorAccent
         $mini.Series.Add($miniSeries)
-    } catch {}
+    } catch { Write-ChartError "New-StockCard/$tk" $_ }
 
     $clickHandler = {
         # Klik kartu saat mode layar penuh -> pulihkan tampilan normal dulu
@@ -6791,7 +6806,7 @@ function Update-StockCards([object[]]$stocks = $null) {
                             $pricePt = Get-HistPricePt $pt
                             if ($dt -ge $cutoff) {
                                 if (-not $haveBase) { $basePrice = $pricePt; $haveBase = $true }
-                                if ((($pts % $stride) -eq 0) -or ($pts -eq ($total - 1))) { [void]$info.Series.Points.AddXY($dt, $pricePt) }
+                                if ((($pts % $stride) -eq 0) -or ($pts -eq ($total - 1))) { [void]$info.Series.Points.AddXY([DateTime]$dt, [double]$pricePt) }
                                 $pts++
                             }
                         }
@@ -6808,7 +6823,7 @@ function Update-StockCards([object[]]$stocks = $null) {
                         }
                     }
                 }
-            } catch {}
+            } catch { Write-ChartError "Update-StockCards/$tk" $_ }
             $info.Base = $basePrice
         }
 
@@ -6934,11 +6949,11 @@ function Update-Chart {
                     } else {
                         if ($price -lt $minPrice) { $minPrice = $price }
                         if ($price -gt $maxPrice) { $maxPrice = $price }
-                        [void]$chart.Series[0].Points.AddXY($dt, $price)
+                        [void]$chart.Series[0].Points.AddXY([DateTime]$dt, [double]$price)
                     }
                 }
                 $idx++
-            } catch {}
+            } catch { Write-ChartError "Update-Chart/$Global:SelectedTicker" $_ }
         }
 
         # Agregasi candle: bila candle dalam rentang tampil terlalu banyak (>120),
@@ -6957,7 +6972,7 @@ function Update-Chart {
                     if ($cBuf[$bj].H -gt $bH) { $bH = $cBuf[$bj].H }
                     if ($cBuf[$bj].L -lt $bL) { $bL = $cBuf[$bj].L }
                 }
-                [void]$chart.Series[0].Points.AddXY($cBuf[$bi].Dt, $bH, $bL, $bO, $bC)
+                [void]$chart.Series[0].Points.AddXY([DateTime]$cBuf[$bi].Dt, [double]$bH, [double]$bL, [double]$bO, [double]$bC)
             }
         }
 
@@ -7575,10 +7590,10 @@ $timer.Add_Tick({
         $swStage.Restart()
         Process-HistRefreshQ
         if ($swStage.Elapsed.TotalMilliseconds -gt 200) { Log-Perf "TICK/HistRefresh" $swStage.Elapsed.TotalMilliseconds }
-        Update-AllUI
+        try { Update-AllUI } catch { Write-ChartError "TICK/Update-AllUI" $_ }
         if ($swStage.Elapsed.TotalMilliseconds -gt 200) { Log-Perf "TICK/Update-AllUI" $swStage.Elapsed.TotalMilliseconds }
         $swStage.Restart()
-        Update-Chart
+        try { Update-Chart } catch { Write-ChartError "TICK/Update-Chart" $_ }
         if ($swStage.Elapsed.TotalMilliseconds -gt 200) { Log-Perf "TICK/Update-Chart" $swStage.Elapsed.TotalMilliseconds }
         if ($tabControl.SelectedTab -eq $tabIpo) { Sync-IpoRows; Update-IpoDetail }
         if ($panelBuild.Visible) { Update-BuildUI }
