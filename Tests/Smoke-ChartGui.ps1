@@ -1,6 +1,12 @@
-param([string]$Ticker = 'SMOKEGUI')
+param(
+    [string]$Ticker = 'SMOKEGUI',
+    [switch]$WaitRealDelay
+)
 
 $ErrorActionPreference = 'Stop'
+if ($WaitRealDelay) {
+    Write-Host 'INFO: -WaitRealDelay hanya untuk Smoke-Chart.ps1; test GUI memakai data siap render.'
+}
 if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
     Write-Host 'SKIP: Smoke test WinForms chart hanya dijalankan di Windows.'
     exit 0
@@ -44,9 +50,9 @@ $script:TestHistory = @(
 
 $dgvStocks = New-Object System.Windows.Forms.DataGridView
 $dgvStocks.Columns.Add('Ticker', 'Ticker') | Out-Null
-$row = $dgvStocks.Rows.Add($Ticker)
-$row.Tag = $Ticker
-$row.Selected = $true
+$rowIndex = $dgvStocks.Rows.Add($Ticker)
+$dgvStocks.Rows[$rowIndex].Tag = $Ticker
+$dgvStocks.Rows[$rowIndex].Selected = $true
 $chart = New-Object System.Windows.Forms.DataVisualization.Charting.Chart
 $chartArea = New-Object System.Windows.Forms.DataVisualization.Charting.ChartArea
 $chart.ChartAreas.Add($chartArea)
