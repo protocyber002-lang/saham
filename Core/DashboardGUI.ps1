@@ -258,6 +258,21 @@ function Set-MetaValue([string]$k, $v) {
     } catch { }
 }
 
+function Get-SmartTradingDefaultQty {
+    try {
+        $raw = Get-MetaValue 'SmartTradingDefaultQty'
+        if ($null -ne $raw) {
+            $qty = [int]$raw
+            if ($qty -gt 0) { return $qty }
+        }
+    } catch { }
+    try {
+        $qty = [int](Get-Cfg 'SmartTradingDefaultQty' 100)
+        if ($qty -gt 0) { return $qty }
+    } catch { }
+    return 100
+}
+
 # Mode grafik kartu saham: "live" (default) | "manual" | "off"
 function Get-PrefCardGraph {
     $v = Get-MetaValue "PrefCardGraph"
@@ -401,8 +416,7 @@ function Show-PrefStockDialog {
     if ($curCard -eq "manual") { $rbManual.Checked = $true } elseif ($curCard -eq "off") { $rbOff.Checked = $true } elseif ($curCard -eq "auto") { $rbAuto.Checked = $true } else { $rbLive.Checked = $true }
     $txtAutoSec.Text = [string](Get-PrefCardAutoSec)
     if ((Get-PrefChartStyle) -eq "candle") { $rbCandle.Checked = $true } else { $rbLine.Checked = $true }
-    $smartQty = Get-MetaValue 'SmartTradingDefaultQty'
-    if ($null -eq $smartQty) { $smartQty = 100 }
+    $smartQty = Get-SmartTradingDefaultQty
     $cboSmartQty.SelectedItem = [string][int]$smartQty
     if ($null -eq $cboSmartQty.SelectedItem) { $cboSmartQty.SelectedIndex = 1 }
 
@@ -434,9 +448,9 @@ function Show-PrefStockDialog {
             if ($rbCandle.Checked) { $style = "candle" }
             Set-MetaValue "PrefCardGraph" $mode
             Set-MetaValue "PrefChartStyle" $style
-            $sq = 100
+            $sq = Get-SmartTradingDefaultQty
             try { $sq = [int]$cboSmartQty.SelectedItem } catch { }
-            if ($sq -le 0) { $sq = 100 }
+            if ($sq -le 0) { $sq = Get-SmartTradingDefaultQty }
             Set-MetaValue 'SmartTradingDefaultQty' $sq
             if ($mode -eq "auto") {
                 $nSec = 10
@@ -1412,27 +1426,60 @@ function Update-PremiumStocks($stocks) {
     }
 }
 
+function Convert-SmartTradingUtc([string]$value) {
+    $parsed = [DateTimeOffset]::Parse($value, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::AssumeUniversal)
+    return $parsed.UtcDateTime
+}
+
 function Get-SmartTradingAvailability {
     $maxUses = [int](Get-Cfg 'SmartTradingMaxUses' 10)
+    if ($maxUses -lt 1) { $maxUses = 1 }
     $uses = [int](Get-FlagValue 'SmartUses' $maxUses)
     $cooldownUntil = Get-FlagValue 'SmartCooldownUntil' $null
+    $cooldownStarted = Get-FlagValue 'SmartCooldownStartedUtc' $null
     $onCooldown = $false
-    if ($null -ne $cooldownUntil) {
+    $remainingSec = 0.0
+    if ($null -ne $cooldownUntil -or $null -ne $cooldownStarted) {
         try {
-            $until = [DateTime]::Parse([string]$cooldownUntil)
+            $cooldownSec = [double](Get-Cfg 'SmartTradingCooldownSec' 3600.0)
+            if ([double]::IsNaN($cooldownSec) -or $cooldownSec -le 0) { $cooldownSec = 3600.0 }
+            if ($null -ne $cooldownStarted) {
+                $started = Convert-SmartTradingUtc ([string]$cooldownStarted)
+                $until = $started.AddSeconds($cooldownSec)
+                $cooldownUntil = $until.ToString("o")
+                Set-FlagValue 'SmartCooldownUntil' $cooldownUntil
+            } else {
+                $until = Convert-SmartTradingUtc ([string]$cooldownUntil)
+            }
             $onCooldown = [DateTime]::UtcNow -lt $until
-            if (-not $onCooldown) {
+            if ($onCooldown) {
+                $remainingSec = [Math]::Max(0.0, ($until - [DateTime]::UtcNow).TotalSeconds)
+            } else {
                 Set-FlagValue 'SmartUses' $maxUses
                 Set-FlagValue 'SmartCooldownUntil' $null
+                Set-FlagValue 'SmartCooldownStartedUtc' $null
                 $uses = $maxUses
                 $cooldownUntil = $null
+                $cooldownStarted = $null
             }
         } catch {
+            Set-FlagValue 'SmartCooldownUntil' $null
+            Set-FlagValue 'SmartCooldownStartedUtc' $null
             $cooldownUntil = $null
+            $cooldownStarted = $null
             $onCooldown = $false
+            $remainingSec = 0.0
+            if ($uses -le 0) {
+                Set-FlagValue 'SmartUses' $maxUses
+                $uses = $maxUses
+            }
         }
     }
-    return @{ Uses = $uses; MaxUses = $maxUses; CooldownUntil = $cooldownUntil; OnCooldown = $onCooldown }
+    if ($uses -le 0 -and $null -eq $cooldownUntil -and $null -eq $cooldownStarted) {
+        Set-FlagValue 'SmartUses' $maxUses
+        $uses = $maxUses
+    }
+    return @{ Uses = $uses; MaxUses = $maxUses; CooldownUntil = $cooldownUntil; OnCooldown = $onCooldown; RemainingSec = $remainingSec }
 }
 
 function Invoke-SmartTrading([string]$ticker) {
@@ -1452,8 +1499,7 @@ function Invoke-SmartTrading([string]$ticker) {
         return
     }
     $harga = [double](Get-Cfg 'SmartTradingPrice' 50000.0)
-    $qty = [int](Get-MetaValue 'SmartTradingDefaultQty')
-    if ($null -eq $qty -or $qty -le 0) { $qty = 100 }
+    $qty = Get-SmartTradingDefaultQty
     $step = [double](Get-Cfg 'SmartTradingPriceStep' 5000.0)
     $totalCost = $harga + ($qty - 1) * $step
     if ((Get-PlayerMoney) -lt $totalCost) {
@@ -1478,7 +1524,10 @@ function Invoke-SmartTrading([string]$ticker) {
     Set-FlagValue 'SmartUses' $newUses
     if ($newUses -le 0) {
         $cooldownSec = [double](Get-Cfg 'SmartTradingCooldownSec' 3600.0)
-        $until = [DateTime]::UtcNow.AddSeconds($cooldownSec)
+        if ([double]::IsNaN($cooldownSec) -or $cooldownSec -le 0) { $cooldownSec = 3600.0 }
+        $started = [DateTime]::UtcNow
+        $until = $started.AddSeconds($cooldownSec)
+        Set-FlagValue 'SmartCooldownStartedUtc' $started.ToString("o")
         Set-FlagValue 'SmartCooldownUntil' $until.ToString("o")
     }
     Update-AllUI
@@ -5879,7 +5928,8 @@ function Update-AllUI {
             $avail = Get-SmartTradingAvailability
             $smartText = ""
             if ($avail.OnCooldown) {
-                $remain = [int]([DateTime]::Parse([string]$avail.CooldownUntil) - [DateTime]::UtcNow).TotalSeconds
+                $remain = [int]$avail.RemainingSec
+                if ($remain -lt 0) { $remain = 0 }
                 $smartText = ("Smart: {0:00}:{1:00}" -f [int]($remain/60), $remain%60)
             } else {
                 $smartText = ("Smart: {0}" -f $avail.Uses)
@@ -7407,16 +7457,18 @@ $timer.Add_Tick({
             $Global:WorkCfgCheck = 0
             Update-AnnounceUI
             try {
-                if (Test-Path $Global:WorkConfigPath) {
-                    $mt = (Get-Item $Global:WorkConfigPath).LastWriteTimeUtc.Ticks
-                    if ($mt -ne $Global:WorkCfgStamp) {
-                        $Global:WorkCfgStamp = $mt
-                        if (Get-Command Import-WorkConfigOverride -ErrorAction SilentlyContinue) {
-                            [void](Import-WorkConfigOverride -Target $Global:Config -Path $Global:WorkConfigPath)
-                            Write-Host "[ADMIN] work_config.json diperbarui - pengaturan tab kerja dimuat ulang" -ForegroundColor Cyan
-                        }
+                $mt = 0
+                if (Test-Path $Global:WorkConfigPath) { $mt = (Get-Item $Global:WorkConfigPath).LastWriteTimeUtc.Ticks }
+                if ($mt -ne $Global:WorkCfgStamp) {
+                    $Global:WorkCfgStamp = $mt
+                    if (Get-Command Reset-ConfigToDefaults -ErrorAction SilentlyContinue) {
+                        Reset-ConfigToDefaults $Global:Config
                     }
-                } else { $Global:WorkCfgStamp = 0 }
+                    if ($mt -ne 0 -and (Get-Command Import-WorkConfigOverride -ErrorAction SilentlyContinue)) {
+                        [void](Import-WorkConfigOverride -Target $Global:Config -Path $Global:WorkConfigPath)
+                    }
+                    Write-Host "[ADMIN] work_config.json dimuat ulang dari default + override terbaru" -ForegroundColor Cyan
+                }
             } catch { }
         }
         if ($swStage.Elapsed.TotalMilliseconds -gt 200) { Log-Perf "TICK/Ensure+Cfg" $swStage.Elapsed.TotalMilliseconds }
