@@ -1144,11 +1144,11 @@ function Show-StockMenuLoading([scriptblock]$work) {
 # Harga satu titik history (dukung {C}, {Price}, atau angka polos)
 function Get-HistPricePt($pt) {
     if ($null -eq $pt) { return 0.0 }
-    if ($pt -is [double] -or $pt -is [int]) { return [double]$pt }
-    $cP = $pt.PSObject.Properties['C']
-    if ($null -ne $cP -and $null -ne $cP.Value) { return [double]$cP.Value }
-    $prP = $pt.PSObject.Properties['Price']
-    if ($null -ne $prP -and $null -ne $prP.Value) { return [double]$prP.Value }
+    if ($pt -is [double] -or $pt -is [int] -or $pt -is [decimal]) { return [double]$pt }
+    $cValue = Get-EntryField $pt 'C'
+    if ($null -ne $cValue) { return [double]$cValue }
+    $priceValue = Get-EntryField $pt 'Price'
+    if ($null -ne $priceValue) { return [double]$priceValue }
     return 0.0
 }
 
@@ -2005,6 +2005,9 @@ $series = New-Object System.Windows.Forms.DataVisualization.Charting.Series
 $series.ChartType = [System.Windows.Forms.DataVisualization.Charting.SeriesChartType]::Line
 $series.BorderWidth = 2
 $series.Color = $ColorAccent
+$series.MarkerStyle = [System.Windows.Forms.DataVisualization.Charting.MarkerStyle]::Circle
+$series.MarkerSize = 5
+$series.MarkerColor = $ColorAccent
 $chart.Series.Add($series)
 # Candlestick (Opsi A): badan naik hijau, turun merah
 $series["PriceUpColor"] = "Green"
@@ -6150,6 +6153,9 @@ function New-StockCard([string]$tk) {
         $miniSeries.ChartType = [System.Windows.Forms.DataVisualization.Charting.SeriesChartType]::Line
         $miniSeries.BorderWidth = 1
         $miniSeries.Color = $ColorAccent
+        $miniSeries.MarkerStyle = [System.Windows.Forms.DataVisualization.Charting.MarkerStyle]::Circle
+        $miniSeries.MarkerSize = 3
+        $miniSeries.MarkerColor = $ColorAccent
         $mini.Series.Add($miniSeries)
     } catch {}
 
@@ -6570,14 +6576,17 @@ function Get-HistPointTime($pt, $fallback) {
     try {
         $timeValue = Get-EntryField $pt 'Time'
         if ($null -ne $timeValue) {
+            if ($timeValue -is [DateTimeOffset]) { return $timeValue.LocalDateTime }
+            if ($timeValue -is [DateTime]) {
+                if ($timeValue.Kind -eq [DateTimeKind]::Utc) { return $timeValue.ToLocalTime() }
+                return $timeValue
+            }
             $timeStr = [string]$timeValue
             if ($timeStr -match '^\d{10,13}$') {
                 if ($timeStr.Length -eq 13) { return [DateTimeOffset]::FromUnixTimeMilliseconds([long]$timeStr).LocalDateTime }
                 return [DateTimeOffset]::FromUnixTimeSeconds([long]$timeStr).LocalDateTime
             }
-            if ($timeStr -match '^\d{4}-\d{2}-\d{2}T') {
-                return [DateTime]::Parse($timeStr, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind)
-            }
+            try { return [DateTimeOffset]::Parse($timeStr, [System.Globalization.CultureInfo]::InvariantCulture).LocalDateTime } catch { }
             try { return [DateTime]::Parse($timeStr) } catch { }
         }
     } catch { }
@@ -6777,22 +6786,9 @@ function Update-StockCards([object[]]$stocks = $null) {
                         $pts = 0
                         for ($i = $startIdx; $i -lt $total; $i++) {
                             $pt = $hist[$i]
-                            $dt = $now.AddSeconds(($i + 1) - $total)
-                            $pricePt = 0.0
-                            if ($null -ne $pt.PSObject.Properties['Price'] -and $null -ne $pt.Price) { $pricePt = [double]$pt.Price }
-                            elseif ($pt -is [double] -or $pt -is [int]) { $pricePt = [double]$pt }
-                            $tP = $pt.PSObject.Properties['Time']
-                            if ($null -ne $tP) {
-                                $timeStr = [string]$tP.Value
-                                if ($timeStr -match '^\d{10,13}$') {
-                                    if ($timeStr.Length -eq 13) { $dt = [DateTimeOffset]::FromUnixTimeMilliseconds([long]$timeStr).LocalDateTime }
-                                    else { $dt = [DateTimeOffset]::FromUnixTimeSeconds([long]$timeStr).LocalDateTime }
-                                } elseif ($timeStr -match '^\d{4}-\d{2}-\d{2}T') {
-                                    $dt = [DateTime]::Parse($timeStr, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind)
-                                } else {
-                                    try { $dt = [DateTime]::Parse($timeStr) } catch {}
-                                }
-                            }
+                            $dt = Get-HistPointTime $pt $null
+                            if ($null -eq $dt) { $dt = $now.AddSeconds(($i + 1) - $total) }
+                            $pricePt = Get-HistPricePt $pt
                             if ($dt -ge $cutoff) {
                                 if (-not $haveBase) { $basePrice = $pricePt; $haveBase = $true }
                                 if ((($pts % $stride) -eq 0) -or ($pts -eq ($total - 1))) { [void]$info.Series.Points.AddXY($dt, $pricePt) }
@@ -6921,28 +6917,13 @@ function Update-Chart {
         for ($i = $startIdx; $i -lt $selHistArr.Count; $i++) {
             $pt = $selHistArr[$i]
             try {
-                $price = 0.0
-                $oV = 0.0; $hV = 0.0; $lV = 0.0
-                $cPr = $pt.PSObject.Properties['C']
-                if ($null -ne $cPr -and $null -ne $cPr.Value) { $price = [double]$cPr.Value }
-                elseif ($null -ne $pt.Price) { $price = [double]$pt.Price }
-                elseif ($pt -is [double] -or $pt -is [int]) { $price = [double]$pt }
-                $oPr = $pt.PSObject.Properties['O']; if ($null -ne $oPr -and $null -ne $oPr.Value) { $oV = [double]$oPr.Value } else { $oV = $price }
-                $hPr = $pt.PSObject.Properties['H']; if ($null -ne $hPr -and $null -ne $hPr.Value) { $hV = [double]$hPr.Value } else { $hV = $price }
-                $lPr = $pt.PSObject.Properties['L']; if ($null -ne $lPr -and $null -ne $lPr.Value) { $lV = [double]$lPr.Value } else { $lV = $price }
-                
-                $dt = [DateTime]::Now.AddSeconds($idx - $selHist.Count)
-                if ($null -ne $pt.Time) {
-                    $timeStr = [string]$pt.Time
-                    if ($timeStr -match '^\d{10,13}$') {
-                        if ($timeStr.Length -eq 13) { $dt = [DateTimeOffset]::FromUnixTimeMilliseconds([long]$timeStr).LocalDateTime }
-                        else { $dt = [DateTimeOffset]::FromUnixTimeSeconds([long]$timeStr).LocalDateTime }
-                    } elseif ($timeStr -match '^\d{4}-\d{2}-\d{2}T') {
-                        $dt = [DateTime]::Parse($timeStr, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind)
-                    } else {
-                        $dt = [DateTime]::Parse($timeStr)
-                    }
-                }
+                $price = Get-HistPricePt $pt
+                $oV = $price; $hV = $price; $lV = $price
+                $valueO = Get-EntryField $pt 'O'; if ($null -ne $valueO) { $oV = [double]$valueO }
+                $valueH = Get-EntryField $pt 'H'; if ($null -ne $valueH) { $hV = [double]$valueH }
+                $valueL = Get-EntryField $pt 'L'; if ($null -ne $valueL) { $lV = [double]$valueL }
+                $dt = Get-HistPointTime $pt $null
+                if ($null -eq $dt) { $dt = [DateTime]::Now.AddSeconds($idx - $selHist.Count) }
 
                 if ($dt -ge $cutoff) {
                     if ($Global:ChartCandles) {
@@ -7029,6 +7010,11 @@ function Update-Chart {
                     $chartArea.AxisY.Minimum = [Math]::Floor($minPrice - $margin)
                     $chartArea.AxisY.Maximum = [Math]::Ceiling($maxPrice + $margin)
                 }
+            }
+            if ($chartArea.AxisX.Minimum -ge $chartArea.AxisX.Maximum) {
+                $centerX = $chart.Series[0].Points[0].XValue
+                $chartArea.AxisX.Minimum = $centerX - (1.0 / 1440.0)
+                $chartArea.AxisX.Maximum = $centerX + (1.0 / 1440.0)
             }
         }
 

@@ -192,6 +192,11 @@ $null = New-ChartSmokeRoot -Root $jsonRoot -Ticker 'SMOKECHART' -OldPrice 100.0 
 . (Join-Path (Join-Path $jsonRoot 'Modules') 'Storage.ps1')
 . (Join-Path (Join-Path $jsonRoot 'Modules') 'Db.ps1')
 . (Join-Path (Join-Path $jsonRoot 'Modules') 'DataStore.ps1')
+$utcExpected = [DateTime]::UtcNow.AddMinutes(-5)
+$utcPoint = [PSCustomObject]@{ Time = $utcExpected.ToString('o'); Price = 100.0 }
+$utcParsed = Get-HistPointTime $utcPoint $null
+$utcTimeOk = ($null -ne $utcParsed -and $utcParsed.Kind -eq [DateTimeKind]::Local -and [Math]::Abs(($utcParsed.ToUniversalTime() - $utcExpected).TotalSeconds) -lt 1.0)
+Check 'Timestamp UTC dinormalisasi ke waktu lokal untuk renderer' $utcTimeOk
 try {
     Invoke-ChartScenario -Root $jsonRoot -Ticker 'SMOKECHART' -ExpectedOldPrice 100.0 -ExpectedFreshPrice 110.0 -RealDelay:$WaitRealDelay -Label 'JSON fallback'
     Check 'Skenario JSON fallback worker-to-chart' $true
