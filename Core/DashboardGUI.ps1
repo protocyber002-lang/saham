@@ -1162,7 +1162,7 @@ function Get-MomentumStocks([bool]$rising) {
         if ($win -lt 2) { $win = 2 }
         $cutoff = [DateTime]::Now.AddSeconds(-$win).AddSeconds(-2)
         foreach ($s in (Load-StocksData)) {
-            $histPts = @(Get-HistoryFor $s)
+            $histPts = @(Get-HistoryFor $s -Force)
             if ($histPts.Count -eq 0) { continue }
             # hemat: data per-menit - 90 titik terakhir jauh melebihi window detik
             if ($histPts.Count -gt 90) { $histPts = @($histPts[($histPts.Count - 90)..($histPts.Count - 1)]) }
@@ -6401,12 +6401,16 @@ function Fetch-HistoryPts($s) {
     return $pts
 }
 
-# Fase 4: History grafik utk satu saham - STALE-WHILE-REVALIDATE.
-# Gambar SELALU dari cache (data boleh tua ~1 menit); DB TIDAK PERNAH diakses
-# di jalur gambar kartu. Cache kedaluwarsa -> data lama tetap dipakai dan
-# ticker masuk antrean refresh; antrean diproses sedikit-sedikit per tick
-# (Process-HistRefreshQ) di luar jalur gambar. -Force = ambil segar sekarang
-# (tombol Reload manual / aksi eksplisit).
+function Enqueue-HistoryRefresh([string]$Ticker) {
+    if ([string]::IsNullOrWhiteSpace($Ticker)) { return }
+    try {
+        if ($null -eq $script:HistRefreshQ) { $script:HistRefreshQ = New-Object System.Collections.Generic.List[string] }
+        if ($null -eq $script:HistRefreshActive) { $script:HistRefreshActive = @{} }
+        if ($script:HistRefreshActive.ContainsKey($Ticker)) { return }
+        if (-not $script:HistRefreshQ.Contains($Ticker)) { $script:HistRefreshQ.Add($Ticker) }
+    } catch { }
+}
+
 function Get-HistoryFor($s, [switch]$Force) {
     if ($null -eq $s) { return @() }
     $tk = ""
@@ -6415,54 +6419,135 @@ function Get-HistoryFor($s, [switch]$Force) {
     try {
         $now = [DateTime]::Now
         if ($null -eq $script:HistCache) { $script:HistCache = @{} }
-        if (-not $Force -and $script:HistCache.ContainsKey($tk)) {
+        if ($Force) {
+            if ($script:HistCache.ContainsKey($tk)) {
+                $cached = $script:HistCache[$tk]
+                if ($null -ne $cached -and ($now - [DateTime]$cached.At).TotalSeconds -lt 30.0) { return $cached.Data }
+            }
+            $pts = @(Fetch-HistoryPts $s)
+            $script:HistCache[$tk] = @{ At = $now; Data = $pts }
+            return $pts
+        }
+        if ($script:HistCache.ContainsKey($tk)) {
             $ce = $script:HistCache[$tk]
             if ($null -ne $ce) {
                 $age = 999999.0
                 try { $age = ($now - [DateTime]$ce.At).TotalSeconds } catch { }
                 if ($age -lt 30.0) { return $ce.Data }
-                # kedaluwarsa: gambar dari data lama, refresh diantrikan di belakang
-                try {
-                    if ($null -eq $script:HistRefreshQ) { $script:HistRefreshQ = New-Object System.Collections.Generic.List[string] }
-                    if (-not $script:HistRefreshQ.Contains($tk)) { $script:HistRefreshQ.Add($tk) }
-                } catch { }
+                Enqueue-HistoryRefresh $tk
                 return $ce.Data
             }
         }
-        $pts = Fetch-HistoryPts $s
-        $script:HistCache[$tk] = @{ At = $now; Data = $pts }
-        return $pts
+        Enqueue-HistoryRefresh $tk
+        return @()
     } catch { return @() }
 }
 
-# Proses antrean refresh history: maks 1 ticker per panggilan (dipanggil per
-# tick, di luar jalur gambar) - GUI tidak pernah menunggu DB saat menggambar.
-# 31 ticker habis diproses ~31 detik -> usia data grafik max ~60-90 detik;
-# beban per tick lebih kecil (log: HistRefresh pernah 500-800 ms saat 2/tick).
 function Process-HistRefreshQ {
     try {
-        if ($null -eq $script:HistRefreshQ -or $script:HistRefreshQ.Count -eq 0) { return }
-        $byTk = @{}
-        foreach ($s in @(Load-StocksData)) {
-            try { $byTk[[string]$s.Ticker] = $s } catch { }
+        if ($null -ne $script:HistRefreshJob) {
+            if ($script:HistRefreshJob.State -eq 'Running' -or $script:HistRefreshJob.State -eq 'NotStarted' -or $script:HistRefreshJob.State -eq 'Blocked') { return }
+            $job = $script:HistRefreshJob
+            $batch = @($script:HistRefreshBatch)
+            $script:HistRefreshJob = $null
+            $script:HistRefreshBatch = @()
+            $received = @()
+            try { $received = @(Receive-Job -Job $job -ErrorAction SilentlyContinue) } catch { }
+            try { Remove-Job -Job $job -Force -ErrorAction SilentlyContinue } catch { }
+            $result = $null
+            if ($received.Count -gt 0) { $result = $received[$received.Count - 1] }
+            $payload = Get-EntryField $result 'Result'
+            $retry = @()
+            if ($null -eq $payload) {
+                $retry = $batch
+            } else {
+                foreach ($ticker in $batch) {
+                    $hasPoints = $false
+                    try {
+                        if ($payload -is [System.Collections.IDictionary]) { $hasPoints = $payload.Contains($ticker) }
+                        else { $hasPoints = ($null -ne $payload.PSObject.Properties[$ticker]) }
+                    } catch { }
+                    if (-not $hasPoints) {
+                        $retry += $ticker
+                        continue
+                    }
+                    $points = Get-EntryField $payload $ticker
+                    if ($null -eq $points) { $points = @() }
+                    if ($null -eq $script:HistCache) { $script:HistCache = @{} }
+                    $script:HistCache[$ticker] = @{ At = [DateTime]::Now; Data = @($points) }
+                }
+            }
+            if ($null -eq $script:HistRefreshActive) { $script:HistRefreshActive = @{} }
+            foreach ($ticker in $batch) { $null = $script:HistRefreshActive.Remove($ticker) }
+            if ($retry.Count -gt 0) {
+                foreach ($ticker in $retry) { Enqueue-HistoryRefresh $ticker }
+                $script:HistRefreshRetryAt = [DateTime]::Now.AddSeconds(5)
+            } else {
+                $script:HistRefreshRetryAt = $null
+            }
+            return
         }
-        $n = [Math]::Min(1, $script:HistRefreshQ.Count)
-        for ($i = 0; $i -lt $n; $i++) {
-            $tk = $script:HistRefreshQ[0]
-            $script:HistRefreshQ.RemoveAt(0)
-            if (-not $byTk.ContainsKey($tk)) { continue }
-            if ($null -eq $script:HistCache) { $script:HistCache = @{} }
-            $script:HistCache[$tk] = @{ At = [DateTime]::Now; Data = (Fetch-HistoryPts $byTk[$tk]) }
+        if ($null -eq $script:HistRefreshQ -or $script:HistRefreshQ.Count -eq 0) { return }
+        $now = [DateTime]::Now
+        if ($null -ne $script:HistRefreshRetryAt -and $now -lt $script:HistRefreshRetryAt) { return }
+        $worker = Join-Path $Global:RootPath "Core\HistoryWorker.ps1"
+        if (-not (Test-Path $worker)) {
+            $script:HistRefreshRetryAt = $now.AddSeconds(5)
+            return
+        }
+        $batch = @($script:HistRefreshQ[0])
+        $script:HistRefreshQ.RemoveAt(0)
+        if ($null -eq $script:HistRefreshActive) { $script:HistRefreshActive = @{} }
+        foreach ($ticker in $batch) { $script:HistRefreshActive[$ticker] = $true }
+        $script:HistRefreshBatch = $batch
+        try {
+            $script:HistRefreshJob = Start-Job -FilePath $worker -ArgumentList $Global:RootPath, ($batch -join ',')
+        } catch {
+            $script:HistRefreshJob = $null
+            $script:HistRefreshBatch = @()
+            foreach ($ticker in $batch) {
+                $null = $script:HistRefreshActive.Remove($ticker)
+                Enqueue-HistoryRefresh $ticker
+            }
+            $script:HistRefreshRetryAt = $now.AddSeconds(5)
+        }
+    } catch {
+        try {
+            if ($null -ne $script:HistRefreshJob) {
+                if ($script:HistRefreshJob.State -eq 'Running') { Stop-Job -Job $script:HistRefreshJob -ErrorAction SilentlyContinue }
+                Remove-Job -Job $script:HistRefreshJob -Force -ErrorAction SilentlyContinue
+            }
+        } catch { }
+        $failed = @()
+        if ($null -ne $script:HistRefreshActive) { $failed = @($script:HistRefreshActive.Keys) }
+        $script:HistRefreshJob = $null
+        $script:HistRefreshBatch = @()
+        if ($null -ne $script:HistRefreshActive) {
+            $script:HistRefreshActive.Clear()
+            foreach ($ticker in $failed) { Enqueue-HistoryRefresh $ticker }
+        }
+        $script:HistRefreshRetryAt = [DateTime]::Now.AddSeconds(5)
+    }
+}
+
+function Stop-HistoryRefreshWorker {
+    try {
+        if ($null -ne $script:HistRefreshJob) {
+            if ($script:HistRefreshJob.State -eq 'Running') { Stop-Job -Job $script:HistRefreshJob -ErrorAction SilentlyContinue }
+            Remove-Job -Job $script:HistRefreshJob -Force -ErrorAction SilentlyContinue
         }
     } catch { }
+    $script:HistRefreshJob = $null
+    $script:HistRefreshBatch = @()
+    if ($null -ne $script:HistRefreshActive) { $script:HistRefreshActive.Clear() }
 }
 
 # Parse Time satu titik history (unix 10/13 digit / ISO / fallback) - hemat dipakai window-slice
 function Get-HistPointTime($pt, $fallback) {
     try {
-        $tP = $pt.PSObject.Properties['Time']
-        if ($null -ne $tP -and $null -ne $tP.Value) {
-            $timeStr = [string]$tP.Value
+        $timeValue = Get-EntryField $pt 'Time'
+        if ($null -ne $timeValue) {
+            $timeStr = [string]$timeValue
             if ($timeStr -match '^\d{10,13}$') {
                 if ($timeStr.Length -eq 13) { return [DateTimeOffset]::FromUnixTimeMilliseconds([long]$timeStr).LocalDateTime }
                 return [DateTimeOffset]::FromUnixTimeSeconds([long]$timeStr).LocalDateTime
@@ -6476,10 +6561,50 @@ function Get-HistPointTime($pt, $fallback) {
     return $fallback
 }
 
-# Paksa redraw grafik besar + kosongkan cache history (dipanggil tombol/aksi eksplisit)
+function Get-OldChartPoints($Points, [DateTime]$Cutoff) {
+    $old = New-Object System.Collections.Generic.List[object]
+    foreach ($point in @($Points)) {
+        $time = Get-HistPointTime $point $null
+        if ($null -ne $time -and $time -le $Cutoff) { $old.Add($point) }
+    }
+    return $old.ToArray()
+}
+
+function Get-ChartHistoryFor($s) {
+    if ($null -eq $s) { return @() }
+    $tk = ""
+    try { $tk = [string]$s.Ticker } catch { }
+    if ([string]::IsNullOrWhiteSpace($tk)) { return @() }
+    try {
+        $now = [DateTime]::Now
+        if ($null -eq $script:ChartHistDisplay) { $script:ChartHistDisplay = @{} }
+        if ($null -eq $script:ChartHistPending) { $script:ChartHistPending = @{} }
+        $live = @(Get-HistoryFor $s)
+        if ($script:ChartHistPending.ContainsKey($tk)) {
+            $pending = $script:ChartHistPending[$tk]
+            if ($null -ne $pending -and $now -ge [DateTime]$pending.VisibleAt) {
+                $script:ChartHistDisplay[$tk] = @{ At = [DateTime]$pending.At; Data = $pending.Data }
+                $null = $script:ChartHistPending.Remove($tk)
+            }
+        }
+        if (-not $script:ChartHistPending.ContainsKey($tk) -and $live.Count -gt 0) {
+            $script:ChartHistPending[$tk] = @{ At = $now; Data = $live; VisibleAt = $now.AddSeconds(60.0) }
+            if (-not $script:ChartHistDisplay.ContainsKey($tk)) {
+                $old = @(Get-OldChartPoints $live $now.AddMinutes(-1.0))
+                if ($old.Count -gt 0) { $script:ChartHistDisplay[$tk] = @{ At = $now; Data = $old } }
+            }
+        }
+        if ($script:ChartHistDisplay.ContainsKey($tk)) {
+            $display = $script:ChartHistDisplay[$tk]
+            if ($null -ne $display) { return $display.Data }
+        }
+        return @()
+    } catch { return @() }
+}
+
 function Request-ChartRedraw {
-    $script:HistCache = @{}
     $script:ChartForceDraw = $true
+    if (-not [string]::IsNullOrWhiteSpace($Global:SelectedTicker)) { Enqueue-HistoryRefresh $Global:SelectedTicker }
 }
 
 function Update-CardDirLabel($info, $s) {
@@ -6608,7 +6733,8 @@ function Update-StockCards([object[]]$stocks = $null) {
             $basePrice = 0.0
             $haveBase = $false
             try {
-                $hist = @(Get-HistoryFor $s -Force:$forceHist)
+                if ($forceHist) { Enqueue-HistoryRefresh $tk }
+                $hist = @(Get-ChartHistoryFor $s)
                 if ($hist.Count -gt 0) {
                     $total = $hist.Count
                     if ($total -gt 0) {
@@ -6733,7 +6859,7 @@ function Update-Chart {
     $selData = $stocks | Where-Object { $_.Ticker -eq $Global:SelectedTicker } | Select-Object -First 1
 
     $selHist = @()
-    if ($selData) { $selHist = @(Get-HistoryFor $selData) }
+    if ($selData) { $selHist = @(Get-ChartHistoryFor $selData) }
     if ($selHist.Count -gt 0) {
         $chart.Series[0].Points.Clear()
 
@@ -7502,6 +7628,7 @@ $form.Add_FormClosing({
     try { Flush-LedgerBuffers } catch { }
     Save-GameData
     Unlock-GuiProfile
+    Stop-HistoryRefreshWorker
     $timer.Stop()
     try { Close-GameDb } catch { }
 })
