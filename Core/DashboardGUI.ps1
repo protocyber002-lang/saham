@@ -6443,6 +6443,18 @@ function Get-HistoryFor($s, [switch]$Force) {
     } catch { return @() }
 }
 
+function Restore-HistoryFromMain([string]$Ticker) {
+    try {
+        $stock = Load-StocksData | Where-Object { [string]$_.Ticker -eq $Ticker } | Select-Object -First 1
+        if ($null -eq $stock) { return $false }
+        $points = @(Fetch-HistoryPts $stock)
+        if ($points.Count -eq 0) { return $false }
+        if ($null -eq $script:HistCache) { $script:HistCache = @{} }
+        $script:HistCache[$Ticker] = @{ At = [DateTime]::Now; Data = $points }
+        return $true
+    } catch { return $false }
+}
+
 function Process-HistRefreshQ {
     try {
         if ($null -ne $script:HistRefreshJob) {
@@ -6457,9 +6469,12 @@ function Process-HistRefreshQ {
             $result = $null
             if ($received.Count -gt 0) { $result = $received[$received.Count - 1] }
             $payload = Get-EntryField $result 'Result'
+            $failedPayload = Get-EntryField $result 'Failed'
             $retry = @()
             if ($null -eq $payload) {
-                $retry = $batch
+                foreach ($ticker in $batch) {
+                    if (-not (Restore-HistoryFromMain $ticker)) { $retry += $ticker }
+                }
             } else {
                 foreach ($ticker in $batch) {
                     $hasPoints = $false
@@ -6468,11 +6483,16 @@ function Process-HistRefreshQ {
                         else { $hasPoints = ($null -ne $payload.PSObject.Properties[$ticker]) }
                     } catch { }
                     if (-not $hasPoints) {
-                        $retry += $ticker
+                        if (-not (Restore-HistoryFromMain $ticker)) { $retry += $ticker }
                         continue
                     }
                     $points = Get-EntryField $payload $ticker
                     if ($null -eq $points) { $points = @() }
+                    $failed = Get-EntryField $failedPayload $ticker
+                    if (@($points).Count -eq 0 -and $null -ne $failed -and [bool]$failed) {
+                        if (-not (Restore-HistoryFromMain $ticker)) { $retry += $ticker }
+                        continue
+                    }
                     if ($null -eq $script:HistCache) { $script:HistCache = @{} }
                     $script:HistCache[$ticker] = @{ At = [DateTime]::Now; Data = @($points) }
                 }
@@ -6492,6 +6512,9 @@ function Process-HistRefreshQ {
         if ($null -ne $script:HistRefreshRetryAt -and $now -lt $script:HistRefreshRetryAt) { return }
         $worker = Join-Path $Global:RootPath "Core\HistoryWorker.ps1"
         if (-not (Test-Path $worker)) {
+            $ticker = [string]$script:HistRefreshQ[0]
+            $script:HistRefreshQ.RemoveAt(0)
+            if (-not (Restore-HistoryFromMain $ticker)) { Enqueue-HistoryRefresh $ticker }
             $script:HistRefreshRetryAt = $now.AddSeconds(5)
             return
         }
@@ -6507,7 +6530,7 @@ function Process-HistRefreshQ {
             $script:HistRefreshBatch = @()
             foreach ($ticker in $batch) {
                 $null = $script:HistRefreshActive.Remove($ticker)
-                Enqueue-HistoryRefresh $ticker
+                if (-not (Restore-HistoryFromMain $ticker)) { Enqueue-HistoryRefresh $ticker }
             }
             $script:HistRefreshRetryAt = $now.AddSeconds(5)
         }
@@ -6584,6 +6607,7 @@ function Get-ChartHistoryFor($s) {
             $pending = $script:ChartHistPending[$tk]
             if ($null -ne $pending -and $now -ge [DateTime]$pending.VisibleAt) {
                 $script:ChartHistDisplay[$tk] = @{ At = [DateTime]$pending.At; Data = $pending.Data }
+                $script:ChartForceDraw = $true
                 $null = $script:ChartHistPending.Remove($tk)
             }
         }
@@ -6591,7 +6615,10 @@ function Get-ChartHistoryFor($s) {
             $script:ChartHistPending[$tk] = @{ At = $now; Data = $live; VisibleAt = $now.AddSeconds(60.0) }
             if (-not $script:ChartHistDisplay.ContainsKey($tk)) {
                 $old = @(Get-OldChartPoints $live $now.AddMinutes(-1.0))
-                if ($old.Count -gt 0) { $script:ChartHistDisplay[$tk] = @{ At = $now; Data = $old } }
+                if ($old.Count -gt 0) {
+                    $script:ChartHistDisplay[$tk] = @{ At = $now; Data = $old }
+                    $script:ChartForceDraw = $true
+                }
             }
         }
         if ($script:ChartHistDisplay.ContainsKey($tk)) {
