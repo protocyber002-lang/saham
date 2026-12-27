@@ -278,6 +278,7 @@ if (-not $fatal) {
     $tradeModeResults = New-Object System.Collections.Generic.List[object]
     $primaryTrade = $null
     $primaryTradeJsonRecords = $null
+    $primaryTradeDbRecords = $null
     $tradeFatal = $false
     $tradeModeConsistent = $true
     $tradeSignature = $null
@@ -310,6 +311,7 @@ if (-not $fatal) {
         if ($mode -eq 'BusinessOnly') {
             $primaryTrade = $comparison
             $primaryTradeJsonRecords = $jsonRecords
+            $primaryTradeDbRecords = $dbRecords
         }
     }
     if ($tradeFatal) { $fatal = $true }
@@ -322,16 +324,21 @@ if (-not $fatal) {
         $tradeStatus = 'RETENTION_CANDIDATE'
     }
     $oldestTradeJsonTime = Get-ReconOldestTimeKey $primaryTradeJsonRecords
+    $primaryTradeDbByLocator = @{}
+    foreach ($record in $primaryTradeDbRecords) {
+        $primaryTradeDbByLocator[[string]$record.Locator] = $record
+    }
     $tradeRetentionCandidates = 0
     $tradeAction = Get-ReconMultisetAction $primaryTrade 500 'trade'
     if (-not $tradeModeConsistent) { $tradeAction += ' Perbedaan antar mode kunci perlu ditinjau.' }
     foreach ($item in $primaryTrade.JsonOnlyItems) { $null = Add-ReconAssessment $item 'MIRROR_GAP_CANDIDATE' }
     foreach ($item in $primaryTrade.DbOnlyItems) {
-        $assessment = Get-ReconCapAssessment $item $primaryTrade.JsonCount 500 $oldestTradeJsonTime
+        $sourceRecord = $primaryTradeDbByLocator[[string]$item.Locator]
+        $assessment = Get-ReconCapAssessment $sourceRecord $primaryTrade.JsonCount 500 $oldestTradeJsonTime
         if ($assessment -eq 'RETENTION_CANDIDATE_CAP') { $tradeRetentionCandidates++ }
         $null = Add-ReconAssessment $item $assessment
     }
-    if ($tradeRetentionCandidates -eq 0 -and $primaryTrade.DbNotInJson -gt 0) { $tradeStatus = 'REVIEW' }
+    $tradeStatus = Get-ReconRetentionStatus $tradeStatus $primaryTrade.DbNotInJson $tradeRetentionCandidates $tradeFatal
     $checks.Add([PSCustomObject]@{
         Check = 'trades'
         PrimaryMode = 'BusinessOnly'
@@ -354,6 +361,7 @@ if (-not $fatal) {
     $announcementModeResults = New-Object System.Collections.Generic.List[object]
     $primaryAnnouncement = $null
     $primaryAnnouncementJsonRecords = $null
+    $primaryAnnouncementDbRecords = $null
     $announcementFatal = $false
     $announcementModeConsistent = $true
     $announcementSignature = $null
@@ -385,6 +393,7 @@ if (-not $fatal) {
         if ($mode -eq 'MessageOnly') {
             $primaryAnnouncement = $comparison
             $primaryAnnouncementJsonRecords = $jsonRecords
+            $primaryAnnouncementDbRecords = $dbRecords
         }
     }
     if ($announcementFatal) { $fatal = $true }
@@ -397,16 +406,21 @@ if (-not $fatal) {
         $announcementStatus = 'RETENTION_CANDIDATE'
     }
     $oldestAnnouncementJsonTime = Get-ReconOldestTimeKey $primaryAnnouncementJsonRecords
+    $primaryAnnouncementDbByLocator = @{}
+    foreach ($record in $primaryAnnouncementDbRecords) {
+        $primaryAnnouncementDbByLocator[[string]$record.Locator] = $record
+    }
     $announcementRetentionCandidates = 0
     $announcementAction = Get-ReconMultisetAction $primaryAnnouncement 50 'announcement'
     if (-not $announcementModeConsistent) { $announcementAction += ' Perbedaan antar mode kunci perlu ditinjau.' }
     foreach ($item in $primaryAnnouncement.JsonOnlyItems) { $null = Add-ReconAssessment $item 'MIRROR_GAP_CANDIDATE' }
     foreach ($item in $primaryAnnouncement.DbOnlyItems) {
-        $assessment = Get-ReconCapAssessment $item $primaryAnnouncement.JsonCount 50 $oldestAnnouncementJsonTime
+        $sourceRecord = $primaryAnnouncementDbByLocator[[string]$item.Locator]
+        $assessment = Get-ReconCapAssessment $sourceRecord $primaryAnnouncement.JsonCount 50 $oldestAnnouncementJsonTime
         if ($assessment -eq 'RETENTION_CANDIDATE_CAP') { $announcementRetentionCandidates++ }
         $null = Add-ReconAssessment $item $assessment
     }
-    if ($announcementRetentionCandidates -eq 0 -and $primaryAnnouncement.DbNotInJson -gt 0) { $announcementStatus = 'REVIEW' }
+    $announcementStatus = Get-ReconRetentionStatus $announcementStatus $primaryAnnouncement.DbNotInJson $announcementRetentionCandidates $announcementFatal
     $checks.Add([PSCustomObject]@{
         Check = 'announcements'
         PrimaryMode = 'MessageOnly'

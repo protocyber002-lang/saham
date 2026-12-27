@@ -53,6 +53,8 @@ function Read-ReconJsonArray([string]$Path) {
 
 function ConvertTo-ReconNumberKey($Value) {
     if ($null -eq $Value) { return $null }
+    if ($Value -is [bool] -or $Value -is [DateTime] -or $Value -is [DateTimeOffset]) { return $null }
+    if ($Value -is [System.Collections.IEnumerable] -and $Value -isnot [string]) { return $null }
     try {
         $number = 0.0
         if ($Value -is [string]) {
@@ -72,6 +74,8 @@ function ConvertTo-ReconMoneyKey($Value) {
 
 function ConvertTo-ReconIntegerKey($Value) {
     if ($null -eq $Value) { return $null }
+    if ($Value -is [bool] -or $Value -is [DateTime] -or $Value -is [DateTimeOffset]) { return $null }
+    if ($Value -is [System.Collections.IEnumerable] -and $Value -isnot [string]) { return $null }
     try {
         $number = 0.0
         if ($Value -is [string]) {
@@ -200,7 +204,6 @@ function ConvertTo-ReconSafeRecord($Record, [string]$Key, [string]$ValueKey) {
         KeyHash = ConvertTo-ReconKeyHash $Key
         ValueHash = ConvertTo-ReconKeyHash $ValueKey
         Status = [string]$Record.Status
-        TimeKey = [string]$Record.TimeKey
     }
 }
 
@@ -214,10 +217,19 @@ function Get-ReconOldestTimeKey($Records) {
 }
 
 function Get-ReconCapAssessment($Item, [int]$JsonCount, [int]$Cap, [string]$OldestJsonTimeKey) {
+    if ($null -eq $Item) { return 'REVIEW' }
     if ($JsonCount -lt $Cap) { return 'REVIEW' }
     if ([string]::IsNullOrWhiteSpace([string]$Item.TimeKey) -or [string]::IsNullOrWhiteSpace([string]$OldestJsonTimeKey)) { return 'REVIEW' }
     if ([long]$Item.TimeKey -lt [long]$OldestJsonTimeKey) { return 'RETENTION_CANDIDATE_CAP' }
     return 'REVIEW'
+}
+
+function Get-ReconRetentionStatus($BaseStatus, [int]$DbOnlyCount, [int]$RetentionCandidateCount, [bool]$Fatal) {
+    if ($Fatal) { return 'FATAL' }
+    if ($BaseStatus -eq 'REVIEW') { return 'REVIEW' }
+    if ($DbOnlyCount -gt 0 -and $RetentionCandidateCount -lt $DbOnlyCount) { return 'REVIEW' }
+    if ($DbOnlyCount -gt 0) { return 'RETENTION_CANDIDATE' }
+    return $BaseStatus
 }
 
 function Compare-ReconMultiset($JsonRecords, $DbRecords) {

@@ -65,8 +65,10 @@ try {
 
     Assert-SmokeReconcile ((ConvertTo-ReconIntegerKey 123.0) -eq '123') 'Integer valid tidak dinormalisasi benar'
     Assert-SmokeReconcile ($null -eq (ConvertTo-ReconIntegerKey 123.5)) 'Integer pecahan tidak boleh dibulatkan'
+    Assert-SmokeReconcile ($null -eq (ConvertTo-ReconIntegerKey $true)) 'Boolean tidak boleh dianggap integer'
+    Assert-SmokeReconcile ($null -eq (ConvertTo-ReconNumberKey $false)) 'Boolean tidak boleh dianggap number'
     $total++
-    Pass-SmokeReconcile 'Integer pecahan tidak dianggap valid'
+    Pass-SmokeReconcile 'Integer pecahan dan boolean tidak dianggap valid'
 
     $r1 = New-ReconRecord 'A' 'x' '1' 'JsonIndex' '' '' $false
     $r2 = New-ReconRecord 'A' 'x' '2' 'JsonIndex' '' '' $false
@@ -83,14 +85,17 @@ try {
     $total++
     Pass-SmokeReconcile 'Record invalid tidak match record valid'
 
-    $jsonKey = New-ReconRecord 'P1' '100' '1' 'JsonIndex' '' '' $false
-    $dbDifferent = New-ReconRecord 'P1' '150' '11' 'DbRowId' '' '' $false
+    $jsonKey = New-ReconRecord 'SecretProfileName' '123456.78' '1' 'JsonIndex' '' '' $false
+    $dbDifferent = New-ReconRecord 'SecretProfileName' '999999.99' '11' 'DbRowId' '' '' $false
     $keyed = Compare-ReconKeyed @($jsonKey) @($dbDifferent)
     Assert-SmokeReconcile ($keyed.ValueDiff -eq 1 -and $keyed.Matched -eq 0) 'Money/status diff tidak terdeteksi'
     $serialized = $keyed | ConvertTo-Json -Depth 8 -Compress
-    Assert-SmokeReconcile (-not $serialized.Contains('P1') -and -not $serialized.Contains('100') -and -not $serialized.Contains('150')) 'Report membocorkan key/value mentah'
-    $total++
+    Assert-SmokeReconcile (-not $serialized.Contains('SecretProfileName') -and -not $serialized.Contains('123456.78') -and -not $serialized.Contains('999999.99')) 'Report membocorkan key/value mentah'
+    $safeRecord = ConvertTo-ReconSafeRecord $jsonKey 'SecretProfileName' '123456.78'
+    Assert-SmokeReconcile ($null -eq $safeRecord.PSObject.Properties['TimeKey']) 'Safe record masih mengandung TimeKey'
+    $total += 2
     Pass-SmokeReconcile 'Keyed diff dan privasi hash'
+    Pass-SmokeReconcile 'Safe record tidak mengekspos TimeKey'
 
     $oldRecord = New-ReconRecord 'OLD' '' '1' 'DbRowId' '' (ConvertTo-ReconTimeKey '2025-12-01T00:00:00Z') $false
     $newRecord = New-ReconRecord 'NEW' '' '2' 'DbRowId' '' (ConvertTo-ReconTimeKey '2026-01-01T23:59:00Z') $false
@@ -101,6 +106,12 @@ try {
     Assert-SmokeReconcile ((Get-ReconCapAssessment $oldRecord 499 500 $oldestJsonTime) -eq 'REVIEW') 'Cap belum tercapai harus review'
     $total++
     Pass-SmokeReconcile 'Retensi cap hanya untuk record lebih tua dari JSON terlama'
+
+    Assert-SmokeReconcile ((Get-ReconRetentionStatus 'RETENTION_CANDIDATE' 2 1 $false) -eq 'REVIEW') 'Status campuran retensi dan review harus REVIEW'
+    Assert-SmokeReconcile ((Get-ReconRetentionStatus 'RETENTION_CANDIDATE' 2 2 $false) -eq 'RETENTION_CANDIDATE') 'Semua kandidat retensi harus tetap kandidat'
+    Assert-SmokeReconcile ((Get-ReconRetentionStatus 'RETENTION_CANDIDATE' 2 1 $true) -eq 'FATAL') 'Error baca tidak boleh tertimpa status retensi'
+    $total++
+    Pass-SmokeReconcile 'Status campuran retensi/review dan fatal'
 
     $missingRoot = Join-Path $tempRoot 'missing'
     $null = New-Item -ItemType Directory -Path $missingRoot -Force
