@@ -1,6 +1,6 @@
-# Urutan Test Fase 0 — Migrasi JSON ke SQLite
+# Urutan Test Migrasi JSON ke SQLite
 
-Status: dokumen ini khusus untuk Fase 0. Untuk Fase 1 dan seterusnya, urutan test akan disusun setelah PR untuk fase tersebut diberikan.
+Status: Fase 0 sudah terdokumentasi. Fase 1 menambahkan hardening dual-write dan reconciliation read-only; fase berikutnya tetap memerlukan PR dan gate masing-masing.
 
 ## Aturan umum
 
@@ -39,3 +39,80 @@ Bukti yang sudah tersedia di sandbox: parser dan smoke test Fase 0 lulus pada da
 1. Buat implementasi dan PR untuk fase berikutnya.
 2. Setelah PR fase tersebut diberikan, susun urutan test khusus untuk fase itu.
 3. Gunakan hasil Fase 0 sebagai baseline, bukan sebagai bukti bahwa test fase berikutnya sudah lulus.
+
+## Fase 1 — Hardening dual-write dan reconciliation
+
+Tujuan Fase 1 adalah membuat penulisan announcements dan trades aman tanpa mengubah JSON menjadi bukan sumber kebenaran. SQLite tetap mirror. Fase ini tidak melakukan backfill produksi, menghapus record, atau mengubah saldo.
+
+Perubahan utama:
+
+- `MirrorKey` nullable ditambahkan ke `announcements` dan `trades` melalui schema migration v9, beserta unique index. Baris lama tetap ada dengan `MirrorKey = NULL`.
+- Penulisan JSON announcements dan trades memakai file lock, validasi array, cap retensi, dan penulisan atomik.
+- Mirror hanya dipanggil setelah JSON berhasil ditulis. Mirror tetap silent-fail; jika SQLite gagal, JSON tetap tersimpan dan drift terlihat pada reconciliation.
+- Retry dengan `MirrorKey` dan payload yang sama tidak membuat duplikat. Payload yang berbeda dengan kunci yang sama ditolak.
+- `Tests/Smoke-DataStore.ps1` dan `Tests/Smoke-Db.ps1` memakai database temporary, bukan `Data\game.db` produksi.
+
+### 1. Update dan smoke test terisolasi
+
+Jalankan dari root repository Windows setelah PR Fase 1 digabung:
+
+```powershell
+cd D:\powershell\ClickTycoonIdle
+git checkout main
+git pull origin main
+
+powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Smoke-Db.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Smoke-DataStore.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Smoke-DualWrite.ps1
+```
+
+Hasil yang diharapkan:
+
+```text
+SMOKE RESULT: 14/14 PASS
+SMOKE RESULT: 25/25 PASS
+DUAL_WRITE SMOKE RESULT: 20/20 PASS
+```
+
+Setiap perintah harus menghasilkan exit code `0`. Smoke test menggunakan folder temporary; jangan mengganti path test ke `Data` produksi. Jalankan juga regresi Fase 0:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Smoke-MigrationAudit.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Smoke-MigrationSnapshots.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Smoke-MigrationReconcile.ps1
+```
+
+Hasil yang diharapkan adalah `2/2 PASS`, `2/2 PASS`, dan `11/11 PASS`, masing-masing dengan exit code `0`.
+
+### 2. Backup wajib sebelum menyentuh data nyata
+
+Tutup semua instance game dan AdminGUI. Pastikan tidak ada proses yang masih membuka `Data\game.db`, `game.db-wal`, atau `game.db-shm`. Buat backup penuh folder `Data` ke folder di luar repository, lalu restore ke folder terpisah dan verifikasi hash serta `PRAGMA integrity_check` dalam mode read-only.
+
+**Backup: BELUM dilakukan oleh tool ini. Tutup game dan backup Data sebelum Fase 1.** Fase 1 tidak membuat backup otomatis dan selalu melaporkan `BackupPerformed = $false`.
+
+Jangan melanjutkan ke penulisan produksi jika backup atau restore belum terverifikasi.
+
+### 3. Reconciliation read-only
+
+Schema v9 diterapkan oleh `Get-GameDb` saat game atau test host dibuka. Uji penerapan itu terlebih dahulu pada restore copy, bukan dengan membuka game produksi hanya untuk migrasi. Untuk rollout produksi, lakukan setelah backup/restore terverifikasi, tutup game setelahnya, buat backup baru, lalu jalankan reconciliation read-only. Gunakan path laporan baru di luar folder `Data`:
+
+```powershell
+$root = 'D:\powershell\ClickTycoonIdle'
+$report = "D:\powershell\MigrationReports\dual-write-$(Get-Date -Format 'yyyyMMdd-HHmmss-fff').json"
+powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Reconcile-DualWrite.ps1 -RootPath $root -OutputPath $report
+$LASTEXITCODE
+```
+
+Interpretasi exit code:
+
+- `0`: announcements dan trades cocok (`OK`).
+- `1`: ada `REVIEW` atau `RETENTION_CANDIDATE`; tinjau laporan secara lokal. Jangan menghapus JSON/DB otomatis.
+- `2`: fatal/read error, JSON atau SQLite tidak dapat dibaca, integrity check gagal, atau path laporan tidak valid.
+
+Laporan memakai count, hash, status, dan technical locator; tidak menampilkan pesan, trader, nominal, nama profil, atau timestamp record mentah. `JsonOnly` adalah kandidat mirror gap. `DbOnly` perlu dinilai terhadap cap retensi. `ValueDiff` berarti MirrorKey yang sama memiliki payload berbeda. `DuplicateMirrorKeys` menunjukkan idempotency perlu ditinjau.
+
+### 4. Gate dan rollback Fase 1
+
+Gate Fase 1 baru terpenuhi jika smoke test lulus, backup/restore terverifikasi, schema v9 tercatat, dan reconciliation telah ditinjau. Fase 1 tidak melakukan backfill; JSON-only dan DB-only tetap menjadi input review untuk Fase 2.
+
+Jika hasil tidak sesuai, hentikan rollout dan restore backup ke folder terpisah untuk verifikasi. Jangan menghapus `game.db-wal`, `game.db-shm`, record JSON, atau record SQLite sebagai prosedur rollback. Gunakan backup yang sudah terverifikasi dan ulangi reconciliation read-only sebelum keputusan berikutnya.

@@ -1,11 +1,12 @@
-# Smoke-DataStore.ps1 - Uji cermin SQLite Fase 1 (DataStore) di mesin nyata.
+# Smoke-DataStore.ps1 - Uji cermin SQLite dengan database temporary.
 # Jalankan di Windows PowerShell 5.1 (utama):
 #   powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Smoke-DataStore.ps1
 # Harus keluar: SMOKE RESULT: 25/25 PASS (exit code 0).
-# Catatan: uji ini pakai Data\game.db yang ASLI (bukan menghapusnya) - hanya INSERT baris uji.
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
+$smokeRoot = Join-Path ([IO.Path]::GetTempPath()) ("saham-datastore-" + [Guid]::NewGuid().ToString('N'))
+$null = New-Item -ItemType Directory -Path $smokeRoot -Force
 
 $pass = 0
 $fail = 0
@@ -26,6 +27,7 @@ try {
     . (Join-Path $repoRoot "Modules\Db.ps1")
     . (Join-Path $repoRoot "Modules\DataStore.ps1")
     . (Join-Path $repoRoot "Core\Compat.ps1")
+    $Global:GameDbPath = Join-Path $smokeRoot 'game.db'
     Check "1. Modul Db.ps1 + DataStore.ps1 + Compat.ps1 dimuat" $true
 } catch {
     Check ("1. Modul dimuat - GAGAL: " + $_.Exception.Message) $false
@@ -36,24 +38,38 @@ try {
 $db = Get-GameDb
 Check "2. game.db terbuka + skema dibuat/ditemukan" ($null -ne $db)
 
-# 3. Mirror pengumuman
+# 3. Mirror pengumuman legacy + MirrorKey idempotent + konflik ditolak
 $stamp = [DateTime]::UtcNow.ToString("o")
-Mirror-SeAnnouncement -TimeIso $stamp -Message "[SMOKE] uji mirror pengumuman"
-Check "3. Mirror-SeAnnouncement tanpa error" $true
+$annLegacyOk = Mirror-SeAnnouncement -TimeIso $stamp -Message "[SMOKE] uji mirror pengumuman"
+$annKeyedOk = Mirror-SeAnnouncement -TimeIso $stamp -Message "[SMOKE] uji mirror keyed" -MirrorKey 'smoke-ann-key'
+$annRetryOk = Mirror-SeAnnouncement -TimeIso $stamp -Message "[SMOKE] uji mirror keyed" -MirrorKey 'SMOKE-ANN-KEY'
+$annConflictOk = Mirror-SeAnnouncement -TimeIso $stamp -Message "[SMOKE] konflik" -MirrorKey 'smoke-ann-key'
+$annKeyRows = @(Invoke-DbQuery -Connection $db -Sql "SELECT Message FROM announcements WHERE MirrorKey = @k;" -Params @{ k = 'smoke-ann-key' })
+Check "3. Mirror-SeAnnouncement legacy + idempotent + conflict" ($annLegacyOk -and $annKeyedOk -and $annRetryOk -and -not $annConflictOk -and $annKeyRows.Count -eq 1 -and $annKeyRows[0].Message -eq '[SMOKE] uji mirror keyed')
 
-# 4. Mirror trade
+# 4. Mirror trade legacy + MirrorKey idempotent + konflik ditolak
 $entry = [PSCustomObject]@{ Ticker = "SMOKE"; Side = "BELI"; Qty = 1.0; Price = 1.0; Trader = "smoke-test"; Sec = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(); Time = $stamp }
-Mirror-SeTrade $entry
-Check "4. Mirror-SeTrade tanpa error" $true
+$tradeLegacyOk = Mirror-SeTrade $entry
+$null = $entry | Add-Member -NotePropertyName MirrorKey -NotePropertyValue 'smoke-trade-key' -Force
+$tradeKeyedOk = Mirror-SeTrade $entry
+$tradeRetryOk = Mirror-SeTrade $entry
+$conflictEntry = $entry.PSObject.Copy()
+$conflictEntry.Price = 2.0
+$tradeConflictOk = Mirror-SeTrade $conflictEntry
+$tradeKeyRows = @(Invoke-DbQuery -Connection $db -Sql "SELECT Price FROM trades WHERE MirrorKey = @k;" -Params @{ k = 'smoke-trade-key' })
+Check "4. Mirror-SeTrade legacy + idempotent + conflict" ($tradeLegacyOk -and $tradeKeyedOk -and $tradeRetryOk -and -not $tradeConflictOk -and $tradeKeyRows.Count -eq 1 -and [double]$tradeKeyRows[0].Price -eq 1.0)
 
 # 5. Baris uji benar-benar masuk DB
 $rows = @(Invoke-DbQuery -Connection $db -Sql "SELECT Message FROM announcements WHERE Message LIKE '%[SMOKE] uji mirror%' ORDER BY id DESC;")
 $tr = @(Invoke-DbQuery -Connection $db -Sql "SELECT Ticker FROM trades WHERE Ticker = 'SMOKE' AND Trader = 'smoke-test' ORDER BY id DESC;")
-Check "5. Baris uji terbaca balik (ann=$($rows.Count), trades=$($tr.Count))" ($rows.Count -ge 1 -and $tr.Count -ge 1)
+Check "5. Baris uji terbaca balik (ann=$($rows.Count), trades=$($tr.Count))" ($rows.Count -ge 2 -and $tr.Count -ge 2)
 
-# 6. Migrasi v1 tercatat sekali
+# 6. Migrasi v1/v9 dan unique MirrorKey index tercatat sekali
 $mv = [int](Invoke-DbScalar -Connection $db -Sql "SELECT COUNT(*) FROM schema_migrations WHERE version = 1;")
-Check "6. schema_migrations v1 tepat 1 baris" ($mv -eq 1)
+$mv9 = [int](Invoke-DbScalar -Connection $db -Sql "SELECT COUNT(*) FROM schema_migrations WHERE version = 9;")
+$idxA = [int](Invoke-DbScalar -Connection $db -Sql "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_announcements_mirrorkey';")
+$idxT = [int](Invoke-DbScalar -Connection $db -Sql "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_trades_mirrorkey';")
+Check "6. schema v1/v9 + MirrorKey indexes" ($mv -eq 1 -and $mv9 -eq 1 -and $idxA -eq 1 -and $idxT -eq 1)
 
 # 7. Mirror candle OHLC (Fase 2) - batch 2 candle, baca balik
 $candles = @(
@@ -121,7 +137,7 @@ Check "11b. Kirim ulang receipt idempotent (tetap $rcN baris, status ter-update)
 # 12. Retensi stock_history (Fase 3b): DB uji TERPISAH - baris lama (>3 hari) terhapus, baru tetap
 $retDb = $null
 try {
-    $retPath = Join-Path $repoRoot "Data\sqlite_smoke_retention.db"
+    $retPath = Join-Path $smokeRoot 'sqlite_smoke_retention.db'
     foreach ($extra in @("$retPath-wal", "$retPath-shm")) { if (Test-Path $extra) { Remove-Item $extra -Force -ErrorAction SilentlyContinue } }
     if (Test-Path $retPath) { Remove-Item $retPath -Force -ErrorAction SilentlyContinue }
     $retDb = Open-Db -Path $retPath
@@ -158,7 +174,7 @@ Check "13. Mirror kosong/null + retensi koneksi rusak silent-fail (return -1)" $
 # 14. Audit ledger (Opsi C): DB uji TERPISAH - baseline, net terproyeksi, drift terdeteksi, silent-fail
 $audDb = $null
 try {
-    $audPath = Join-Path $repoRoot "Data\sqlite_smoke_audit.db"
+    $audPath = Join-Path $smokeRoot 'sqlite_smoke_audit.db'
     foreach ($extra in @("$audPath-wal", "$audPath-shm")) { if (Test-Path $extra) { Remove-Item $extra -Force -ErrorAction SilentlyContinue } }
     if (Test-Path $audPath) { Remove-Item $audPath -Force -ErrorAction SilentlyContinue }
     $audDb = Open-Db -Path $audPath
@@ -249,6 +265,7 @@ try {
 }
 
 Close-GameDb
+Remove-Item -LiteralPath $smokeRoot -Recurse -Force -ErrorAction SilentlyContinue
 Write-Host ""
 Write-Host ("SMOKE RESULT: $pass/$($pass + $fail) PASS") -ForegroundColor $(if ($fail -eq 0) { "Green" } else { "Red" })
 exit $fail

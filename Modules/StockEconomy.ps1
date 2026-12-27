@@ -6,10 +6,7 @@
 #   dividend_pool.json   : akumulasi fee dividen per saham pemain
 #   dividend_payouts.json: payout dividen ke pemilik (GUI penjual memproses)
 # GUI/web hanya menulis permintaan + membaca. Tulis atomik via Storage.ps1.
-. (Join-Path $PSScriptRoot "Storage.ps1")
-# Fase 1 SQLite: cermin append-only (announcements + trades). Silent-fail - JSON tetap sumber kebenaran.
-. (Join-Path $PSScriptRoot "Db.ps1")
-. (Join-Path $PSScriptRoot "DataStore.ps1")
+. (Join-Path $PSScriptRoot "DualWrite.ps1")
 
 $Global:TradesPath        = Join-Path $PSScriptRoot "..\Data\trades.json"
 $Global:IpoRequestsPath   = Join-Path $PSScriptRoot "..\Data\ipo_requests.json"
@@ -55,16 +52,9 @@ function Write-SeLog([string]$msg) {
     try { Write-Host "[$stamp] $msg" -ForegroundColor $color } catch { }
 }
 
-function Add-SeAnnouncement([string]$msg) {
+function Add-SeAnnouncement([string]$msg, [string]$MirrorKey = '') {
     try {
-        $timeIso = [DateTime]::UtcNow.ToString("o")
-        $items = Read-JsonSafe $Global:AnnouncementsPath @()
-        if ($null -eq $items) { $items = @() }
-        $items = @($items)
-        $items += @{ Time = $timeIso; Message = $msg }
-        while (@($items).Count -gt 50) { $items = @($items[1..(@($items).Count - 1)]) }
-        Write-JsonSafe $Global:AnnouncementsPath $items 4 | Out-Null
-        Mirror-SeAnnouncement -TimeIso $timeIso -Message $msg
+        $null = Write-DualWriteAnnouncement -Path $Global:AnnouncementsPath -TimeIso ([DateTime]::UtcNow.ToString('o')) -Message $msg -MirrorKey $MirrorKey
     } catch { }
 }
 
@@ -101,25 +91,46 @@ function Reload-SeConfig {
 # --- SISI GUI/WEB (tulis antrian, read-only lainnya) ---
 
 function Send-TradeLog($t) {
-    $entry = [PSCustomObject]@{
-        Ticker = [string]$t.Ticker
-        Side   = [string]$t.Side
-        Qty    = [double]$t.Qty
-        Price  = [double]$t.Price
-        Trader = [string]$t.Trader
-        Sec    = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
-        Time   = [DateTime]::UtcNow.ToString('o')
-    }
-    $res = Invoke-WithFileLock -Path "$Global:TradesPath.lock" -TimeoutMs 2000 -ScriptBlock {
-        $list = Read-JsonSafe $Global:TradesPath @()
-        if ($null -eq $list) { $list = @() }
-        $list = @($list) + @($entry)
-        if ($list.Count -gt 500) { $list = @($list | Select-Object -Last 500) }
-        return (Write-JsonSafe $Global:TradesPath @($list) 5)
-    }
-    if ($null -eq $res) { return $false }
-    if ([bool]$res) { Mirror-SeTrade $entry }
-    return ([bool]$res)
+    try {
+        $ticker = [string](Get-EntryField $t 'Ticker')
+        $side = [string](Get-EntryField $t 'Side')
+        if ($ticker.Length -eq 0 -or $side.Length -eq 0) { return $false }
+        $qty = ConvertTo-DualWriteDouble (Get-EntryField $t 'Qty')
+        $price = ConvertTo-DualWriteDouble (Get-EntryField $t 'Price')
+        if ($null -eq $qty -or $null -eq $price) { return $false }
+        $mirrorKeyValue = Get-EntryField $t 'MirrorKey'
+        $mirrorKey = ''
+        if ($null -ne $mirrorKeyValue) {
+            if ($mirrorKeyValue -is [System.Collections.IDictionary] -or $mirrorKeyValue -is [System.Management.Automation.PSCustomObject] -or ($mirrorKeyValue -is [System.Collections.IEnumerable] -and $mirrorKeyValue -isnot [string])) { return $false }
+            $mirrorKey = [string]$mirrorKeyValue
+        }
+        $mirrorKey = $mirrorKey.Trim()
+        if ([string]::IsNullOrWhiteSpace($mirrorKey)) { $mirrorKey = [Guid]::NewGuid().ToString('N') }
+        if ($mirrorKey.Length -gt 128) { return $false }
+        $secValue = Get-EntryField $t 'Sec'
+        if ($null -eq $secValue) { $sec = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() }
+        else {
+            $sec = ConvertTo-DualWriteInt64 $secValue
+            if ($null -eq $sec) { return $false }
+        }
+        $timeValue = Get-EntryField $t 'Time'
+        if ($null -eq $timeValue -or [string]::IsNullOrWhiteSpace([string]$timeValue)) { $timeIso = [DateTime]::UtcNow.ToString('o') }
+        else {
+            $timeIso = [string]$timeValue
+            if ($null -eq (ConvertTo-DualWriteTimeKey $timeIso)) { return $false }
+        }
+        $entry = [PSCustomObject]@{
+            Ticker = $ticker
+            Side = $side
+            Qty = $qty
+            Price = $price
+            Trader = [string](Get-EntryField $t 'Trader')
+            Sec = $sec
+            Time = $timeIso
+            MirrorKey = $mirrorKey
+        }
+        return (Write-DualWriteJsonEntry -Path $Global:TradesPath -Entry $entry -Kind 'trades' -Cap 500)
+    } catch { return $false }
 }
 
 function Send-IpoRequest($req) {

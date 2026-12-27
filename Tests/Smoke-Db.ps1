@@ -5,6 +5,8 @@
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
+$smokeRoot = Join-Path ([IO.Path]::GetTempPath()) ("saham-db-smoke-" + [Guid]::NewGuid().ToString('N'))
+$null = New-Item -ItemType Directory -Path $smokeRoot -Force
 
 $pass = 0
 $fail = 0
@@ -32,7 +34,7 @@ try {
 }
 
 # DB uji terpisah - tidak menyentuh data game
-$dbPath = Join-Path $repoRoot "Data\sqlite_smoke_test.db"
+$dbPath = Join-Path $smokeRoot 'sqlite_smoke_test.db'
 if (Test-Path $dbPath) { Remove-Item $dbPath -Force -ErrorAction SilentlyContinue }
 foreach ($extra in @("$dbPath-wal", "$dbPath-shm")) { if (Test-Path $extra) { Remove-Item $extra -Force -ErrorAction SilentlyContinue } }
 
@@ -107,7 +109,7 @@ try {
 }
 
 # 12. Ketahanan: file DB korup -> Open-Db melempar error (tertangani, tidak crash proses)
-$corruptPath = Join-Path $repoRoot "Data\sqlite_smoke_corrupt.db"
+$corruptPath = Join-Path $smokeRoot 'sqlite_smoke_corrupt.db'
 foreach ($extra in @("$corruptPath-wal", "$corruptPath-shm")) { if (Test-Path $extra) { Remove-Item $extra -Force -ErrorAction SilentlyContinue } }
 [System.IO.File]::WriteAllText($corruptPath, "INIBUKANDATABASEFILESQLITESAMAHOHXXX")
 $threw = $false
@@ -121,6 +123,7 @@ Check "13. Close-Db koneksi dummy aman (tidak melempar)" $nullSafe
 if (Test-Path $corruptPath) { Remove-Item $corruptPath -Force -ErrorAction SilentlyContinue }
 foreach ($extra in @("$corruptPath-wal", "$corruptPath-shm")) { if (Test-Path $extra) { Remove-Item $extra -Force -ErrorAction SilentlyContinue } }
 
+Remove-Item -LiteralPath $smokeRoot -Recurse -Force -ErrorAction SilentlyContinue
 $total = $pass + $fail
 Write-Host ""
 Write-Host ("SMOKE RESULT: $pass/$total PASS") -ForegroundColor $(if ($fail -eq 0) { "Green" } else { "Red" })

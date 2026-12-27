@@ -98,14 +98,9 @@ function Save-StockVotes($votes) {
     try { Write-JsonSafe $votesPath $votes 5 | Out-Null } catch { }
 }
 
-function Add-Announcement($msg) {
+function Add-Announcement($msg, [string]$MirrorKey = '') {
     try {
-        $items = Read-JsonSafe $annPath @()
-        if ($null -eq $items) { $items = @() }
-        $items = @($items)
-        $items += @{ Time = [DateTime]::UtcNow.ToString("o"); Message = $msg }
-        while (@($items).Count -gt 50) { $items = @($items[1..(@($items).Count - 1)]) }
-        Write-JsonSafe $annPath $items 4 | Out-Null
+        $null = Write-DualWriteAnnouncement -Path $annPath -TimeIso ([DateTime]::UtcNow.ToString('o')) -Message $msg -MirrorKey $MirrorKey
     } catch { }
 }
 
