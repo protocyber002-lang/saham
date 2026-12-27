@@ -20,14 +20,106 @@ function Get-EntryField {
     } catch { return $null }
 }
 
+function ConvertTo-DualWriteDouble {
+    param($Value)
+    try {
+        if ($null -eq $Value -or $Value -is [bool] -or $Value -is [DateTime] -or $Value -is [DateTimeOffset]) { return $null }
+        if ($Value -is [System.Collections.IDictionary] -or $Value -is [System.Management.Automation.PSCustomObject]) { return $null }
+        if ($Value -is [System.Collections.IEnumerable] -and $Value -isnot [string]) { return $null }
+        $number = 0.0
+        if ($Value -is [string]) {
+            if (-not [double]::TryParse($Value, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$number)) { return $null }
+        }
+        else {
+            $number = [double]$Value
+        }
+        if ([double]::IsNaN($number) -or [double]::IsInfinity($number)) { return $null }
+        return $number
+    } catch { return $null }
+}
+
+function ConvertTo-DualWriteInt64 {
+    param($Value)
+    try {
+        if ($null -eq $Value -or $Value -is [bool] -or $Value -is [DateTime] -or $Value -is [DateTimeOffset]) { return $null }
+        if ($Value -is [System.Collections.IDictionary] -or $Value -is [System.Management.Automation.PSCustomObject]) { return $null }
+        if ($Value -is [System.Collections.IEnumerable] -and $Value -isnot [string]) { return $null }
+        $number = [decimal]0
+        if ($Value -is [string]) {
+            if (-not [decimal]::TryParse($Value, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$number)) { return $null }
+        }
+        else {
+            $number = [decimal]$Value
+        }
+        if ($number -ne [decimal]::Truncate($number)) { return $null }
+        $minimum = [decimal]([int64]::MinValue)
+        $maximum = [decimal]([int64]::MaxValue)
+        if ($number -lt $minimum -or $number -gt $maximum) { return $null }
+        return [int64]$number
+    } catch { return $null }
+}
+
+function ConvertTo-DualWriteTimeKey {
+    param($Value)
+    try {
+        if ($null -eq $Value -or $Value -is [bool]) { return $null }
+        if ($Value -is [System.Collections.IDictionary] -or $Value -is [System.Management.Automation.PSCustomObject]) { return $null }
+        if ($Value -is [System.Collections.IEnumerable] -and $Value -isnot [string]) { return $null }
+        $offset = [DateTimeOffset]::MinValue
+        if ($Value -is [DateTimeOffset]) {
+            $offset = $Value
+        }
+        elseif ($Value -is [DateTime]) {
+            $dateTime = [DateTime]$Value
+            if ($dateTime.Kind -eq [DateTimeKind]::Unspecified) { $dateTime = [DateTime]::SpecifyKind($dateTime, [DateTimeKind]::Utc) }
+            $offset = [DateTimeOffset]::new($dateTime)
+        }
+        else {
+            $styles = [Globalization.DateTimeStyles]::AllowWhiteSpaces -bor [Globalization.DateTimeStyles]::AssumeUniversal
+            $text = [string]$Value
+            if (-not [DateTimeOffset]::TryParse($text, [Globalization.CultureInfo]::InvariantCulture, $styles, [ref]$offset)) { return $null }
+        }
+        return $offset.UtcDateTime.Ticks.ToString([Globalization.CultureInfo]::InvariantCulture)
+    } catch { return $null }
+}
+
+function Ensure-DualWriteTable {
+    param($Connection, [string]$Table)
+
+    if ($Table -ne 'announcements' -and $Table -ne 'trades') { throw 'Tabel dual-write tidak dikenal.' }
+    $columns = @(Invoke-DbQuery -Connection $Connection -Sql ("PRAGMA table_info(" + $Table + ");"))
+    $hasMirrorKey = $false
+    foreach ($column in $columns) {
+        if ([string]$column.name -ieq 'MirrorKey') { $hasMirrorKey = $true; break }
+    }
+    if (-not $hasMirrorKey) {
+        $null = Invoke-DbExec -Connection $Connection -Sql ("ALTER TABLE " + $Table + " ADD COLUMN MirrorKey TEXT COLLATE NOCASE;")
+    }
+    $null = Invoke-DbExec -Connection $Connection -Sql ("CREATE UNIQUE INDEX IF NOT EXISTS idx_" + $Table + "_mirrorkey ON " + $Table + " (MirrorKey COLLATE NOCASE);")
+}
+
+function Ensure-DualWriteSchema {
+    param($Connection)
+
+    Ensure-DualWriteTable -Connection $Connection -Table 'announcements'
+    Ensure-DualWriteTable -Connection $Connection -Table 'trades'
+    $existing = Invoke-DbScalar -Connection $Connection -Sql "SELECT COUNT(*) FROM schema_migrations WHERE version = 9;"
+    if ([int]$existing -eq 0) {
+        $null = Invoke-DbExec -Connection $Connection -Sql "INSERT INTO schema_migrations (version, AppliedAt) VALUES (9, @applied);" -Params @{ applied = [DateTime]::UtcNow.ToString('o') }
+    }
+}
+
 $Global:GameDbPath = Join-Path $PSScriptRoot "..\Data\game.db"
 $script:GameDb = $null
 $script:GameDbFailed = $false
+$script:GameDbRetryAt = [DateTime]::MinValue
 
 # Koneksi singleton per proses + skema v1. DB gagal -> return $null (JSON-only).
 function Get-GameDb {
     if ($null -ne $script:GameDb) { return $script:GameDb }
-    if ($script:GameDbFailed) { return $null }
+    if ($script:GameDbFailed -and [DateTime]::UtcNow -lt $script:GameDbRetryAt) { return $null }
+    $script:GameDbFailed = $false
+    $db = $null
     try {
         $db = Open-Db -Path $Global:GameDbPath
         $null = Invoke-DbExec -Connection $db -Sql "CREATE TABLE IF NOT EXISTS announcements (id INTEGER PRIMARY KEY AUTOINCREMENT, Time TEXT NOT NULL, Message TEXT NOT NULL);"
@@ -92,46 +184,133 @@ function Get-GameDb {
         if ([int]$existingV8 -eq 0) {
             $null = Invoke-DbExec -Connection $db -Sql "INSERT INTO schema_migrations (version, AppliedAt) VALUES (8, @applied);" -Params @{ applied = [DateTime]::UtcNow.ToString("o") }
         }
+        Ensure-DualWriteSchema -Connection $db
         $script:GameDb = $db
+        $script:GameDbRetryAt = [DateTime]::MinValue
         return $db
     } catch {
+        if ($null -ne $db) {
+            try { Close-Db -Connection $db } catch { }
+        }
         $script:GameDbFailed = $true
+        $script:GameDbRetryAt = [DateTime]::UtcNow.AddSeconds(5)
         return $null
     }
 }
 
+function Test-DualWriteAnnouncementEqual {
+    param($Row, [string]$TimeIso, [string]$Message)
+
+    $leftTime = ConvertTo-DualWriteTimeKey (Get-EntryField $Row 'Time')
+    $rightTime = ConvertTo-DualWriteTimeKey $TimeIso
+    if ($null -eq $leftTime -or $null -eq $rightTime -or $leftTime -cne $rightTime) { return $false }
+    $leftMessage = [string](Get-EntryField $Row 'Message')
+    return ($leftMessage -ceq $Message)
+}
+
+function Test-DualWriteTradeEqual {
+    param($Left, $Right)
+
+    foreach ($name in @('Ticker', 'Side', 'Trader')) {
+        $leftText = [string](Get-EntryField $Left $name)
+        $rightText = [string](Get-EntryField $Right $name)
+        if (-not [string]::Equals($leftText, $rightText, [StringComparison]::OrdinalIgnoreCase)) { return $false }
+    }
+    foreach ($name in @('Qty', 'Price')) {
+        $leftNumber = ConvertTo-DualWriteDouble (Get-EntryField $Left $name)
+        $rightNumber = ConvertTo-DualWriteDouble (Get-EntryField $Right $name)
+        if ($null -eq $leftNumber -or $null -eq $rightNumber -or -not [double]::Equals($leftNumber, $rightNumber)) { return $false }
+    }
+    $leftSec = ConvertTo-DualWriteInt64 (Get-EntryField $Left 'Sec')
+    $rightSec = ConvertTo-DualWriteInt64 (Get-EntryField $Right 'Sec')
+    if ($null -eq $leftSec -or $null -eq $rightSec -or $leftSec -ne $rightSec) { return $false }
+    $leftTime = ConvertTo-DualWriteTimeKey (Get-EntryField $Left 'Time')
+    $rightTime = ConvertTo-DualWriteTimeKey (Get-EntryField $Right 'Time')
+    if ($null -eq $leftTime -or $null -eq $rightTime -or $leftTime -cne $rightTime) { return $false }
+    return $true
+}
+
 # Cermin pengumuman (dipanggil Add-SeAnnouncement / Add-AdminAnnounce). Silent-fail.
 function Mirror-SeAnnouncement {
-    param([string]$TimeIso, [string]$Message)
+    param([string]$TimeIso, [string]$Message, [string]$MirrorKey = '', [object]$Connection = $null)
+
     try {
-        $db = Get-GameDb
-        if ($null -eq $db) { return }
-        $null = Invoke-DbExec -Connection $db -Sql "INSERT INTO announcements (Time, Message) VALUES (@t, @m);" -Params @{ t = $TimeIso; m = $Message }
-    } catch { }
+        $timeKey = ConvertTo-DualWriteTimeKey $TimeIso
+        if ($null -eq $timeKey -or [string]::IsNullOrEmpty($Message)) { return $false }
+        $MirrorKey = $MirrorKey.Trim()
+        if ($MirrorKey.Length -gt 128) { return $false }
+        $db = $Connection
+        if ($null -eq $db) { $db = Get-GameDb }
+        if ($null -eq $db) { return $false }
+        if ($MirrorKey.Length -gt 0) {
+            Ensure-DualWriteTable -Connection $db -Table 'announcements'
+            $affected = Invoke-DbExec -Connection $db -Sql "INSERT OR IGNORE INTO announcements (Time, Message, MirrorKey) VALUES (@t, @m, @k);" -Params @{ t = $TimeIso; m = $Message; k = $MirrorKey }
+            if ([int]$affected -ne 1) {
+                $rows = @(Invoke-DbQuery -Connection $db -Sql "SELECT Time, Message FROM announcements WHERE MirrorKey = @k COLLATE NOCASE;" -Params @{ k = $MirrorKey })
+                if ($rows.Count -ne 1 -or -not (Test-DualWriteAnnouncementEqual $rows[0] $TimeIso $Message)) { return $false }
+            }
+        }
+        else {
+            $affected = Invoke-DbExec -Connection $db -Sql "INSERT INTO announcements (Time, Message) VALUES (@t, @m);" -Params @{ t = $TimeIso; m = $Message }
+            if ([int]$affected -ne 1) { return $false }
+        }
+        return $true
+    } catch { return $false }
 }
 
 # Cermin log transaksi (dipanggil Send-TradeLog). Silent-fail.
 function Mirror-SeTrade {
-    param($Entry)
+    param($Entry, [object]$Connection = $null)
+
     try {
-        $db = Get-GameDb
-        if ($null -eq $db) { return }
-        $sec = 0
-        $sp = $Entry.PSObject.Properties['Sec']
-        if ($null -ne $sp) { try { $sec = [int64]$sp.Value } catch { $sec = 0 } }
-        $tp = $Entry.PSObject.Properties['Time']
-        $timeIso = ""
-        if ($null -ne $tp) { $timeIso = [string]$tp.Value }
-        $null = Invoke-DbExec -Connection $db -Sql "INSERT INTO trades (Ticker, Side, Qty, Price, Trader, Sec, Time) VALUES (@ticker, @side, @qty, @price, @trader, @sec, @time);" -Params @{
-            ticker = [string]$Entry.Ticker
-            side   = [string]$Entry.Side
-            qty    = [double]$Entry.Qty
-            price  = [double]$Entry.Price
-            trader = [string]$Entry.Trader
-            sec    = $sec
-            time   = $timeIso
+        if ($null -eq $Entry) { return $false }
+        $ticker = [string](Get-EntryField $Entry 'Ticker')
+        $side = [string](Get-EntryField $Entry 'Side')
+        if ($ticker.Length -eq 0 -or $side.Length -eq 0) { return $false }
+        $qty = ConvertTo-DualWriteDouble (Get-EntryField $Entry 'Qty')
+        $price = ConvertTo-DualWriteDouble (Get-EntryField $Entry 'Price')
+        $sec = ConvertTo-DualWriteInt64 (Get-EntryField $Entry 'Sec')
+        $timeIso = [string](Get-EntryField $Entry 'Time')
+        $timeKey = ConvertTo-DualWriteTimeKey $timeIso
+        if ($null -eq $qty -or $null -eq $price -or $null -eq $sec -or $null -eq $timeKey) { return $false }
+        $trader = [string](Get-EntryField $Entry 'Trader')
+        $mirrorKey = [string](Get-EntryField $Entry 'MirrorKey')
+        $mirrorKey = $mirrorKey.Trim()
+        if ($mirrorKey.Length -gt 128) { return $false }
+        $db = $Connection
+        if ($null -eq $db) { $db = Get-GameDb }
+        if ($null -eq $db) { return $false }
+        if ($mirrorKey.Length -gt 0) {
+            Ensure-DualWriteTable -Connection $db -Table 'trades'
+            $affected = Invoke-DbExec -Connection $db -Sql "INSERT OR IGNORE INTO trades (Ticker, Side, Qty, Price, Trader, Sec, Time, MirrorKey) VALUES (@ticker, @side, @qty, @price, @trader, @sec, @time, @key);" -Params @{
+                ticker = $ticker
+                side = $side
+                qty = $qty
+                price = $price
+                trader = $trader
+                sec = $sec
+                time = $timeIso
+                key = $mirrorKey
+            }
+            if ([int]$affected -ne 1) {
+                $rows = @(Invoke-DbQuery -Connection $db -Sql "SELECT Ticker, Side, Qty, Price, Trader, Sec, Time FROM trades WHERE MirrorKey = @k COLLATE NOCASE;" -Params @{ k = $mirrorKey })
+                if ($rows.Count -ne 1 -or -not (Test-DualWriteTradeEqual $rows[0] $Entry)) { return $false }
+            }
         }
-    } catch { }
+        else {
+            $affected = Invoke-DbExec -Connection $db -Sql "INSERT INTO trades (Ticker, Side, Qty, Price, Trader, Sec, Time) VALUES (@ticker, @side, @qty, @price, @trader, @sec, @time);" -Params @{
+                ticker = $ticker
+                side = $side
+                qty = $qty
+                price = $price
+                trader = $trader
+                sec = $sec
+                time = $timeIso
+            }
+            if ([int]$affected -ne 1) { return $false }
+        }
+        return $true
+    } catch { return $false }
 }
 
 # Cermin candle 1 menit selesai (dipanggil ME saat menit berganti). Batch + silent-fail.
@@ -526,4 +705,6 @@ function Close-GameDb {
         Close-Db -Connection $script:GameDb
         $script:GameDb = $null
     }
+    $script:GameDbFailed = $false
+    $script:GameDbRetryAt = [DateTime]::MinValue
 }
