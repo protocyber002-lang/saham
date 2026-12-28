@@ -1,6 +1,7 @@
 # MarketEngine.ps1 - Entitas Tunggal Penggerak Harga Saham
 Set-StrictMode -Version 2.0
 . (Join-Path $PSScriptRoot "..\Modules\Storage.ps1")
+. (Join-Path $PSScriptRoot "..\Modules\MarketEngineControl.ps1")
 . (Join-Path $PSScriptRoot "..\Modules\HouseMarket.ps1")
 . (Join-Path $PSScriptRoot "..\Modules\StockEconomy.ps1")
 $Global:StockDataPath = Join-Path $PSScriptRoot '..\Data\stocks.json'
@@ -298,8 +299,12 @@ function Load-MarketData {
 # Kunci file dipegang selama proses hidup; OS melepaskan otomatis saat proses mati/crash
 # (tidak ada deadlock). Instance kedua langsung keluar.
 $script:MeLock = $null
+$script:MeInstanceIdentity = $null
+$script:MeStopPath = $null
+$script:MeStartTimeTicks = 0L
 $lockPath = Join-Path $PSScriptRoot '..\Data\market_engine.lock'
 $dataDir = Split-Path -Parent $lockPath
+$pidPath = Join-Path $dataDir "market_engine.pid"
 if (-not (Test-Path $dataDir)) { try { New-Item -ItemType Directory -Path $dataDir | Out-Null } catch {} }
 try {
     $script:MeLock = [System.IO.File]::Open($lockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
@@ -319,10 +324,20 @@ try {
     # Format: PID|StartTimeTicks - mencegah salah sasaran saat Windows
     # mendaur-ulang PID untuk proses lain.
     try {
-        $pidPath = Join-Path $dataDir "market_engine.pid"
-        $stTicks = 0
-        try { $stTicks = (Get-Process -Id $PID).StartTime.Ticks } catch { $stTicks = 0 }
-        [System.IO.File]::WriteAllText($pidPath, "$PID|$stTicks", [System.Text.Encoding]::UTF8)
+        $stTicks = 0L
+        try { $stTicks = (Get-Process -Id $PID).StartTime.Ticks } catch { $stTicks = 0L }
+        $script:MeStartTimeTicks = $stTicks
+        $script:MeInstanceIdentity = ConvertTo-MarketEngineInstanceIdentity -ProcessId $PID -StartTimeTicks $stTicks
+        if ($null -ne $script:MeInstanceIdentity) {
+            $script:MeStopPath = Get-MarketEngineStopRequestPath -DataDirectory $dataDir -ProcessId $PID -StartTimeTicks $stTicks
+        }
+        $controlWritten = $false
+        if ($null -ne $script:MeInstanceIdentity) {
+            $controlWritten = Write-MarketEngineControlFile -Path $pidPath -ProcessId $PID -StartTimeTicks $stTicks
+        }
+        if (-not $controlWritten) {
+            try { [System.IO.File]::WriteAllText($pidPath, "$PID|$stTicks", [System.Text.Encoding]::UTF8) } catch {}
+        }
     } catch {}
     Write-Log "[ME] Singleton lock didapat (PID $PID)."
 } catch {
@@ -363,9 +378,9 @@ $script:MeHistRetentionLast = $null
 # thread terpisah (seperti dua proses); semua tulis file tetap lewat pola
 # retry/lock Write-JsonSafe yang sama sehingga aman. Server.ps1 standalone
 # masih bisa dipakai - yang start kedua akan gagal bind port dan keluar.
-# Thread runspace = background thread: proses berakhir -> thread ikut berakhir.
 $script:MeWebPs = $null
 $script:MeWebRs = $null
+$script:MeWebHandle = $null
 try {
     $webScriptPath = Join-Path $PSScriptRoot "Server.ps1"
     if (Test-Path $webScriptPath) {
@@ -402,6 +417,10 @@ try {
 
 try {
 while ($true) {
+    if (Test-MarketEngineStopRequested -Path $script:MeStopPath -ProcessId $PID -StartTimeTicks $script:MeStartTimeTicks) {
+        Write-Log "[ME] Stop request diterima; shutdown graceful dimulai."
+        break
+    }
     try {
         $stocks = Load-MarketData
         if ($null -eq $stocks) { Start-Sleep -Seconds 1; continue }
@@ -544,12 +563,46 @@ while ($true) {
     Start-Sleep -Seconds 1
 }
 } finally {
-    # Server web tergabung adalah thread background proses ini - ikut berakhir
-    # saat proses keluar (tidak perlu Stop() manual yang bisa menggantung di GetContext).
-    Write-Log "[ME] === MARKET ENGINE STOPPED === (PID $PID) - server web tergabung ikut berakhir"
-    if ($null -ne $script:MeLock) { try { $script:MeLock.Dispose() } catch {} }
-    try {
-        $pidPath = Join-Path $PSScriptRoot "..\Data\market_engine.pid"
-        if (Test-Path $pidPath) { Remove-Item $pidPath -Force -ErrorAction SilentlyContinue }
-    } catch {}
+    Write-Log "[ME] === MARKET ENGINE STOPPED === (PID $PID) - cleanup graceful dimulai"
+    $webStopped = $true
+    if ($null -ne $script:MeStopPath -and $null -ne $script:MeInstanceIdentity) {
+        $stopWritten = Write-MarketEngineControlFile -Path $script:MeStopPath -ProcessId $PID -StartTimeTicks $script:MeStartTimeTicks
+        if (-not $stopWritten) { Write-Log "[ME][WARN] Stop request untuk server web gagal ditulis." }
+    }
+    if ($null -ne $script:MeWebHandle -and $null -ne $script:MeWebPs) {
+        $webDeadline = [DateTime]::UtcNow.AddSeconds(5)
+        while (-not $script:MeWebHandle.IsCompleted -and [DateTime]::UtcNow -lt $webDeadline) {
+            Start-Sleep -Milliseconds 100
+        }
+        if ($script:MeWebHandle.IsCompleted) {
+            try { $null = $script:MeWebPs.EndInvoke($script:MeWebHandle) } catch { Write-Log ("[ME][WARN] Server web berakhir dengan error: " + $_.Exception.Message) }
+            try { $script:MeWebPs.Dispose() } catch {}
+            if ($null -ne $script:MeWebRs) {
+                try { $script:MeWebRs.Close() } catch {}
+                try { $script:MeWebRs.Dispose() } catch {}
+            }
+        } else {
+            $webStopped = $false
+            Write-Log "[ME][ERROR] Server web belum berhenti dalam 5 detik; lock dipertahankan."
+        }
+    } elseif ($null -ne $script:MeWebPs -or $null -ne $script:MeWebRs) {
+        try { $script:MeWebPs.Dispose() } catch {}
+        if ($null -ne $script:MeWebRs) {
+            try { $script:MeWebRs.Close() } catch {}
+            try { $script:MeWebRs.Dispose() } catch {}
+        }
+    }
+    if ($webStopped) {
+        try { Close-GameDb } catch {}
+        if ($null -ne $script:MeInstanceIdentity) {
+            if ($null -ne $script:MeStopPath) {
+                $null = Clear-MarketEngineControlFile -Path $script:MeStopPath -ProcessId $PID -StartTimeTicks $script:MeStartTimeTicks
+            }
+            $null = Clear-MarketEngineControlFile -Path $pidPath -ProcessId $PID -StartTimeTicks $script:MeStartTimeTicks
+        }
+        if ($null -ne $script:MeLock) {
+            try { $script:MeLock.Dispose() } catch {}
+            $script:MeLock = $null
+        }
+    }
 }

@@ -27,6 +27,40 @@ function Write-Log {
 
 $root = Split-Path -Parent $PSScriptRoot
 $port = 9000
+$script:ServerControlLoaded = $false
+try {
+    . (Join-Path $root "Modules\MarketEngineControl.ps1")
+    $script:ServerControlLoaded = $true
+} catch {
+    Write-Log -Tag "SERVER" -Level "WARN" -Message ("Modul kontrol shutdown tidak dimuat: " + $_.Exception.Message)
+}
+$script:ServerStartTimeTicks = 0L
+if ($script:ServerControlLoaded) {
+    try {
+        $serverSidecarIdentity = Read-MarketEngineControlIdentity -Path (Join-Path $root "Data\market_engine.pid")
+        if ($null -ne $serverSidecarIdentity) {
+            $serverSidecarParts = $serverSidecarIdentity -split '\|'
+            $serverSidecarPid = 0
+            $serverSidecarTicks = 0L
+            if ([int]::TryParse($serverSidecarParts[0], [ref]$serverSidecarPid) -and
+                [long]::TryParse($serverSidecarParts[1], [ref]$serverSidecarTicks) -and
+                $serverSidecarPid -eq $PID) {
+                $script:ServerStartTimeTicks = $serverSidecarTicks
+            }
+        }
+    } catch {}
+}
+if ($script:ServerStartTimeTicks -le 0) {
+    try { $script:ServerStartTimeTicks = (Get-Process -Id $PID).StartTime.Ticks } catch {}
+}
+$script:ServerStopPath = $null
+if ($script:ServerControlLoaded) {
+    $script:ServerStopPath = Get-MarketEngineStopRequestPath -DataDirectory (Join-Path $root "Data") -ProcessId $PID -StartTimeTicks $script:ServerStartTimeTicks
+}
+function Test-ServerGracefulStopRequested {
+    if (-not $script:ServerControlLoaded -or $null -eq $script:ServerStopPath) { return $false }
+    return Test-MarketEngineStopRequested -Path $script:ServerStopPath -ProcessId $PID -StartTimeTicks $script:ServerStartTimeTicks
+}
 $listener = $null
 try {
     $listener = New-Object System.Net.HttpListener
@@ -147,9 +181,24 @@ function Find-JsonNodesDeep($node, [string[]]$propNames) {
 $Global:PairFails = @{}
 $Global:AdminFails = @{}
 
+$pendingContext = $null
+try {
 while ($listener.IsListening) {
+    if (Test-ServerGracefulStopRequested) {
+        Write-Log -Tag "SERVER" -Level "INFO" -Message "Stop request diterima; listener ditutup."
+        break
+    }
+    $req = $null
     try {
-        $context = $listener.GetContext()
+        if ($null -eq $pendingContext) { $pendingContext = $listener.BeginGetContext($null, $null) }
+        if (-not $pendingContext.AsyncWaitHandle.WaitOne(500)) { continue }
+        try {
+            $context = $listener.EndGetContext($pendingContext)
+        } catch {
+            $pendingContext = $null
+            throw
+        }
+        $pendingContext = $null
         $req = $context.Request
         $res = $context.Response
         $res.AddHeader("Access-Control-Allow-Origin", "*")
@@ -627,6 +676,29 @@ while ($listener.IsListening) {
             try { $res.Close() } catch {}
         }
     } catch {
-        Write-Log -Tag "SERVER" -Level "ERROR" -Message ("Exception saat menangani request " + $req.HttpMethod + " " + $req.Url.LocalPath + ": " + $_.Exception.Message)
+        $requestDescription = "request tidak tersedia"
+        if ($null -ne $req) {
+            try { $requestDescription = $req.HttpMethod + " " + $req.Url.LocalPath } catch {}
+        }
+        Write-Log -Tag "SERVER" -Level "ERROR" -Message ("Exception saat menangani " + $requestDescription + ": " + $_.Exception.Message)
+        if ($listener.IsListening) { Start-Sleep -Milliseconds 200 }
     }
+}
+} finally {
+    if ($null -ne $pendingContext) {
+        try {
+            if ($pendingContext.AsyncWaitHandle.WaitOne(0)) {
+                $lateContext = $listener.EndGetContext($pendingContext)
+                if ($null -ne $lateContext -and $null -ne $lateContext.Response) {
+                    try { $lateContext.Response.Close() } catch {}
+                }
+            }
+        } catch {}
+    }
+    if ($null -ne $listener) {
+        try { $listener.Stop() } catch {}
+        try { $listener.Close() } catch {}
+    }
+    try { Close-GameDb } catch {}
+    Write-Log -Tag "SERVER" -Level "INFO" -Message "Listener dan koneksi DB ditutup."
 }

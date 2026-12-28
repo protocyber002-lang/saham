@@ -79,11 +79,12 @@ $Global:ReloadLogPath = Join-Path $Global:RootPath "Data\reload.log"
 $Global:MeLockPath = Join-Path $Global:RootPath "Data\market_engine.lock"
 $Global:MePidPath = Join-Path $Global:RootPath "Data\market_engine.pid"
 $Global:ServerLockPath = Join-Path $Global:RootPath "Data\server.lock"
+. (Join-Path $PSScriptRoot "..\Modules\MarketEngineControl.ps1")
 
 # Stempel versi build - tampil di judul jendela & log "Restart Center dibuka".
 # Naikkan setiap kali ReloadGUI diubah, supaya jendela basi (dibuka sebelum git pull,
 # masih memuat kode lama di memori) mudah dikenali dari log.
-$script:RcVersion = "1.7"
+$script:RcVersion = "1.8"
 
 $script:Components = @(
     @{ Key = "MarketEngine"; Title = "Market Engine (Web API tergabung)"; Script = "Core\MarketEngine.ps1"; Window = "Hidden" }
@@ -374,6 +375,33 @@ if ([W.C]::AttachConsole([uint32]__TARGETPID__)) {
     return $false
 }
 
+function Send-MarketEngineStopRequest([int]$targetPid, [object]$process) {
+    try {
+        $startTicks = $process.StartTime.Ticks
+        $identity = ConvertTo-MarketEngineInstanceIdentity -ProcessId $targetPid -StartTimeTicks $startTicks
+        $sidecarIdentity = Read-MarketEngineControlIdentity -Path $Global:MePidPath
+        if ($null -eq $identity -or $null -eq $sidecarIdentity -or $sidecarIdentity -cne $identity) {
+            Write-ReloadLog ("MarketEngine PID {0}: identitas sidecar tidak cocok; stop request dilewati" -f $targetPid)
+            return $false
+        }
+        $stopPath = Get-MarketEngineStopRequestPath -DataDirectory (Join-Path $Global:RootPath "Data") -ProcessId $targetPid -StartTimeTicks $startTicks
+        if ($null -eq $stopPath) {
+            Write-ReloadLog ("MarketEngine PID {0}: path stop request tidak valid" -f $targetPid)
+            return $false
+        }
+        $written = Write-MarketEngineControlFile -Path $stopPath -ProcessId $targetPid -StartTimeTicks $startTicks
+        if (-not $written) {
+            Write-ReloadLog ("MarketEngine PID {0}: stop request gagal ditulis; fallback console/jendela digunakan" -f $targetPid)
+            return $false
+        }
+        Write-ReloadLog ("STOP (aman) MarketEngine PID {0} via stop request beridentitas" -f $targetPid)
+        return $true
+    } catch {
+        Write-ReloadLog ("MarketEngine PID {0}: stop request gagal: {1}" -f $targetPid, $_.Exception.Message)
+        return $false
+    }
+}
+
 function Send-GracefulStop([string]$key, [object]$inst) {
     $targetPid = [int]$inst.ProcessId
     $gp = Get-Process -Id $targetPid -ErrorAction SilentlyContinue
@@ -399,6 +427,10 @@ function Send-GracefulStop([string]$key, [object]$inst) {
             }
         } catch {}
         return
+    }
+    if ($key -eq "MarketEngine") {
+        $stopSent = Send-MarketEngineStopRequest -targetPid $targetPid -process $gp
+        if ($stopSent) { return }
     }
     if ($gp.MainWindowHandle -ne [IntPtr]::Zero) {
         try {
@@ -567,7 +599,7 @@ $lblTitle.AutoSize = $true
 $form.Controls.Add($lblTitle)
 
 $lblHint = New-Object System.Windows.Forms.Label
-$lblHint.Text = "Matikan aman = Ctrl+C / tutup jendela (cleanup jalan). Restart = tutup paksa lalu jalan ulang.`nTombol Matikan per grup = sinyal aman hanya ke instance grup itu (tidak di-restart)."
+$lblHint.Text = "Matikan aman = stop request untuk Core hidden; Ctrl+C / tutup jendela untuk komponen lain (cleanup jalan). Restart = tutup paksa lalu jalan ulang.`nTombol Matikan per grup = sinyal aman hanya ke instance grup itu (tidak di-restart)."
 $lblHint.Font = New-Object System.Drawing.Font("Segoe UI", 9)
 $lblHint.ForeColor = [System.Drawing.Color]::Gray
 $lblHint.Location = New-Object System.Drawing.Point(15, 42)
@@ -722,7 +754,7 @@ $btnKillAll.Font = New-Object System.Drawing.Font("Segoe UI", 10, [System.Drawin
 $btnKillAll.Add_Click({
     try {
     $confirm = [System.Windows.Forms.MessageBox]::Show(
-        "Sinyal aman akan dikirim ke semua instance:`n- GUI ditutup via jendela (kunci profil dilepas)`n- Konsol (ME/Server) dikirim Ctrl+C (cleanup jalan)`n- TUI dikirim Ctrl+C lalu jendelanya ditutup (auto-save jalan)`n`nTidak ada yang dipaksa mati. Lanjutkan?",
+        "Sinyal aman akan dikirim ke semua instance:`n- GUI ditutup via jendela (kunci profil dilepas)`n- Core hidden dikirim stop request; konsol lain dikirim Ctrl+C (cleanup jalan)`n- TUI dikirim Ctrl+C lalu jendelanya ditutup (auto-save jalan)`n`nTidak ada yang dipaksa mati. Lanjutkan?",
         "Matikan Semua (aman)",
         [System.Windows.Forms.MessageBoxButtons]::YesNo,
         [System.Windows.Forms.MessageBoxIcon]::Question)
