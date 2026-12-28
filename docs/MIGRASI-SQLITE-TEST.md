@@ -136,3 +136,32 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Smoke-MarketEngineShut
 Hasil yang diharapkan: `MARKET_ENGINE_SHUTDOWN SMOKE RESULT: 8/8 PASS` dan exit code `0`. Test memakai folder temporary dan tidak menyentuh `Data` produksi.
 
 **Batas upgrade:** proses MarketEngine yang sudah berjalan dengan kode lama tidak dapat mengenali mekanisme stop request baru. Lakukan satu restart ke build yang memuat kode ini; setelah itu tombol **Matikan** pada Core hidden memakai stop request. Jangan menghapus `game.db-wal` atau `game.db-shm`, dan jangan menjalankan backup selama proses masih memegang file tersebut.
+
+### Script mandiri untuk Core hidden
+
+Script berikut dapat digunakan tanpa membuka Restart Center. `-RootPath` adalah root repository/game, dan `-TimeoutSec` adalah batas tunggu maksimal:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File Tools\Stop-MarketEngine.ps1 `
+  -RootPath 'D:\powershell\ClickTycoonIdle' `
+  -TimeoutSec 15
+$LASTEXITCODE
+```
+
+Script memvalidasi `market_engine.pid` dan `StartTime` proses sebelum menulis stop request. Setelah proses berhenti, script membersihkan stop request dan sidecar hanya untuk identity yang cocok. Script tidak membuka DB, tidak force-kill, dan tidak menghapus WAL/SHM. Script ini memerlukan MarketEngine yang sudah memuat mekanisme stop request; proses lama akan menghasilkan timeout/`STILL_RUNNING`.
+
+Interpretasi hasil:
+
+- `0` dan `STOPPED_CLEAN`: MarketEngine terkonfirmasi berhenti dan control file bersih.
+- `1` dan `STILL_RUNNING` atau `REVIEW`: proses masih hidup, timeout, identity berubah, atau cleanup perlu ditinjau; tidak ada tindakan paksa.
+- `2`: sidecar/PID/identity tidak valid, proses tidak dapat diverifikasi, atau penulisan kontrol gagal.
+
+`STOPPED_CLEAN` hanya berlaku untuk MarketEngine, bukan bukti bahwa semua komponen game telah berhenti atau backup sudah aman. Backup tetap memerlukan game berhenti total dan verifikasi backup/restore.
+
+Jalankan smoke test script mandiri:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Smoke-StopMarketEngine.ps1
+```
+
+Hasil yang diharapkan: `STOP_MARKET_ENGINE SMOKE RESULT: 5/5 PASS` dan exit code `0`.
