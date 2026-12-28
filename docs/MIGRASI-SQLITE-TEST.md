@@ -116,3 +116,23 @@ Laporan memakai count, hash, status, dan technical locator; tidak menampilkan pe
 Gate Fase 1 baru terpenuhi jika smoke test lulus, backup/restore terverifikasi, schema v9 tercatat, dan reconciliation telah ditinjau. Fase 1 tidak melakukan backfill; JSON-only dan DB-only tetap menjadi input review untuk Fase 2.
 
 Jika hasil tidak sesuai, hentikan rollout dan restore backup ke folder terpisah untuk verifikasi. Jangan menghapus `game.db-wal`, `game.db-shm`, record JSON, atau record SQLite sebagai prosedur rollback. Gunakan backup yang sudah terverifikasi dan ulangi reconciliation read-only sebelum keputusan berikutnya.
+
+## Shutdown graceful Core hidden
+
+Restart Center v1.8 menggunakan stop request beridentitas untuk MarketEngine hidden:
+
+- `Data\market_engine.pid` berisi `PID|StartTimeTicks`.
+- Stop request disimpan per instance sebagai `Data\market_engine.stop.PID.StartTimeTicks`; request dari identity lama tidak dapat menghentikan instance baru.
+- Restart Center menulis request hanya setelah identity sidecar dan `StartTime` proses cocok. Penulisan memakai temporary file dan penggantian atomik.
+- MarketEngine memeriksa request setiap loop. Server Web API memakai `BeginGetContext` dengan wait maksimal 500 ms, lalu menutup listener dan koneksi DB melalui `finally`.
+- MarketEngine menunggu Web API maksimal 5 detik, menutup DB, membersihkan sidecar hanya untuk identity yang cocok, dan melepaskan singleton lock terakhir.
+
+Jalankan smoke test terisolasi dari root repository:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Smoke-MarketEngineShutdown.ps1
+```
+
+Hasil yang diharapkan: `MARKET_ENGINE_SHUTDOWN SMOKE RESULT: 8/8 PASS` dan exit code `0`. Test memakai folder temporary dan tidak menyentuh `Data` produksi.
+
+**Batas upgrade:** proses MarketEngine yang sudah berjalan dengan kode lama tidak dapat mengenali mekanisme stop request baru. Lakukan satu restart ke build yang memuat kode ini; setelah itu tombol **Matikan** pada Core hidden memakai stop request. Jangan menghapus `game.db-wal` atau `game.db-shm`, dan jangan menjalankan backup selama proses masih memegang file tersebut.
