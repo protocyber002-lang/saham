@@ -26,26 +26,6 @@ function Write-Log($msg) {
 
 function Save-MarketData($stocks) {
     try {
-        # Fase 4: bila History bersumber DB (DB sehat saat startup), stocks.json
-        # ditulis RINGAN tanpa History (candle menit sudah masuk stock_history
-        # via Mirror-SeCandles). File jauh lebih kecil - tulis cepat & jarang korup.
-        if (-not $script:HistInJson) {
-            $light = @()
-            foreach ($s in $stocks) {
-                if ($null -eq $s) { continue }
-                if ($s -is [System.Collections.IDictionary]) {
-                    $clone = [hashtable]$s.Clone()
-                    $clone.Remove('History') | Out-Null
-                } else {
-                    $clone = $s.PSObject.Copy()
-                    try { $clone.PSObject.Properties.Remove('History') } catch { }
-                }
-                $light += $clone
-            }
-            $ok = Write-JsonSafe $Global:StockDataPath $light 5
-            if (-not $ok) { Write-Log "SAVE ERROR: tulis stocks.json gagal setelah 10x retry" }
-            return $ok
-        }
         # Konversi Time ke string ISO agar aman saat diserialisasi
         foreach ($s in $stocks) {
             $newHist = @()
@@ -200,33 +180,30 @@ function Load-MarketData {
             $parsed += $entry
         }
     } else {
-        $tmpPath = "$Global:StockDataPath.tmp"
-        if (Test-Path $tmpPath) {
+        $stockDirectory = Split-Path -Parent $Global:StockDataPath
+        $stockFileName = Split-Path -Leaf $Global:StockDataPath
+        $tmpFiles = @()
+        try { $tmpFiles = @(Get-ChildItem -LiteralPath $stockDirectory -Filter ($stockFileName + '.*.tmp') -File -ErrorAction Stop) } catch { $tmpFiles = @() }
+        $recentTmp = $false
+        $staleTmp = @()
+        foreach ($tmpFile in $tmpFiles) {
             $tmpAge = 999.0
-            try { $tmpAge = ([DateTime]::Now - (Get-Item $tmpPath).LastWriteTime).TotalSeconds } catch { }
-            if ($tmpAge -gt 60.0) {
-                # .tmp basi (bekas proses dimatikan paksa) - hapus agar ME tidak
-                # menolak tick selamanya, lalu lanjut jalur rebuild normal.
-                try { Remove-Item $tmpPath -Force -ErrorAction Stop } catch { }
-                Write-Log "[ME] stocks.json.tmp basi (>60 dtk) dihapus - lanjut rebuild."
-            } else {
-                Write-Log "[ME] stocks.json sedang ditulis proses lain (.tmp ada). Tick ini dilewati - TIDAK ada reset."
-                return $null
-            }
+            try { $tmpAge = ([DateTime]::Now - $tmpFile.LastWriteTime).TotalSeconds } catch { }
+            if ($tmpAge -le 60.0) { $recentTmp = $true; break }
+            $staleTmp += $tmpFile
+        }
+        if ($recentTmp) {
+            Write-Log "[ME] stocks.json sedang ditulis proses lain (temp unik ada). Tick ini dilewati - TIDAK ada reset."
+            return $null
+        }
+        foreach ($tmpFile in $staleTmp) {
+            try { Remove-Item -LiteralPath $tmpFile.FullName -Force -ErrorAction Stop } catch { }
         }
         $needsBackfill = $true
     }
 
     if ($parsed.Count -eq 0) {
         $parsed = $defaults
-        if (-not $script:HistInJson) {
-            # Fase 4 mode DB: History tidak diperlukan di memori ME (GUI/web baca
-            # langsung dari stock_history). Candle baru terkumpul via CandleMap.
-            Write-Log "[ME] File kosong/baru (mode DB) - tanpa backfill sintetis; candle menit baru terkumpul otomatis."
-            foreach ($s in $parsed) { $s.History = @() }
-            Save-MarketData $parsed | Out-Null
-            return $parsed
-        }
         Write-Log "File kosong/baru. Melakukan Backfill 1 Jam (720 candle)..."
         $now = [DateTime]::Now
         foreach ($s in $parsed) {
@@ -251,14 +228,6 @@ function Load-MarketData {
         Save-MarketData $parsed | Out-Null
     }
     elseif ($needsBackfill) {
-        if (-not $script:HistInJson) {
-            # Fase 4 mode DB: JANGAN restore/backfill. stocks.json ringan memang
-            # tanpa History -> tanpa guard ini ME me-query + mem-parse 1000 candle
-            # x semua ticker SETIAP TICK (Load-MarketData dipanggil per detik) dan
-            # membanjiri log 'dipulihkan dari DB'. GUI/web membaca dari DB langsung.
-            foreach ($s in $parsed) { $s.History = @() }
-            return $parsed
-        }
         Write-Log "[ME] Ada saham dgn history <5 candle. Backfill HANYA saham tsb; saham lain (termasuk saham baru admin) DIPERTAHANKAN."
         $now = [DateTime]::Now
         foreach ($s in $parsed) {
@@ -348,8 +317,8 @@ try {
     Write-Host ""
     Write-Host "[ME] GAGAL MULAI: sudah ada MarketEngine lain (PID $holder)." -ForegroundColor Red
     Write-Host "[ME] Cek Task Manager / jalankan: Get-Process powershell | Select Id" -ForegroundColor Red
-    Write-Host "[ME] Bila yakin TIDAK ada ME lain: hapus Data\market_engine.lock" -ForegroundColor Red
-    Write-Host "[ME] dan Data\market_engine.pid lalu jalankan lagi." -ForegroundColor Red
+    Write-Host "[ME] Gunakan Tools\Stop-MarketEngine.ps1 atau Restart Center untuk validasi dan shutdown graceful." -ForegroundColor Red
+    Write-Host "[ME] Jangan hapus lock/PID manual; dapat menyebabkan dua writer dan korupsi data." -ForegroundColor Red
     Write-Host "[ME] Jendela ini ditutup otomatis dalam 10 detik..." -ForegroundColor Red
     Start-Sleep -Seconds 10
     exit 1
@@ -401,18 +370,14 @@ try {
 }
 
 # --- Fase 4: sumber kebenaran History grafik ---
-# DB sehat -> candle disimpan di stock_history & stocks.json RINGAN (tanpa
-# History). DB tidak tersedia -> mode lama (History tetap di stocks.json).
-$script:HistInJson = $true
 try {
     if ($null -ne (Get-GameDb)) {
-        $script:HistInJson = $false
-        Write-Log "[ME] Fase 4: History grafik disimpan ke SQLite (stock_history) - stocks.json jadi ringan."
+        Write-Log "[ME] Fase 4: mirror candle ke SQLite aktif; History tetap disimpan di stocks.json sebagai fallback."
     } else {
-        Write-Log "[ME][WARN] DB tidak tersedia - History tetap di stocks.json (mode lama)."
+        Write-Log "[ME][WARN] DB tidak tersedia - History tetap di stocks.json."
     }
 } catch {
-    Write-Log "[ME][WARN] Cek DB gagal - History tetap di stocks.json (mode lama)."
+    Write-Log "[ME][WARN] Cek DB gagal - History tetap di stocks.json."
 }
 
 try {

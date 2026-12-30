@@ -147,7 +147,7 @@ function Send-IpoRequest($req) {
         if ($null -eq $list) { $list = @() }
         $list = @($list) + @($entry)
         if ($list.Count -gt 50) { $list = @($list | Select-Object -Last 50) }
-        return (Write-JsonSafe $Global:IpoRequestsPath @($list) 5)
+        return (Write-JsonSafe $Global:IpoRequestsPath @($list) 5 -LockHeld)
     }
     if ($null -eq $res) { return $false }
     return ([bool]$res)
@@ -197,7 +197,7 @@ function Send-DelistRequest($req) {
         if ($null -eq $list) { $list = @() }
         $list = @($list) + @($entry)
         if ($list.Count -gt 50) { $list = @($list | Select-Object -Last 50) }
-        return (Write-JsonSafe $Global:StockRequestsPath @($list) 5)
+        return (Write-JsonSafe $Global:StockRequestsPath @($list) 5 -LockHeld)
     }
     if ($null -eq $res) { return $false }
     return ([bool]$res)
@@ -210,7 +210,7 @@ function Send-DividendPool([string]$ticker, [double]$nominal) {
         if ($null -eq $list) { $list = @() }
         $list = @($list) + @($entry)
         if ($list.Count -gt 2000) { $list = @($list | Select-Object -Last 2000) }
-        return (Write-JsonSafe $Global:DivPoolPath @($list) 5)
+        return (Write-JsonSafe $Global:DivPoolPath @($list) 5 -LockHeld)
     }
     if ($null -eq $res) { return $false }
     return ([bool]$res)
@@ -228,8 +228,8 @@ function Get-DividendPayouts {
     return @($parsed)
 }
 
-function Save-DividendPayouts($list) {
-    return (Write-JsonSafe $Global:DivPayoutsPath @($list) 5)
+function Save-DividendPayouts($list, [switch]$LockHeld) {
+    return (Write-JsonSafe $Global:DivPayoutsPath @($list) 5 -LockHeld:$LockHeld)
 }
 
 # --- SISI MARKETENGINE ---
@@ -483,7 +483,7 @@ function Process-AdminStockRequests($stocks) {
                         }
                     }
                     if (@($list).Count -gt 200) { $list = @($list | Select-Object -Last 200) }
-                    if (Write-JsonSafe $Global:DivPayoutsPath @($list) 5) {
+                    if (Write-JsonSafe $Global:DivPayoutsPath @($list) 5 -LockHeld) {
                         Mirror-SeDivPayouts @($list)
                         return $true
                     }
@@ -579,7 +579,7 @@ function Tick-Dividend($stocks) {
                 }
                 if ($kept.Count -gt 200) { $kept = @($kept | Select-Object -Last 200) }
                 if ($kept.Count -ne $origCount -or $script:SeDueList.Count -gt 0) {
-                    if (Write-JsonSafe $Global:DivPayoutsPath @($kept) 5) {
+                    if (Write-JsonSafe $Global:DivPayoutsPath @($kept) 5 -LockHeld) {
                         # Fase 3b: cermin antrean payout ke SQLite (silent-fail)
                         Mirror-SeDivPayouts @($kept)
                         return $true

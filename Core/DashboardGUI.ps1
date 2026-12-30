@@ -62,7 +62,7 @@ $Global:StocksPath  = Join-Path $Global:RootPath "Data\stocks.json"
 $Global:QueuePath   = Join-Path $Global:RootPath "Data\queue.json"
 $Global:ReceiptsPath = Join-Path $Global:RootPath "Data\receipts.json"
 $Global:HouseMarketPath = Join-Path $Global:RootPath "Data\house_market.json"
-$Global:QueueLockPath = Join-Path $Global:RootPath "Data\queue.lock"
+$Global:QueueLockPath = Join-Path $Global:RootPath "Data\queue.json.lock"
 $Global:ProcessedOrderIds = New-Object System.Collections.Generic.List[string]
 $Global:QueueSeenIds = New-Object System.Collections.Generic.List[string]
 $Global:ConfigPath  = Join-Path $Global:RootPath "Core\Config.ps1"
@@ -192,10 +192,12 @@ function Save-GameData {
         if (Get-Command Flush-LedgerBuffers -ErrorAction SilentlyContinue) {
             try { Flush-LedgerBuffers } catch { }
         }
+        $jsonSaved = $false
         try {
             $Global:GameState.Meta.LastSaveUtc = [DateTime]::UtcNow.ToString('o')
-            Write-JsonSafe $Global:ProfilePath $Global:GameState 10 | Out-Null
-        } catch {}
+            $jsonSaved = Write-JsonSafe $Global:ProfilePath $Global:GameState 10
+        } catch { $jsonSaved = $false }
+        if (-not $jsonSaved) { return $false }
         # Fase 5a: cermin profil ke SQLite utk laporan/audit lintas profil (silent-fail)
         try {
             $profName = [string]$Global:ActiveProfileName
@@ -208,7 +210,9 @@ function Save-GameData {
                 Mirror-SeProfile -Profile $profName -Money $mirMoney -Holdings $mirHold
             }
         } catch { }
+        return $true
     }
+    return $false
 }
 
 # --- JENDELA FINANSIAL (mode bergantian / background) ---
@@ -4983,7 +4987,7 @@ function Process-HouseBuyer {
                     if ($null -eq $xId -or [string]$xId.Value -ne $rid) { continue }
                     $x | Add-Member -MemberType NoteProperty -Name Diambil -Value $true -Force
                 }
-                return (Save-HouseMarketME $fresh)
+                return (Save-HouseMarketME $fresh -LockHeld)
             }
             if (-not $ok) { continue }
             $type = "Rumah"
@@ -7144,8 +7148,8 @@ function Get-OrderId($o) {
     return ([string]$o.Ticker) + "|" + [string]$o.Qty + "|" + [string]$o.Time
 }
 
-function Write-QueueSafe($orders) {
-    return (Write-JsonSafe $Global:QueuePath @($orders) 5)
+function Write-QueueSafe($orders, [switch]$LockHeld) {
+    return (Write-JsonSafe $Global:QueuePath @($orders) 5 -LockHeld:$LockHeld)
 }
 
 function Enter-QueueLock {
@@ -7219,7 +7223,7 @@ function Process-WebQueue {
 
         if ($executeIds.Count -gt 0 -or $Global:ProcessedOrderIds.Count -gt 0) {
             $remaining = @($orders | Where-Object { $executeIds -notcontains (Get-OrderId $_) -and -not ($Global:ProcessedOrderIds -contains (Get-OrderId $_)) })
-            Write-QueueSafe $remaining | Out-Null
+            Write-QueueSafe $remaining -LockHeld | Out-Null
             if ($remaining.Count -eq 0 -and $Global:ProcessedOrderIds.Count -gt 0) {
                 $Global:ProcessedOrderIds.Clear()
                 $Global:QueueSeenIds.Clear()
@@ -7259,7 +7263,7 @@ function Process-WebQueue {
                 if ($null -eq $q) { $q = @() }
                 $q = @($q)
                 $q += $o
-                Write-JsonSafe $Global:QueuePath @($q) 5 | Out-Null
+                Write-JsonSafe $Global:QueuePath @($q) 5 -LockHeld | Out-Null
             } catch { Write-Host ("[WEB BELI][ERROR] Gagal mengembalikan order ke antrian: " + $_.Exception.Message) -ForegroundColor Red } finally { if ($lockFs2) { try { $lockFs2.Close() } catch {} } }
         }
     }
@@ -7517,7 +7521,7 @@ function Process-DividendPayout {
                 $changed = $true
             }
             if ($changed) {
-                $saved = Save-DividendPayouts $fresh
+                $saved = Save-DividendPayouts $fresh -LockHeld
                 if ($saved) { Mirror-SeDivPayouts $fresh }
                 return $saved
             }
