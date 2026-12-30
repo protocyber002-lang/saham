@@ -106,6 +106,7 @@ $script:DisplayGroups = @(
 $script:GroupLabels = @{}
 
 $script:WarnedBadWmi = $false
+$script:ReloadInstanceStartTimes = @{}
 
 # Peta PID -> nama profil aktif (GUI/TUI) dari lock profil Data\profiles\*.lock.
 # Format isi lock (dibuat Lock-GuiProfile/Acquire-ProfileLock): "PID|host|waktu|GUID|GUI|TUI"
@@ -154,6 +155,26 @@ function Write-ReloadLog([string]$msg) {
             $txtLog.ScrollToCaret()
         }
     } catch {}
+}
+
+function Test-ReloadProcessTarget {
+    param([int]$ProcessId, [string]$ScriptRel, [long]$StartTimeTicks)
+
+    if ($ProcessId -le 0 -or $ProcessId -eq $PID -or $StartTimeTicks -le 0) { return $false }
+    $process = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
+    if ($null -eq $process) { return $false }
+    if ($process.ProcessName -ne "powershell" -and $process.ProcessName -ne "pwsh") { return $false }
+    try {
+        if ($process.StartTime.Ticks -ne $StartTimeTicks) { return $false }
+    } catch { return $false }
+    if ([string]::IsNullOrWhiteSpace($ScriptRel)) { return $false }
+    $commandLine = ""
+    try {
+        $owner = Get-CimInstance Win32_Process -Filter "ProcessId = $ProcessId" -ErrorAction Stop
+        if ($null -ne $owner) { $commandLine = [string]$owner.CommandLine }
+    } catch { return $false }
+    if ([string]::IsNullOrWhiteSpace($commandLine)) { return $false }
+    return ($commandLine -like ("*" + $ScriptRel))
 }
 
 function Get-InstancesFor([string]$key, [string]$scriptRel, [object[]]$procs = $null) {
@@ -224,16 +245,26 @@ function Get-InstancesFor([string]$key, [string]$scriptRel, [object[]]$procs = $
             foreach ($p in $found) { if ([int]$p.ProcessId -eq -1) { $dupHeld = $true; break } }
             if (-not $dupHeld) { $found += (New-Object PSObject -Property @{ ProcessId = -1 }) }
         } else {
-            $lockPid = 0
-            if ([int]::TryParse(($raw -split '\|')[0], [ref]$lockPid) -and $lockPid -gt 0 -and $lockPid -ne $PID) {
-                $dup = $false
-                foreach ($p in $found) { if ([int]$p.ProcessId -eq $lockPid) { $dup = $true; break } }
-                if (-not $dup) {
-                    $alive = Get-Process -Id $lockPid -ErrorAction SilentlyContinue
-                    if ($null -ne $alive -and ($alive.ProcessName -eq "powershell" -or $alive.ProcessName -eq "pwsh")) {
-                        $found += (New-Object PSObject -Property @{ ProcessId = $lockPid })
+            $lockIdentity = Read-MarketEngineControlIdentity -Path $lockPath
+            if ($null -ne $lockIdentity) {
+                $lockParts = $lockIdentity -split '\|'
+                $lockPid = 0
+                $lockTicks = 0L
+                if ([int]::TryParse($lockParts[0], [ref]$lockPid) -and
+                    [long]::TryParse($lockParts[1], [ref]$lockTicks) -and
+                    $lockPid -gt 0 -and $lockPid -ne $PID) {
+                    if (Test-ReloadProcessTarget -ProcessId $lockPid -ScriptRel $scriptRel -StartTimeTicks $lockTicks) {
+                        $dup = $false
+                        foreach ($p in $found) { if ([int]$p.ProcessId -eq $lockPid) { $dup = $true; break } }
+                        if (-not $dup) {
+                            $found += (New-Object PSObject -Property @{ ProcessId = $lockPid; Profile = ""; StartTimeTicks = $lockTicks })
+                        }
+                    } else {
+                        Write-ReloadLog ("DIAG {0}: identitas lock file tidak cocok; entri diabaikan" -f $key)
                     }
                 }
+            } elseif ($raw.Length -gt 0) {
+                Write-ReloadLog ("DIAG {0}: lock file PID-only diabaikan untuk target stop; gunakan sidecar/WMI" -f $key)
             }
         }
     }
@@ -285,6 +316,10 @@ function Get-InstancesFor([string]$key, [string]$scriptRel, [object[]]$procs = $
                 $dup = $false
                 foreach ($p in $found) { if ([int]$p.ProcessId -eq $ownPid) { $dup = $true; break } }
                 if ($dup) { continue }
+                $ownerProcess = $null
+                try { $ownerProcess = Get-CimInstance Win32_Process -Filter "ProcessId = $ownPid" -ErrorAction Stop } catch { }
+                if ($null -eq $ownerProcess -or [string]::IsNullOrWhiteSpace([string]$ownerProcess.CommandLine)) { continue }
+                if ($ownerProcess.CommandLine -notlike $pattern) { continue }
                 $alive = Get-Process -Id $ownPid -ErrorAction SilentlyContinue
                 if ($null -ne $alive -and ($alive.ProcessName -eq "powershell" -or $alive.ProcessName -eq "pwsh")) {
                     $found += (New-Object PSObject -Property @{ ProcessId = $ownPid; Profile = "" })
@@ -309,6 +344,13 @@ function Get-InstancesFor([string]$key, [string]$scriptRel, [object[]]$procs = $
         }
         $valid.Add($p)
     }
+    $script:ReloadInstanceStartTimes = @{}
+    foreach ($p in $valid) {
+        $registerPid = 0
+        try { $registerPid = [int]$p.ProcessId } catch { }
+        if ($registerPid -le 0) { continue }
+        try { $script:ReloadInstanceStartTimes[$registerPid] = (Get-Process -Id $registerPid -ErrorAction Stop).StartTime.Ticks } catch { }
+    }
     # Bila sudah ada entri dengan PID nyata (> 0), entri "lock terkunci" (PID -1)
     # redundan - buang supaya handler tidak menulis SKIP noise padahal PID sebenarnya ada.
     $hasReal = $false
@@ -332,8 +374,11 @@ function Start-ComponentScript([string]$scriptRel, [string[]]$extraArgs = @(), [
 
 function Stop-InstancesForce([string]$key, [string]$scriptRel) {
     $instances = @(Get-InstancesFor $key $scriptRel)
+    $targetPids = @()
+    $failed = $false
     foreach ($p in $instances) {
         if ($null -eq $p -or $null -eq $p.ProcessId -or [int]$p.ProcessId -le 0) {
+            $failed = $true
             if ($null -ne $p -and [int]$p.ProcessId -eq -1) {
                 Write-ReloadLog ("SKIP {0}: komponen HIDUP (lock terkunci) tapi PID tidak terbaca - matikan manual via Task Manager bila perlu" -f $key)
             } else {
@@ -341,9 +386,50 @@ function Stop-InstancesForce([string]$key, [string]$scriptRel) {
             }
             continue
         }
-        Write-ReloadLog ("STOP (paksa) {0} PID {1}" -f $key, $p.ProcessId)
-        try { Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop } catch { Write-ReloadLog ("Gagal stop PID {0}: {1}" -f $p.ProcessId, $_.Exception.Message) }
+        $targetPid = [int]$p.ProcessId
+        $expectedTicks = 0L
+        if ($script:ReloadInstanceStartTimes.ContainsKey($targetPid)) {
+            $expectedTicks = [long]$script:ReloadInstanceStartTimes[$targetPid]
+        }
+        $identityOk = ($expectedTicks -gt 0 -and (Test-ReloadProcessTarget -ProcessId $targetPid -ScriptRel $scriptRel -StartTimeTicks $expectedTicks))
+        if ($key -eq "MarketEngine") {
+            $sidecarIdentity = Read-MarketEngineControlIdentity -Path $Global:MePidPath
+            $expectedIdentity = ConvertTo-MarketEngineInstanceIdentity -ProcessId $targetPid -StartTimeTicks $expectedTicks
+            if ($null -eq $sidecarIdentity -or $null -eq $expectedIdentity -or $sidecarIdentity -cne $expectedIdentity) { $identityOk = $false }
+        }
+        if (-not $identityOk) {
+            Write-ReloadLog ("SKIP {0} PID {1}: identitas proses/sidecar tidak cocok; force-stop dibatalkan" -f $key, $targetPid)
+            $failed = $true
+            continue
+        }
+        $targetPids += $targetPid
+        Write-ReloadLog ("STOP (paksa) {0} PID {1}" -f $key, $targetPid)
+        try { Stop-Process -Id $targetPid -Force -ErrorAction Stop } catch {
+            Write-ReloadLog ("Gagal stop PID {0}: {1}" -f $targetPid, $_.Exception.Message)
+            $failed = $true
+        }
     }
+    $deadline = [DateTime]::UtcNow.AddSeconds(5)
+    while ($targetPids.Count -gt 0 -and [DateTime]::UtcNow -lt $deadline) {
+        $remaining = @()
+        foreach ($targetPid in $targetPids) {
+            $gp = Get-Process -Id $targetPid -ErrorAction SilentlyContinue
+            if ($null -eq $gp) { continue }
+            $expectedTicks = 0L
+            if ($script:ReloadInstanceStartTimes.ContainsKey($targetPid)) {
+                $expectedTicks = [long]$script:ReloadInstanceStartTimes[$targetPid]
+            }
+            if ($expectedTicks -le 0) { $remaining += $targetPid; continue }
+            try {
+                if ($gp.StartTime.Ticks -ne $expectedTicks) { $failed = $true; continue }
+            } catch { $remaining += $targetPid; continue }
+            $remaining += $targetPid
+        }
+        $targetPids = $remaining
+        if ($targetPids.Count -gt 0) { Start-Sleep -Milliseconds 100 }
+    }
+    if ($targetPids.Count -gt 0) { $failed = $true }
+    return (-not $failed)
 }
 
 function Invoke-GracefulConsoleStop([int]$targetPid) {
@@ -409,6 +495,21 @@ function Send-GracefulStop([string]$key, [object]$inst) {
         Write-ReloadLog ("{0} PID {1} sudah berhenti" -f $key, $targetPid)
         return
     }
+    $expectedTicks = 0L
+    if ($script:ReloadInstanceStartTimes.ContainsKey($targetPid)) {
+        $expectedTicks = [long]$script:ReloadInstanceStartTimes[$targetPid]
+    }
+    if ($expectedTicks -gt 0) {
+        try {
+            if ($gp.StartTime.Ticks -ne $expectedTicks) {
+                Write-ReloadLog ("{0} PID {1}: StartTime berubah; aksi dilewati" -f $key, $targetPid)
+                return
+            }
+        } catch {
+            Write-ReloadLog ("{0} PID {1}: StartTime tidak dapat divalidasi; aksi dilewati" -f $key, $targetPid)
+            return
+        }
+    }
     if ($key -eq "TUI") {
         # TUI punya cleanup try/finally di Start-Engine (auto-save + lepas kunci profil);
         # sinyal Ctrl+C menghentikan script dan finally tetap dijalankan PowerShell.
@@ -431,6 +532,8 @@ function Send-GracefulStop([string]$key, [object]$inst) {
     if ($key -eq "MarketEngine") {
         $stopSent = Send-MarketEngineStopRequest -targetPid $targetPid -process $gp
         if ($stopSent) { return }
+        Write-ReloadLog ("MarketEngine PID {0}: stop request tidak tervalidasi; fallback jendela/console dilewati" -f $targetPid)
+        return
     }
     if ($gp.MainWindowHandle -ne [IntPtr]::Zero) {
         try {
@@ -454,7 +557,20 @@ function Wait-InstancesExit([int[]]$pids, [int]$timeoutSec) {
         $remaining = @()
         foreach ($tp in $pids) {
             $gp = Get-Process -Id $tp -ErrorAction SilentlyContinue
-            if ($null -ne $gp) { $remaining += $tp }
+            if ($null -eq $gp) { continue }
+            $expectedTicks = 0L
+            if ($script:ReloadInstanceStartTimes.ContainsKey($tp)) {
+                $expectedTicks = [long]$script:ReloadInstanceStartTimes[$tp]
+            }
+            if ($expectedTicks -gt 0) {
+                try {
+                    if ($gp.StartTime.Ticks -ne $expectedTicks) {
+                        Write-ReloadLog ("PID {0}: identity berubah; instance lama sudah berhenti" -f $tp)
+                        continue
+                    }
+                } catch { $remaining += $tp; continue }
+            }
+            $remaining += $tp
         }
         if ($remaining.Count -eq 0) { break }
     }
@@ -682,23 +798,16 @@ foreach ($g in $script:DisplayGroups) {
     $btn.Add_Click({
         try {
         # Stop paksa semua anggota grup
+        $allStopped = $true
         foreach ($mKey in $g.Members) {
             $c2 = $null
             foreach ($cc in $script:Components) { if ($cc.Key -eq $mKey) { $c2 = $cc; break } }
             if ($null -eq $c2) { continue }
-            $instances = @(Get-InstancesFor $c2.Key $c2.Script)
-            foreach ($p in $instances) {
-                if ($null -eq $p -or $null -eq $p.ProcessId -or [int]$p.ProcessId -le 0) {
-                    if ($null -ne $p -and [int]$p.ProcessId -eq -1) {
-                        Write-ReloadLog ("SKIP {0}: komponen diduga HIDUP (lock file terkunci) tapi PID tidak terbaca - tutup manual via Task Manager, atau pakai Restart (paksa)" -f $c2.Key)
-                    } else {
-                        Write-ReloadLog ("SKIP {0}: entri proses tanpa PID valid (tipe entri: {1})" -f $c2.Key, $(if ($null -ne $p) { $p.GetType().Name } else { "null" }))
-                    }
-                    continue
-                }
-                Write-ReloadLog ("STOP (paksa) {0} PID {1}" -f $c2.Key, $p.ProcessId)
-                try { Stop-Process -Id $p.ProcessId -Force -ErrorAction Stop } catch { Write-ReloadLog ("Gagal stop PID {0}: {1}" -f $p.ProcessId, $_.Exception.Message) }
-            }
+            if (-not (Stop-InstancesForce $c2.Key $c2.Script)) { $allStopped = $false }
+        }
+        if (-not $allStopped) {
+            Write-ReloadLog "RESTART grup dibatalkan: masih ada instance atau identitas tidak valid."
+            return
         }
         Start-Sleep -Seconds 2
         # Start ulang semua anggota grup secara berurutan
@@ -826,8 +935,13 @@ $btnRestartAll.Add_Click({
         [System.Windows.Forms.MessageBoxIcon]::Warning)
     if ($confirm -ne [System.Windows.Forms.DialogResult]::Yes) { return }
     Write-ReloadLog "=== RESTART SEMUA (paksa) dimulai ==="
+    $allStopped = $true
     foreach ($c in $script:Components) {
-        Stop-InstancesForce $c.Key $c.Script
+        if (-not (Stop-InstancesForce $c.Key $c.Script)) { $allStopped = $false }
+    }
+    if (-not $allStopped) {
+        Write-ReloadLog "RESTART SEMUA dibatalkan: masih ada instance atau identitas tidak valid."
+        return
     }
     Start-Sleep -Seconds 3
     # Cari berdasarkan KEY (bukan indeks): "Server" dihapus di PR #140 sehingga

@@ -95,7 +95,7 @@ $Global:PairingCode = (Get-Random -Minimum 100000 -Maximum 999999).ToString()
 $devicesPath = Join-Path $root "Data\devices.json"
 $stocksPath  = Join-Path $root "Data\stocks.json"
 $queuePath   = Join-Path $root "Data\queue.json"
-$queueLockPath = Join-Path $root "Data\queue.lock"
+$queueLockPath = Join-Path $root "Data\queue.json.lock"
 $receiptsPath = Join-Path $root "Data\receipts.json"
 
 function Enter-QueueLock {
@@ -544,7 +544,7 @@ while ($listener.IsListening) {
                             
                             $orderId = [Guid]::NewGuid().ToString("N")
                             $queue += @{ Id = $orderId; Action = "BUY"; Ticker = $ticker; Qty = $qty; Profile = $profName; Time = [DateTime]::UtcNow.ToString('o') }
-                            Write-JsonSafe $queuePath @($queue) 5 | Out-Null
+                            Write-JsonSafe $queuePath @($queue) 5 -LockHeld | Out-Null
                             
                             Write-Log -Tag "BELI" -Level "OK" -Message ("Profil '{0}' membeli {1} lembar {2} (order {3})" -f $profName, $qty, $ticker, $orderId.Substring(0, 8))
                             $respJson = @{ status = "ok"; message = "Perintah beli dikirim"; orderId = $orderId } | ConvertTo-Json -Compress
@@ -600,7 +600,7 @@ while ($listener.IsListening) {
 
                             $orderId = [Guid]::NewGuid().ToString("N")
                             $queue += @{ Id = $orderId; Action = "SELL"; Ticker = $ticker; Qty = $qty; Profile = $profName; Time = [DateTime]::UtcNow.ToString('o') }
-                            Write-JsonSafe $queuePath @($queue) 5 | Out-Null
+                            Write-JsonSafe $queuePath @($queue) 5 -LockHeld | Out-Null
 
                             $qtyTxt = "$qty"
                             if ($qty -eq -1) { $qtyTxt = "SEMUA" }

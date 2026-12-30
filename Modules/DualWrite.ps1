@@ -76,7 +76,7 @@ function Write-DualWriteJsonEntry {
             $list.Add($Entry)
             while ($list.Count -gt $Cap) { $list.RemoveAt(0) }
             $jsonItems = $list.ToArray()
-            $written = Write-JsonSafe -Path $jsonPath -Object $jsonItems -Depth 5
+            $written = Write-JsonSafe -Path $jsonPath -Object $jsonItems -Depth 5 -LockHeld
             $resultEntry = $null
             if ($written) { $resultEntry = $Entry }
             return [PSCustomObject]@{ Success = [bool]$written; Entry = $resultEntry }

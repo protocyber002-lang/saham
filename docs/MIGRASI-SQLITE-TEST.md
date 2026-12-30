@@ -165,3 +165,44 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Smoke-StopMarketEngine
 ```
 
 Hasil yang diharapkan: `STOP_MARKET_ENGINE SMOKE RESULT: 5/5 PASS` dan exit code `0`.
+
+## Perbaikan keamanan SQLite items 1–4
+
+Perbaikan ini memastikan:
+
+- Mirror profil SQLite dipanggil hanya setelah penulisan JSON profil berhasil.
+- `stocks.json` tetap menyimpan `History` sebagai fallback, walaupun mirror candle ke SQLite aktif.
+- Force-stop dan restart membatalkan aksi jika PID, `StartTime`, command line, atau sidecar MarketEngine tidak cocok.
+- JSON memakai lock per file, temporary file unik, replace atomik, dan fallback `.bak` untuk primary missing, kosong, korup, atau tidak dapat dibaca.
+
+### Update dan verifikasi di Windows
+
+Jalankan dari root repository setelah PR digabung:
+
+```powershell
+cd D:\powershell\ClickTycoonIdle
+git checkout main
+git pull origin main
+
+powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Smoke-Storage.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Smoke-SqliteSafety.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Smoke-DualWrite.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Smoke-MarketEngineShutdown.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Smoke-StopMarketEngine.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File Tests\Smoke-DataStore.ps1
+```
+
+Hasil yang diharapkan:
+
+```text
+STORAGE SMOKE RESULT: 7/7 PASS
+SQLITE_SAFETY SMOKE RESULT: 7/7 PASS
+DUAL_WRITE SMOKE RESULT: 20/20 PASS
+MARKET_ENGINE_SHUTDOWN SMOKE RESULT: 8/8 PASS
+STOP_MARKET_ENGINE SMOKE RESULT: 5/5 PASS
+SMOKE RESULT: 25/25 PASS
+```
+
+Setiap perintah harus ber-exit code `0`. `Smoke-DataStore.ps1` memerlukan provider SQLite Windows; sandbox Linux tidak dapat membuktikan hasil tersebut. Semua test memakai temporary directory, bukan `Data` produksi.
+
+Setelah verifikasi lulus, hentikan game dengan mekanisme graceful yang tersedia. Jangan force-kill, jangan hapus `game.db-wal` atau `game.db-shm`, dan jangan buat backup selama proses masih memegang file database. Backup dan restore tetap harus diverifikasi sebelum cutover atau Fase 2.

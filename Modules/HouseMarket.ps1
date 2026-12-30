@@ -92,8 +92,8 @@ function Get-HouseMarketME {
     return @($parsed)
 }
 
-function Save-HouseMarketME($list) {
-    if (Write-JsonSafe $Global:HouseMarketPath @($list) 6) { return $true }
+function Save-HouseMarketME($list, [switch]$LockHeld) {
+    if (Write-JsonSafe $Global:HouseMarketPath @($list) 6 -LockHeld:$LockHeld) { return $true }
     Write-PasarLog "[PASAR][ERROR] Gagal menulis house_market.json setelah 10 percobaan"
     return $false
 }
@@ -410,7 +410,7 @@ function Tick-PasarRumah {
         }
         $list = $clean
         if ($hadReqs -or $hourTick -or $removedLunas -or $normalized) {
-            if (-not (Save-HouseMarketME $list)) { return $false }
+            if (-not (Save-HouseMarketME $list -LockHeld)) { return $false }
             if ($hadReqs) { Write-JsonSafe $Global:HouseRequestsPath @() 5 | Out-Null }
         }
         return $true
@@ -424,7 +424,7 @@ function Send-HouseRequest($req) {
         $list = Read-JsonSafe $Global:HouseRequestsPath @()
         if ($null -eq $list) { $list = @() }
         $list = @($list) + @($req)
-        return (Write-JsonSafe $Global:HouseRequestsPath @($list) 5)
+        return (Write-JsonSafe $Global:HouseRequestsPath @($list) 5 -LockHeld)
     }
     if ($null -eq $res) { return $false }
     return ([bool]$res)

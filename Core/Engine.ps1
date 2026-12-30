@@ -70,8 +70,8 @@ function Find-JsonNodesDeep($node, [string[]]$propNames) {
     return $found
 }
 
-function Write-QueueAtomic($path, $obj) {
-    if (-not (Write-JsonSafe $path $obj 5)) {
+function Write-QueueAtomic($path, $obj, [switch]$LockHeld) {
+    if (-not (Write-JsonSafe $path $obj 5 -LockHeld:$LockHeld)) {
         Write-WebQueueLog "ERROR" "Gagal tulis antrian setelah 10 percobaan"
     }
 }
@@ -122,7 +122,7 @@ function Process-WebQueue {
     }
 
     $queuePath = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\Data\queue.json'))
-    $lockPath  = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\Data\queue.lock'))
+    $lockPath  = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\Data\queue.json.lock'))
     $lockFs = $null
     for ($i = 0; $i -lt 60; $i++) {
         try { $lockFs = [System.IO.File]::Open($lockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None); break }
@@ -131,7 +131,7 @@ function Process-WebQueue {
     if (-not $lockFs) {
         if (([DateTime]::UtcNow - $script:WebLastLockWarn).TotalSeconds -ge 60) {
             $script:WebLastLockWarn = [DateTime]::UtcNow
-            Write-WebQueueLog "WARN" "Gagal mengunci queue.lock 3 detik - tick dilewati (konsumen lain terlalu agresif?)"
+            Write-WebQueueLog "WARN" "Gagal mengunci queue.json.lock 3 detik - tick dilewati (konsumen lain terlalu agresif?)"
         }
         return
     }
@@ -163,7 +163,7 @@ function Process-WebQueue {
                 Write-WebQueueLog "INFO" ("Antrian berisi {0} order utk profil '{1}' - monitor ini '{2}', dilewati" -f $queue.Count, $profiles, $activeProfile)
             }
             if ($queue.Count -ne $topCount) {
-                Write-QueueAtomic $queuePath @($queue)
+                Write-QueueAtomic $queuePath @($queue) -LockHeld
             }
             return
         }
@@ -216,8 +216,8 @@ function Process-WebQueue {
         }
 
         $toWrite = @($remaining) + @($heldBack)
-        if ($toWrite.Count -eq 0) { Write-QueueAtomic $queuePath @() }
-        else { Write-QueueAtomic $queuePath @($toWrite) }
+        if ($toWrite.Count -eq 0) { Write-QueueAtomic $queuePath @() -LockHeld }
+        else { Write-QueueAtomic $queuePath @($toWrite) -LockHeld }
     } catch {
         Write-Host ("[WEB QUEUE][ERROR] Process-WebQueue: " + $_.Exception.Message) -ForegroundColor Yellow
         Write-WebQueueLog "ERROR" ("Process-WebQueue: " + $_.Exception.Message)
