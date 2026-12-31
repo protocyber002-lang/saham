@@ -37,6 +37,11 @@ Check-Clicker 'Upgrade memakai nilai config khusus' (Near-ClickerValue (Get-Clic
 Check-Clicker 'Auto rate memakai ClickerAutoPerLvl default' (Near-ClickerValue (Get-ClickerAutoRate -Level 77 -PerLevel 0.2) 15.4)
 Check-Clicker 'Auto rate memakai nilai config khusus' (Near-ClickerValue (Get-ClickerAutoRate -Level 77 -PerLevel 0.5) 38.5)
 
+$defaultConfigInfo = Get-ClickerConfigDiagnostic
+Check-Clicker 'Diagnostik default tidak menandai override' (-not $defaultConfigInfo.IsOverride -and $defaultConfigInfo.Text -notlike '*OVERRIDE*')
+$overrideConfigInfo = Get-ClickerConfigDiagnostic -Base 10 -Multiplier 1.3648032212603527 -PerLevel 0.2
+Check-Clicker 'Diagnostik menandai override dan nilai efektif' ($overrideConfigInfo.IsOverride -and $overrideConfigInfo.Text -like '*OVERRIDE work_config.json*' -and $overrideConfigInfo.Text -like '*1.3648*')
+
 $accumulated = 0.0
 for ($i = 0; $i -lt 5; $i++) {
     $accumulated += Get-ClickerBatchGain -AutoRate 15.4 -Seconds 1.0 -Multiplier 2.0
@@ -68,6 +73,7 @@ Check-Clicker 'Cache stocks.json dibaca ulang setelah 5 detik' ($script:jsonRead
 
 $dashboardText = Get-Content -LiteralPath (Join-Path $repoRoot 'Core/DashboardGUI.ps1') -Raw
 Check-Clicker 'Dashboard memakai helper rumus dan cache 5 detik' ($dashboardText.Contains('Get-ClickerUpgradeCost') -and $dashboardText.Contains('Get-ClickerAutoRate') -and $dashboardText.Contains('TotalMilliseconds -lt 5000'))
+Check-Clicker 'Dashboard dan TUI menampilkan diagnostik konfigurasi' ($dashboardText.Contains('lblClickerConfig') -and (Get-Content -LiteralPath (Join-Path $repoRoot 'UI/Render.ps1') -Raw).Contains('Get-ClickerConfigDiagnostic'))
 
 Write-Host ("CLICKER SMOKE RESULT: {0}/{1} PASS" -f $pass, ($pass + $fail))
 if ($fail -gt 0) { exit 1 }
