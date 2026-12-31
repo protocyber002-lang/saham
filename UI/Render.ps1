@@ -331,6 +331,11 @@ function Render-Dashboard {
         $autoStatus = ""
         if ($flags.ContainsKey('AutoIncomePaused') -and [bool]$flags['AutoIncomePaused']) { $autoStatus = " [PAUSED]" }
         $lines += ("Clicker   : lvl {0}  auto {1:N2}/s{2}" -f $clvl, $arate, $autoStatus)
+        $clickerCfg = Get-ClickerConfigDiagnostic `
+            -Base (Get-SafeVal $Global:Config 'ClickerUpgradeBase' 10.0) `
+            -Multiplier (Get-SafeVal $Global:Config 'ClickerUpgradeMul' 1.15) `
+            -PerLevel (Get-SafeVal $Global:Config 'ClickerAutoPerLvl' 0.2)
+        if ($clickerCfg.IsOverride) { $lines += ("  " + $clickerCfg.Text.Replace("`n", " ")) }
 
         try {
             $manualGain = [Math]::Max(0, [double]$clvl) * [Math]::Max(1.0, [double]$buff) * [Math]::Max(1.0, [double]$clickBuff)

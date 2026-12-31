@@ -878,13 +878,27 @@ $btnUpgrade.Add_Click({
 })
 $tabMain.Controls.Add($btnUpgrade)
 
+$lblClickerConfig = New-Object System.Windows.Forms.Label
+$lblClickerConfig.Location = New-Object System.Drawing.Point(400, 250)
+$lblClickerConfig.Size = New-Object System.Drawing.Size(390, 55)
+$lblClickerConfig.Font = New-Object System.Drawing.Font("Segoe UI", 9)
+$lblClickerConfig.ForeColor = [System.Drawing.Color]::Gray
+$tabMain.Controls.Add($lblClickerConfig)
+
 # Tampilkan harga upgrade clicker di tombol (dari konfigurasi).
 function Update-ClickerUI {
     if ($null -eq $Global:GameState) { return }
     $lvl = [int]$Global:GameState.Sectors.Clicker.Level
-    $cost = Get-ClickerUpgradeCost -Level $lvl -Base (Get-Cfg 'ClickerUpgradeBase' 10.0) -Multiplier (Get-Cfg 'ClickerUpgradeMul' 1.15)
+    $base = Get-Cfg 'ClickerUpgradeBase' 10.0
+    $multiplier = Get-Cfg 'ClickerUpgradeMul' 1.15
+    $perLevel = Get-Cfg 'ClickerAutoPerLvl' 0.2
+    $cost = Get-ClickerUpgradeCost -Level $lvl -Base $base -Multiplier $multiplier
     $btnUpgrade.Text = "Upgrade Clicker`n(Rp {0:N0})" -f $cost
     $btnUpgrade.Enabled = ([double]$Global:GameState.Player.Money -ge $cost)
+    $configInfo = Get-ClickerConfigDiagnostic -Base $base -Multiplier $multiplier -PerLevel $perLevel
+    $lblClickerConfig.Text = $configInfo.Text
+    if ($configInfo.IsOverride) { $lblClickerConfig.ForeColor = [System.Drawing.Color]::Orange }
+    else { $lblClickerConfig.ForeColor = [System.Drawing.Color]::Gray }
 }
 
 # =====================================================================
@@ -3103,6 +3117,53 @@ function Show-GoodsPanel($panel) {
     $Global:GoodsPanelLast = $panel
 }
 
+function New-BuildContentDialog($Title, $Width, $Height, $Content) {
+    $dlg = New-Object System.Windows.Forms.Form
+    $dlg.Text = $Title
+    $dlg.ClientSize = New-Object System.Drawing.Size($Width, $Height)
+    $dlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+    $dlg.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterParent
+    $dlg.MaximizeBox = $false
+    $dlg.MinimizeBox = $false
+    $dlg.ShowInTaskbar = $false
+    $dlg.BackColor = $ColorPanel
+    $dlg.ForeColor = $ColorText
+    $Content.Dock = [System.Windows.Forms.DockStyle]::Fill
+    $Content.BackColor = $ColorPanel
+    $dlg.Controls.Add($Content)
+    return $dlg
+}
+
+function Show-BuildDialog {
+    if ($null -eq $Global:GameState) { return }
+    Update-BuildUI
+    $dlg = New-BuildContentDialog "Membangun Rumah" 680 200 $panelBuildControls
+    $previousDialogOpen = [bool]$Global:UIDialogOpen
+    $Global:UIDialogOpen = $true
+    try { [void]$dlg.ShowDialog($form) }
+    finally {
+        $Global:UIDialogOpen = $previousDialogOpen
+        try { $dlg.Controls.Remove($panelBuildControls) } catch { }
+        try { $dlg.Dispose() } catch { }
+        try { Update-BuildUI } catch { }
+    }
+}
+
+function Show-MaterialDialog {
+    if ($null -eq $Global:GameState) { return }
+    Update-BuildUI
+    $dlg = New-BuildContentDialog "Bahan Bangunan" 720 190 $panelMaterialControls
+    $previousDialogOpen = [bool]$Global:UIDialogOpen
+    $Global:UIDialogOpen = $true
+    try { [void]$dlg.ShowDialog($form) }
+    finally {
+        $Global:UIDialogOpen = $previousDialogOpen
+        try { $dlg.Controls.Remove($panelMaterialControls) } catch { }
+        try { $dlg.Dispose() } catch { }
+        try { Update-BuildUI } catch { }
+    }
+}
+
 # --- Data usaha per-profil: disimpan di GameState.Meta (ikut save profil + cermin SQLite) ---
 function Get-GoodsBusinesses {
     $raw = Get-MetaValue "GoodsBusinesses"
@@ -3707,6 +3768,11 @@ $panelBuild.Visible = $false
 # Fase barang & jasa: panel pindah ke tab Pasar Barang & Jasa
 $panelGoodsContent.Controls.Add($panelBuild)
 
+$panelBuildControls = New-Object System.Windows.Forms.Panel
+$panelBuildControls.Size = New-Object System.Drawing.Size(680, 200)
+$panelMaterialControls = New-Object System.Windows.Forms.Panel
+$panelMaterialControls.Size = New-Object System.Drawing.Size(720, 190)
+
 $lblBuildInfo = New-Object System.Windows.Forms.Label
 $lblBuildInfo.Text = ("Harga jual: T21 Rp {0:N0} | T45 Rp {1:N0} | T90 Rp {2:N0} | T120 Rp {3:N0} | Markup +{4:N0}% | Pajak jual {5:N0}%`n" +
     "T21 : {6} hebel, {7} semen, {8} pasir, {9} jam kerja, min {10} pekerja`n" +
@@ -3724,104 +3790,132 @@ $lblBuildInfo.Location = New-Object System.Drawing.Point(20, 28)
 $lblBuildInfo.AutoSize = $true
 $panelBuild.Controls.Add($lblBuildInfo)
 
-$btnBuildT21 = Create-ActionButton "Bangun Type 21" 20 130 150 36 $ColorAccent
-$btnBuildT45 = Create-ActionButton "Bangun Type 45" 175 130 150 36 $ColorAccent
-$btnBuildT90 = Create-ActionButton "Bangun Type 90" 330 130 150 36 $ColorAccent
-$btnBuildT120 = Create-ActionButton "Bangun Type 120" 485 130 150 36 $ColorAccent
+$btnOpenBuildDialog = Create-ActionButton "Buka Dialog Membangun" 20 112 240 36 $ColorAccent
+$btnOpenMaterialDialog = Create-ActionButton "Buka Dialog Bahan Bangunan" 280 112 260 36 $ColorSuccess
+$btnOpenBuildDialog.Add_Click({ Show-BuildDialog })
+$btnOpenMaterialDialog.Add_Click({ Show-MaterialDialog })
+$panelBuild.Controls.Add($btnOpenBuildDialog)
+$panelBuild.Controls.Add($btnOpenMaterialDialog)
+
+$lblBuildDialogTitle = New-Object System.Windows.Forms.Label
+$lblBuildDialogTitle.Text = "Membangun Rumah"
+$lblBuildDialogTitle.Font = New-Object System.Drawing.Font("Segoe UI", 12, [System.Drawing.FontStyle]::Bold)
+$lblBuildDialogTitle.ForeColor = $ColorText
+$lblBuildDialogTitle.Location = New-Object System.Drawing.Point(20, 10)
+$lblBuildDialogTitle.AutoSize = $true
+$panelBuildControls.Controls.Add($lblBuildDialogTitle)
+
+$btnBuildT21 = Create-ActionButton "Bangun Type 21" 20 45 150 36 $ColorAccent
+$btnBuildT45 = Create-ActionButton "Bangun Type 45" 175 45 150 36 $ColorAccent
+$btnBuildT90 = Create-ActionButton "Bangun Type 90" 330 45 150 36 $ColorAccent
+$btnBuildT120 = Create-ActionButton "Bangun Type 120" 485 45 150 36 $ColorAccent
 $btnBuildT21.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
 $btnBuildT45.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
 $btnBuildT90.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
 $btnBuildT120.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
-$panelBuild.Controls.Add($btnBuildT21)
-$panelBuild.Controls.Add($btnBuildT45)
-$panelBuild.Controls.Add($btnBuildT90)
-$panelBuild.Controls.Add($btnBuildT120)
+$panelBuildControls.Controls.Add($btnBuildT21)
+$panelBuildControls.Controls.Add($btnBuildT45)
+$panelBuildControls.Controls.Add($btnBuildT90)
+$panelBuildControls.Controls.Add($btnBuildT120)
 
 $lblBuildStatus = New-Object System.Windows.Forms.Label
 $lblBuildStatus.Text = "Status: Belum ada bangunan."
 $lblBuildStatus.Font = New-Object System.Drawing.Font("Segoe UI", 9)
-$lblBuildStatus.Location = New-Object System.Drawing.Point(20, 170)
+$lblBuildStatus.ForeColor = $ColorText
+$lblBuildStatus.Location = New-Object System.Drawing.Point(20, 95)
 $lblBuildStatus.AutoSize = $true
-$panelBuild.Controls.Add($lblBuildStatus)
+$panelBuildControls.Controls.Add($lblBuildStatus)
 
 $lblWorkersInfo = New-Object System.Windows.Forms.Label
 $lblWorkersInfo.Text = "Pekerja: siap 0 | bekerja 0"
 $lblWorkersInfo.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
 $lblWorkersInfo.ForeColor = $ColorSuccess
-$lblWorkersInfo.Location = New-Object System.Drawing.Point(20, 196)
+$lblWorkersInfo.Location = New-Object System.Drawing.Point(20, 120)
 $lblWorkersInfo.AutoSize = $true
-$panelBuild.Controls.Add($lblWorkersInfo)
+$panelBuildControls.Controls.Add($lblWorkersInfo)
 
-$btnBuildHire = Create-ActionButton "Rekrut Pekerja" 20 222 190 32 $ColorAccent
+$btnBuildHire = Create-ActionButton "Rekrut Pekerja" 20 145 190 32 $ColorAccent
 $btnBuildHire.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
-$panelBuild.Controls.Add($btnBuildHire)
+$panelBuildControls.Controls.Add($btnBuildHire)
 
-$btnBuildAddWorker = Create-ActionButton "Pekerja -> Rumah" 220 222 190 32 $ColorSuccess
+$btnBuildAddWorker = Create-ActionButton "Pekerja -> Rumah" 220 145 190 32 $ColorSuccess
 $btnBuildAddWorker.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
 $btnBuildAddWorker.Enabled = $false
-$panelBuild.Controls.Add($btnBuildAddWorker)
+$panelBuildControls.Controls.Add($btnBuildAddWorker)
+
+$lblMatDialogTitle = New-Object System.Windows.Forms.Label
+$lblMatDialogTitle.Text = "Bahan Bangunan"
+$lblMatDialogTitle.Font = New-Object System.Drawing.Font("Segoe UI", 12, [System.Drawing.FontStyle]::Bold)
+$lblMatDialogTitle.ForeColor = $ColorText
+$lblMatDialogTitle.Location = New-Object System.Drawing.Point(20, 10)
+$lblMatDialogTitle.AutoSize = $true
+$panelMaterialControls.Controls.Add($lblMatDialogTitle)
 
 $lblMatTitle = New-Object System.Windows.Forms.Label
 $lblMatTitle.Text = "Bahan (jumlah beli):"
 $lblMatTitle.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
-$lblMatTitle.Location = New-Object System.Drawing.Point(20, 264)
+$lblMatTitle.ForeColor = $ColorText
+$lblMatTitle.Location = New-Object System.Drawing.Point(20, 45)
 $lblMatTitle.AutoSize = $true
-$panelBuild.Controls.Add($lblMatTitle)
+$panelMaterialControls.Controls.Add($lblMatTitle)
 
 $rbQty100 = New-Object System.Windows.Forms.RadioButton
 $rbQty100.Text = "100"
 $rbQty100.Checked = $true
 $rbQty100.Font = New-Object System.Drawing.Font("Segoe UI", 9)
 $rbQty100.ForeColor = $ColorText
-$rbQty100.Location = New-Object System.Drawing.Point(300, 261)
+$rbQty100.Location = New-Object System.Drawing.Point(300, 42)
 $rbQty100.AutoSize = $true
-$panelBuild.Controls.Add($rbQty100)
+$panelMaterialControls.Controls.Add($rbQty100)
 
 $rbQty500 = New-Object System.Windows.Forms.RadioButton
 $rbQty500.Text = "500"
 $rbQty500.Font = New-Object System.Drawing.Font("Segoe UI", 9)
 $rbQty500.ForeColor = $ColorText
-$rbQty500.Location = New-Object System.Drawing.Point(370, 261)
+$rbQty500.Location = New-Object System.Drawing.Point(370, 42)
 $rbQty500.AutoSize = $true
-$panelBuild.Controls.Add($rbQty500)
+$panelMaterialControls.Controls.Add($rbQty500)
 
 $rbQty1000 = New-Object System.Windows.Forms.RadioButton
 $rbQty1000.Text = "1000"
 $rbQty1000.Font = New-Object System.Drawing.Font("Segoe UI", 9)
 $rbQty1000.ForeColor = $ColorText
-$rbQty1000.Location = New-Object System.Drawing.Point(445, 261)
+$rbQty1000.Location = New-Object System.Drawing.Point(445, 42)
 $rbQty1000.AutoSize = $true
-$panelBuild.Controls.Add($rbQty1000)
+$panelMaterialControls.Controls.Add($rbQty1000)
 
 $lblMatHebel = New-Object System.Windows.Forms.Label
 $lblMatHebel.Text = "Hebel"
 $lblMatHebel.Font = New-Object System.Drawing.Font("Segoe UI", 9)
-$lblMatHebel.Location = New-Object System.Drawing.Point(20, 294)
+$lblMatHebel.ForeColor = $ColorText
+$lblMatHebel.Location = New-Object System.Drawing.Point(20, 80)
 $lblMatHebel.AutoSize = $true
-$panelBuild.Controls.Add($lblMatHebel)
-$btnBuyHebel = Create-ActionButton "Beli" 410 292 260 28 $ColorAccent
+$panelMaterialControls.Controls.Add($lblMatHebel)
+$btnBuyHebel = Create-ActionButton "Beli" 410 78 260 28 $ColorAccent
 $btnBuyHebel.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
-$panelBuild.Controls.Add($btnBuyHebel)
+$panelMaterialControls.Controls.Add($btnBuyHebel)
 
 $lblMatSemen = New-Object System.Windows.Forms.Label
 $lblMatSemen.Text = "Semen"
 $lblMatSemen.Font = New-Object System.Drawing.Font("Segoe UI", 9)
-$lblMatSemen.Location = New-Object System.Drawing.Point(20, 322)
+$lblMatSemen.ForeColor = $ColorText
+$lblMatSemen.Location = New-Object System.Drawing.Point(20, 110)
 $lblMatSemen.AutoSize = $true
-$panelBuild.Controls.Add($lblMatSemen)
-$btnBuySemen = Create-ActionButton "Beli" 410 320 260 28 $ColorAccent
+$panelMaterialControls.Controls.Add($lblMatSemen)
+$btnBuySemen = Create-ActionButton "Beli" 410 108 260 28 $ColorAccent
 $btnBuySemen.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
-$panelBuild.Controls.Add($btnBuySemen)
+$panelMaterialControls.Controls.Add($btnBuySemen)
 
 $lblMatPasir = New-Object System.Windows.Forms.Label
 $lblMatPasir.Text = "Pasir"
 $lblMatPasir.Font = New-Object System.Drawing.Font("Segoe UI", 9)
-$lblMatPasir.Location = New-Object System.Drawing.Point(20, 350)
+$lblMatPasir.ForeColor = $ColorText
+$lblMatPasir.Location = New-Object System.Drawing.Point(20, 140)
 $lblMatPasir.AutoSize = $true
-$panelBuild.Controls.Add($lblMatPasir)
-$btnBuyPasir = Create-ActionButton "Beli" 410 348 260 28 $ColorAccent
+$panelMaterialControls.Controls.Add($lblMatPasir)
+$btnBuyPasir = Create-ActionButton "Beli" 410 138 260 28 $ColorAccent
 $btnBuyPasir.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
-$panelBuild.Controls.Add($btnBuyPasir)
+$panelMaterialControls.Controls.Add($btnBuyPasir)
 
 $lvBuilds = New-Object System.Windows.Forms.ListView
 $lvBuilds.View = [System.Windows.Forms.View]::Details
@@ -3831,12 +3925,12 @@ $lblBuildPros = New-Object System.Windows.Forms.Label
 $lblBuildPros.Text = "Bangunan Proses (Membangun):"
 $lblBuildPros.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
 $lblBuildPros.ForeColor = [System.Drawing.Color]::Gray
-$lblBuildPros.Location = New-Object System.Drawing.Point(20, 378)
+$lblBuildPros.Location = New-Object System.Drawing.Point(20, 165)
 $lblBuildPros.AutoSize = $true
 $panelBuild.Controls.Add($lblBuildPros)
 
 # Tabel dipisah: proses (diperbarui tiap detik utk hitung mundur) vs selesai (hanya rebuild saat berubah)
-$lvBuilds.Location = New-Object System.Drawing.Point(20, 400)
+$lvBuilds.Location = New-Object System.Drawing.Point(20, 187)
 # Lebar tetap pas jumlah kolom (anchor kanan dilepas) supaya scrollbar vertikal selalu terlihat di kanan tabel
 $lvBuilds.Size = New-Object System.Drawing.Size(765, 130)
 $lvBuilds.Anchor = ([System.Windows.Forms.AnchorStyles]::Top -bor [System.Windows.Forms.AnchorStyles]::Left)
@@ -3855,7 +3949,7 @@ $lblBuildDone = New-Object System.Windows.Forms.Label
 $lblBuildDone.Text = "Bangunan Selesai:"
 $lblBuildDone.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
 $lblBuildDone.ForeColor = [System.Drawing.Color]::Gray
-$lblBuildDone.Location = New-Object System.Drawing.Point(20, 540)
+$lblBuildDone.Location = New-Object System.Drawing.Point(20, 327)
 $lblBuildDone.AutoSize = $true
 $panelBuild.Controls.Add($lblBuildDone)
 
@@ -3863,7 +3957,7 @@ $lvBuildsDone = New-Object System.Windows.Forms.ListView
 $lvBuildsDone.View = [System.Windows.Forms.View]::Details
 $lvBuildsDone.FullRowSelect = $true
 $lvBuildsDone.GridLines = $true
-$lvBuildsDone.Location = New-Object System.Drawing.Point(20, 562)
+$lvBuildsDone.Location = New-Object System.Drawing.Point(20, 349)
 $lvBuildsDone.Size = New-Object System.Drawing.Size(765, 130)
 $lvBuildsDone.Anchor = ([System.Windows.Forms.AnchorStyles]::Top -bor [System.Windows.Forms.AnchorStyles]::Left)
 [void]$lvBuildsDone.Columns.Add("No", 40)
@@ -3882,15 +3976,15 @@ $script:BuildProsSig = ""
 $script:BuildDoneSig = ""
 $script:LastBuildSelTable = "proses"
 
-$btnBuildSell = Create-ActionButton "Jual Terpilih" 20 708 200 40 $ColorSuccess
+$btnBuildSell = Create-ActionButton "Jual Terpilih" 20 495 200 40 $ColorSuccess
 $btnBuildSell.Enabled = $false
 $panelBuild.Controls.Add($btnBuildSell)
 
-$btnBuildAuction = Create-ActionButton "Lelang Terpilih" 240 708 200 40 $ColorAccent
+$btnBuildAuction = Create-ActionButton "Lelang Terpilih" 240 495 200 40 $ColorAccent
 $btnBuildAuction.Enabled = $false
 $panelBuild.Controls.Add($btnBuildAuction)
 
-$btnBuildSewa = Create-ActionButton "Sewakan" 460 708 200 40 $ColorAccent
+$btnBuildSewa = Create-ActionButton "Sewakan" 460 495 200 40 $ColorAccent
 $btnBuildSewa.Enabled = $false
 $panelBuild.Controls.Add($btnBuildSewa)
 
@@ -3898,7 +3992,7 @@ $lblAuction = New-Object System.Windows.Forms.Label
 $lblAuction.Text = "Lelang: tidak aktif"
 $lblAuction.Font = New-Object System.Drawing.Font("Segoe UI", 11, [System.Drawing.FontStyle]::Bold)
 $lblAuction.ForeColor = [System.Drawing.Color]::Gray
-$lblAuction.Location = New-Object System.Drawing.Point(460, 718)
+$lblAuction.Location = New-Object System.Drawing.Point(460, 505)
 $lblAuction.AutoSize = $true
 $panelBuild.Controls.Add($lblAuction)
 
@@ -5648,8 +5742,9 @@ function Show-WorkerPicker($h) {
 
     $btnPickBatal.Add_Click({ $form.DialogResult = [System.Windows.Forms.DialogResult]::Cancel; $form.Close() })
 
+    $previousDialogOpen = [bool]$Global:UIDialogOpen
     $Global:UIDialogOpen = $true
-    try { [void]$form.ShowDialog() } finally { $Global:UIDialogOpen = $false }
+    try { [void]$form.ShowDialog() } finally { $Global:UIDialogOpen = $previousDialogOpen }
 }
 
 $btnBuildT21.Add_Click({ Build-House "Type 21" })
