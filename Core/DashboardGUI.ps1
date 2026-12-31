@@ -4956,20 +4956,102 @@ function Get-AuctionSellPrice($a, $h) {
     return (Get-HouseBaseValue $h) * (1 + (Get-AuctionPct $a) / 100)
 }
 
+function Get-BuildPurchasePlan {
+    param($Needs, $Materials, [int]$FreeWorkers, [int]$WorkerCount, [double]$HebelPrice, [double]$SemenPrice, [double]$PasirPrice, [double]$WorkerBaseCost, [double]$WorkerCostGrowth, [int]$BusyWorkers = -1)
+
+    if ($BusyWorkers -lt 0) { $BusyWorkers = [Math]::Max(0, $WorkerCount - $FreeWorkers) }
+    $hebelShortage = [Math]::Max(0.0, [double]$Needs.Hebel - [double]$Materials.Hebel)
+    $semenShortage = [Math]::Max(0.0, [double]$Needs.Semen - [double]$Materials.Semen)
+    $pasirShortage = [Math]::Max(0.0, [double]$Needs.Pasir - [double]$Materials.Pasir)
+    $workerShortage = [Math]::Max(0, $BusyWorkers + [int]$Needs.Min - $WorkerCount)
+    $materialCost = ($hebelShortage * $HebelPrice) + ($semenShortage * $SemenPrice) + ($pasirShortage * $PasirPrice)
+    $workerCost = 0.0
+    for ($i = 0; $i -lt $workerShortage; $i++) {
+        $workerCost += $WorkerBaseCost * [Math]::Pow($WorkerCostGrowth, $WorkerCount + $i)
+    }
+    $hasShortage = ($hebelShortage -gt 0 -or $semenShortage -gt 0 -or $pasirShortage -gt 0 -or $workerShortage -gt 0)
+    return [PSCustomObject]@{
+        Hebel         = $hebelShortage
+        Semen         = $semenShortage
+        Pasir         = $pasirShortage
+        Workers       = $workerShortage
+        MaterialCost  = $materialCost
+        WorkerCost    = $workerCost
+        TotalCost     = $materialCost + $workerCost
+        HasShortage   = $hasShortage
+    }
+}
+
+function Format-BuildShortageMessage($Plan, [string]$TypeName, [double]$Money) {
+    $lines = @("Kebutuhan auto-beli untuk ${TypeName}:", "")
+    if ($Plan.Hebel -gt 0) { $lines += ("* Hebel kurang {0:0.####} pcs" -f $Plan.Hebel) }
+    if ($Plan.Semen -gt 0) { $lines += ("* Semen kurang {0:0.####} sak" -f $Plan.Semen) }
+    if ($Plan.Pasir -gt 0) { $lines += ("* Pasir kurang {0:0.####} meter kubik" -f $Plan.Pasir) }
+    if ($Plan.Workers -gt 0) { $lines += ("* Pekerja kurang {0} orang" -f $Plan.Workers) }
+    $lines += ""
+    $lines += ("Total auto-beli (selisih): Rp {0:N2}" -f $Plan.TotalCost)
+    $lines += ("Cash saat ini: Rp {0:N2}" -f $Money)
+    return ($lines -join [Environment]::NewLine)
+}
+
+function Show-BuildNotice([string]$Message, [string]$Title) {
+    [void][System.Windows.Forms.MessageBox]::Show($Message, $Title)
+}
+
+function Confirm-BuildAutoBuy([string]$Message) {
+    $answer = [System.Windows.Forms.MessageBox]::Show($Message, "Konfirmasi Auto-Beli", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
+    return ($answer -eq [System.Windows.Forms.DialogResult]::Yes)
+}
+
+function Invoke-BuildAutoPurchase($Plan) {
+    $m = Get-Materials
+    if ($Plan.Hebel -gt 0) { $m | Add-Member -MemberType NoteProperty -Name Hebel -Value (([double]$m.Hebel) + $Plan.Hebel) -Force }
+    if ($Plan.Semen -gt 0) { $m | Add-Member -MemberType NoteProperty -Name Semen -Value (([double]$m.Semen) + $Plan.Semen) -Force }
+    if ($Plan.Pasir -gt 0) { $m | Add-Member -MemberType NoteProperty -Name Pasir -Value (([double]$m.Pasir) + $Plan.Pasir) -Force }
+    if ($Plan.Workers -gt 0) {
+        $w = Get-Workers
+        $roster = @(Get-WorkerRoster)
+        for ($i = 0; $i -lt $Plan.Workers; $i++) { $roster = @($roster) + (New-WorkerEntry $false) }
+        $w | Add-Member -MemberType NoteProperty -Name Count -Value (([int]$w.Count) + $Plan.Workers) -Force
+        $w | Add-Member -MemberType NoteProperty -Name Roster -Value $roster -Force
+        Add-WorkStat 'HouseSpend' $Plan.WorkerCost
+    }
+}
+
 function Build-House([string]$typeName) {
     $t = Get-TypeNeeds $typeName
-    $free = Get-FreeWorkers
-    if ($free -lt $t.Min) {
-        [System.Windows.Forms.MessageBox]::Show(("Pekerja siap kurang: butuh min {0}, siap {1}. Rekrut pekerja dulu." -f $t.Min, $free))
+    if (-not $t.Known) {
+        Show-BuildNotice "Tipe bangunan tidak dikenal." "Bangun Rumah"
         return
     }
     $m = Get-Materials
-    $short = @()
-    if (([double]$m.Hebel) -lt $t.Hebel) { $short += ("{0:N0} hebel" -f ($t.Hebel - $m.Hebel)) }
-    if (([double]$m.Semen) -lt $t.Semen) { $short += ("{0:N0} sak semen" -f ($t.Semen - $m.Semen)) }
-    if (([double]$m.Pasir) -lt $t.Pasir) { $short += ("{0:N0} m3 pasir" -f ($t.Pasir - $m.Pasir)) }
-    if ($short.Count -gt 0) {
-        [System.Windows.Forms.MessageBox]::Show(("Bahan kurang: {0}. Beli bahan dulu." -f ($short -join ", ")))
+    $free = Get-FreeWorkers
+    $busy = Get-BusyWorkers
+    $w = Get-Workers
+    $plan = Get-BuildPurchasePlan -Needs $t -Materials $m -FreeWorkers $free -WorkerCount ([int]$w.Count) -BusyWorkers $busy `
+        -HebelPrice (Get-Cfg 'HebelPrice' 300.0) -SemenPrice (Get-Cfg 'SemenPrice' 2000.0) -PasirPrice (Get-Cfg 'PasirPrice' 15000.0) `
+        -WorkerBaseCost (Get-Cfg 'WorkerBaseCost' 25000.0) -WorkerCostGrowth (Get-Cfg 'WorkerCostGrowth' 1.35)
+    if ($plan.HasShortage) {
+        $message = Format-BuildShortageMessage $plan $typeName ([double]$Global:GameState.Player.Money)
+        if ($plan.TotalCost -gt [double]$Global:GameState.Player.Money) {
+            $message += [Environment]::NewLine + "Uang tidak cukup untuk auto-beli. Tidak ada state yang diubah."
+            Show-BuildNotice $message "Kebutuhan $typeName"
+            return
+        }
+        $message += [Environment]::NewLine + ("Cash setelah pembelian: Rp {0:N2}" -f ([double]$Global:GameState.Player.Money - $plan.TotalCost))
+        $message += [Environment]::NewLine + "Lanjutkan auto-beli dan pembangunan?"
+        if (-not (Confirm-BuildAutoBuy $message)) { return }
+        Add-PlayerMoney (-$plan.TotalCost) "BangunOtomatis" ("${typeName}: selisih bahan dan $($plan.Workers) pekerja")
+        Invoke-BuildAutoPurchase $plan
+        $m = Get-Materials
+        $free = Get-FreeWorkers
+    }
+    if ($free -lt $t.Min) {
+        Show-BuildNotice ("Pekerja masih kurang: butuh min {0}, siap {1}." -f $t.Min, $free) "Bangun Rumah"
+        return
+    }
+    if (([double]$m.Hebel) -lt $t.Hebel -or ([double]$m.Semen) -lt $t.Semen -or ([double]$m.Pasir) -lt $t.Pasir) {
+        Show-BuildNotice "Bahan masih kurang setelah auto-beli. Pembangunan dibatalkan." "Bangun Rumah"
         return
     }
     $m | Add-Member -MemberType NoteProperty -Name Hebel -Value (([double]$m.Hebel) - $t.Hebel) -Force
@@ -5584,14 +5666,10 @@ function Update-BuildUI {
 
     foreach ($pair in @(@($btnBuildT21, 21), @($btnBuildT45, 45), @($btnBuildT90, 90), @($btnBuildT120, 120))) {
         $t = Get-TypeNeeds ("Type {0}" -f $pair[1])
-        $ok = ($free -ge $t.Min)
-        if (([double]$m.Hebel) -lt $t.Hebel) { $ok = $false }
-        if (([double]$m.Semen) -lt $t.Semen) { $ok = $false }
-        if (([double]$m.Pasir) -lt $t.Pasir) { $ok = $false }
         # Perkiraan jumlah yg bisa dibangun dari stok bahan, mis. "Bangun Type 21 = 2"
         $maxBuild = Get-MaxBuildable $t
         $pair[0].Text = ("Bangun Type {0} = {1}" -f $pair[1], $maxBuild)
-        $pair[0].Enabled = $ok
+        $pair[0].Enabled = $true
     }
 
     if ($houses.Count -eq 0) { $lblBuildStatus.Text = "Status: Belum ada bangunan." }
