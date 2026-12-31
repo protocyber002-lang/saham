@@ -30,6 +30,75 @@ function Get-ClickerBatchGain {
     return $AutoRate * $Seconds * $Multiplier
 }
 
+function Get-ClickerStockBuffSnapshot {
+    param($Flags, [DateTime]$NowUtc = [DateTime]::UtcNow)
+
+    $untilUtc = [DateTime]::MinValue
+    $multiplier = 1.0
+    if ($null -ne $Flags) {
+        $untilValue = $null
+        $multiplierValue = $null
+        if ($Flags -is [System.Collections.IDictionary]) {
+            $untilValue = $Flags['StockBuffUntil']
+            $multiplierValue = $Flags['StockBuffMult']
+        } else {
+            $untilProperty = $Flags.PSObject.Properties['StockBuffUntil']
+            $multiplierProperty = $Flags.PSObject.Properties['StockBuffMult']
+            if ($null -ne $untilProperty) { $untilValue = $untilProperty.Value }
+            if ($null -ne $multiplierProperty) { $multiplierValue = $multiplierProperty.Value }
+        }
+        if ($null -ne $untilValue) {
+            try {
+                $until = [DateTime]::Parse([string]$untilValue, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind)
+                if ($NowUtc -lt $until) {
+                    $untilUtc = $until
+                    if ($null -ne $multiplierValue) { $multiplier = [double]$multiplierValue }
+                }
+            } catch { }
+        }
+    }
+    return [PSCustomObject]@{ BuffUntilUtc = $untilUtc; BuffMultiplier = $multiplier }
+}
+
+function Get-ClickerIntervalGain {
+    param(
+        [double]$AutoRate,
+        [DateTime]$StartUtc,
+        [DateTime]$EndUtc,
+        [DateTime]$BuffUntilUtc = [DateTime]::MinValue,
+        [double]$BuffMultiplier = 1.0
+    )
+
+    $seconds = ($EndUtc - $StartUtc).TotalSeconds
+    if ($AutoRate -le 0 -or $seconds -le 0) { return 0.0 }
+    $buffSeconds = 0.0
+    if ($BuffUntilUtc -gt $StartUtc) {
+        $buffEnd = $EndUtc
+        if ($BuffUntilUtc -lt $buffEnd) { $buffEnd = $BuffUntilUtc }
+        if ($buffEnd -gt $StartUtc) { $buffSeconds = ($buffEnd - $StartUtc).TotalSeconds }
+    }
+    $normalSeconds = $seconds - $buffSeconds
+    return $AutoRate * ($normalSeconds + ($buffSeconds * $BuffMultiplier))
+}
+
+function Get-ClickerIncomeSnapshot {
+    param($GameState, [DateTime]$NowUtc = [DateTime]::UtcNow)
+
+    $rate = 0.0
+    $flags = $null
+    if ($null -ne $GameState) {
+        try { $rate = [double]$GameState.Sectors.Clicker.AutoRate } catch { }
+        try { $flags = $GameState.Flags } catch { }
+    }
+    $buff = Get-ClickerStockBuffSnapshot -Flags $flags -NowUtc $NowUtc
+    return [PSCustomObject]@{
+        AutoRate = $rate
+        BuffUntilUtc = $buff.BuffUntilUtc
+        BuffMultiplier = $buff.BuffMultiplier
+        TimestampUtc = $NowUtc
+    }
+}
+
 function Get-ClickerConfigDiagnostic {
     param([double]$Base = 10.0, [double]$Multiplier = 1.15, [double]$PerLevel = 0.2)
 
