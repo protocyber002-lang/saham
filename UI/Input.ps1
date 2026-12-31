@@ -5,7 +5,7 @@ $Global:StockInputBuffer = ""
 
 function Get-AutoClickerCost {
     $lvl = [int]$Global:GameState.Sectors.Clicker.Level
-    return $Global:Config.ClickerUpgradeBase * [Math]::Pow($Global:Config.ClickerUpgradeMul, $lvl - 1)
+    return Get-ClickerUpgradeCost -Level $lvl -Base $Global:Config.ClickerUpgradeBase -Multiplier $Global:Config.ClickerUpgradeMul
 }
 
 function Grant-BuyBuff($qty) {
@@ -284,7 +284,7 @@ $clickerHooks = @{
                 if ($Global:GameState.Player.Money -ge $cost) {
                     $Global:GameState.Player.Money -= $cost
                     $Global:GameState.Sectors.Clicker.Level += 1
-                    $Global:GameState.Sectors.Clicker.AutoRate = [double]$Global:GameState.Sectors.Clicker.Level * $Global:Config.ClickerAutoPerLvl
+                    $Global:GameState.Sectors.Clicker.AutoRate = Get-ClickerAutoRate -Level $Global:GameState.Sectors.Clicker.Level -PerLevel $Global:Config.ClickerAutoPerLvl
                     $Global:GameState.Flags['LastClickMsg'] = "Upgrade Clicker! Lvl $($Global:GameState.Sectors.Clicker.Level)"
                 } else {
                     $Global:GameState.Flags['LastClickMsg'] = ("Uang tidak cukup! Butuh Rp {0:N2}" -f $cost)

@@ -59,6 +59,7 @@ $GroupDefs = @(
     @{ Nama = "Clicker"; Baris = @(
         @{ K = 'ClickerUpgradeBase'; D = 'Biaya dasar upgrade clicker (Rp)' }
         @{ K = 'ClickerUpgradeMul'; D = 'Pengali biaya upgrade (1.15 = +15%)' }
+        @{ K = 'ClickerAutoPerLvl'; D = 'Auto income per level (per detik)' }
     ) }
     @{ Nama = "Bangunan"; Baris = @(
         @{ K = 'BuildSellMarkupPct'; D = 'Markup harga jual rumah (%)' }

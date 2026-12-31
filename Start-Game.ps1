@@ -37,6 +37,7 @@ public class SleepPreventer {
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $root 'Core\Compat.ps1')
 . (Join-Path $root 'Core\Config.ps1')
+. (Join-Path $root 'Modules\Clicker.ps1')
 . (Join-Path $root 'Core\Capability.ps1')
 . (Join-Path $root 'Core\Engine.ps1')
 . (Join-Path $root 'Core\SaveSystem.ps1')

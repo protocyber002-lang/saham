@@ -54,6 +54,7 @@ $ColorGrid     = [System.Drawing.Color]::FromArgb(45, 45, 55)
 # --- VARIABEL GLOBAL ---
 $Global:RootPath = Split-Path -Parent $PSScriptRoot
 . (Join-Path $Global:RootPath "Modules\Storage.ps1")
+. (Join-Path $Global:RootPath "Modules\Clicker.ps1")
 . (Join-Path $Global:RootPath "Modules\HouseMarket.ps1")
 . (Join-Path $Global:RootPath "Modules\StockEconomy.ps1")
 . (Join-Path $Global:RootPath "Modules\Mining.ps1")
@@ -189,6 +190,7 @@ function Load-GameData {
 
 function Save-GameData {
     if ($null -ne $Global:GameState -and $Global:ProfilePath -ne "") {
+        if (Get-Command Flush-ClickerPendingGain -ErrorAction SilentlyContinue) { Flush-ClickerPendingGain }
         if (Get-Command Flush-LedgerBuffers -ErrorAction SilentlyContinue) {
             try { Flush-LedgerBuffers } catch { }
         }
@@ -539,7 +541,7 @@ $Global:FinansialHidden = $false
 $Global:FinansialPidPath = Join-Path $Global:RootPath "Data\finansial.pid"
 
 function Load-StocksData {
-    if ($null -ne $Global:StocksCache -and ([DateTime]::Now - $Global:StocksCacheTime).TotalMilliseconds -lt 900) { return $Global:StocksCache }
+    if ($null -ne $Global:StocksCache -and ([DateTime]::Now - $Global:StocksCacheTime).TotalMilliseconds -lt 5000) { return $Global:StocksCache }
     $parsed = Read-JsonSafe $Global:StocksPath $null
     if ($null -ne $parsed) {
         $Global:StocksCache = $parsed
@@ -856,11 +858,11 @@ $tabMain.Controls.Add($btnClick)
 $btnUpgrade = Create-ActionButton "Upgrade Clicker" 400 190 200 50 $ColorSuccess
 $btnUpgrade.Add_Click({
     $lvl = [int]$Global:GameState.Sectors.Clicker.Level
-    $cost = (Get-Cfg 'ClickerUpgradeBase' 10.0) * [Math]::Pow((Get-Cfg 'ClickerUpgradeMul' 1.15), [Math]::Max(0, $lvl - 1))
+    $cost = Get-ClickerUpgradeCost -Level $lvl -Base (Get-Cfg 'ClickerUpgradeBase' 10.0) -Multiplier (Get-Cfg 'ClickerUpgradeMul' 1.15)
     if ($Global:GameState.Player.Money -ge $cost) {
         Add-PlayerMoney (-$cost) "UpgradeClicker" ("clicker ke level " + ($lvl + 1))
         $Global:GameState.Sectors.Clicker.Level += 1
-        $Global:GameState.Sectors.Clicker.AutoRate = [double]$Global:GameState.Sectors.Clicker.Level * 0.2
+        $Global:GameState.Sectors.Clicker.AutoRate = Get-ClickerAutoRate -Level $Global:GameState.Sectors.Clicker.Level -PerLevel (Get-Cfg 'ClickerAutoPerLvl' 0.2)
         Update-AllUI
     } else {
         [System.Windows.Forms.MessageBox]::Show("Uang tidak cukup! Butuh Rp " + ("{0:N2}" -f $cost))
@@ -872,7 +874,7 @@ $tabMain.Controls.Add($btnUpgrade)
 function Update-ClickerUI {
     if ($null -eq $Global:GameState) { return }
     $lvl = [int]$Global:GameState.Sectors.Clicker.Level
-    $cost = (Get-Cfg 'ClickerUpgradeBase' 10.0) * [Math]::Pow((Get-Cfg 'ClickerUpgradeMul' 1.15), [Math]::Max(0, $lvl - 1))
+    $cost = Get-ClickerUpgradeCost -Level $lvl -Base (Get-Cfg 'ClickerUpgradeBase' 10.0) -Multiplier (Get-Cfg 'ClickerUpgradeMul' 1.15)
     $btnUpgrade.Text = "Upgrade Clicker`n(Rp {0:N0})" -f $cost
     $btnUpgrade.Enabled = ([double]$Global:GameState.Player.Money -ge $cost)
 }
@@ -7558,19 +7560,24 @@ $btnSellAll.Add_Click({ Do-SellGlobal })
 $dgvStocks.Add_SelectionChanged({ Update-Chart })
 
 # --- TIMER ---
+$script:ClickerPendingGain = 0.0
+$script:ClickerPendingSeconds = 0.0
+function Flush-ClickerPendingGain {
+    if ($null -eq $Global:GameState) { return }
+    $pendingGain = [double]$script:ClickerPendingGain
+    $script:ClickerPendingGain = 0.0
+    $script:ClickerPendingSeconds = 0.0
+    if ($pendingGain -ne 0) {
+        $Global:GameState.Player.Money += $pendingGain
+        try { Add-LedgerBuffered "AutoKlik" $pendingGain "agregat per menit" } catch { }
+    }
+}
 $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = 1000
 $timer.Add_Tick({
     if ($null -ne $Global:GameState) {
         $swTick = [System.Diagnostics.Stopwatch]::StartNew()
         $swStage = [System.Diagnostics.Stopwatch]::StartNew()
-        Process-WebQueue
-        try { Invoke-MiningAutomationTick } catch { }
-        Process-HousePayout
-        Process-HouseBuyer
-        Process-DividendPayout
-        if ($swStage.Elapsed.TotalMilliseconds -gt 200) { Log-Perf "TICK/WebQueuePayout" $swStage.Elapsed.TotalMilliseconds }
-        $swStage.Restart()
         $rate = [double]$Global:GameState.Sectors.Clicker.AutoRate
         $buff = 1.0
         
@@ -7578,9 +7585,19 @@ $timer.Add_Tick({
             try { $until = [DateTime]::Parse($Global:GameState.Flags.StockBuffUntil, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind); if ([DateTime]::UtcNow -lt $until) { $buff = [double]$Global:GameState.Flags.StockBuffMult } } catch {}
         }
         
-        $autoGain = $rate * $buff
-        $Global:GameState.Player.Money += $autoGain
-        Add-LedgerBuffered "AutoKlik" $autoGain "agregat per menit"
+        $script:ClickerPendingGain += Get-ClickerBatchGain -AutoRate $rate -Seconds 1.0 -Multiplier $buff
+        $script:ClickerPendingSeconds += 1.0
+        $doSlowTick = ($script:ClickerPendingSeconds -ge 5.0)
+        if ($doSlowTick) { Flush-ClickerPendingGain }
+        if ($doSlowTick) {
+            Process-WebQueue
+            try { Invoke-MiningAutomationTick } catch { }
+            Process-HousePayout
+            Process-HouseBuyer
+            Process-DividendPayout
+            if ($swStage.Elapsed.TotalMilliseconds -gt 200) { Log-Perf "TICK/WebQueuePayout" $swStage.Elapsed.TotalMilliseconds }
+        }
+        $swStage.Restart()
         $Global:GameState.Player.PlaytimeSec += 1
         Advance-Houses
         Advance-Rentals 1.0
@@ -7670,6 +7687,7 @@ $form.Add_FormClosing({
     # Flush buffer ledger SEBELUM save terakhir & proses keluar. Tanpa ini, arus uang
     # <=60 detik terakhir (Klik/AutoKlik/SewaRumah) masuk file save tapi hilang dari
     # ledger -> drift positif permanen setiap game ditutup (terdeteksi audit Opsi C).
+    Flush-ClickerPendingGain
     try { Flush-LedgerBuffers } catch { }
     Save-GameData
     Unlock-GuiProfile
