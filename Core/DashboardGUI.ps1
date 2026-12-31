@@ -54,6 +54,7 @@ $ColorGrid     = [System.Drawing.Color]::FromArgb(45, 45, 55)
 # --- VARIABEL GLOBAL ---
 $Global:RootPath = Split-Path -Parent $PSScriptRoot
 . (Join-Path $Global:RootPath "Modules\Storage.ps1")
+. (Join-Path $Global:RootPath "Modules\UiJsonQueue.ps1")
 . (Join-Path $Global:RootPath "Modules\Clicker.ps1")
 . (Join-Path $Global:RootPath "Modules\HouseMarket.ps1")
 . (Join-Path $Global:RootPath "Modules\StockEconomy.ps1")
@@ -189,6 +190,13 @@ function Load-GameData {
 }
 
 function Save-GameData {
+    param([switch]$SkipSchedule, [switch]$Blocking)
+
+    if (-not $SkipSchedule -and $null -ne $Global:GameState -and $Global:ProfilePath -ne "" -and (Get-Command Invoke-UiJsonOperation -ErrorAction SilentlyContinue)) {
+        $scheduleResult = Invoke-UiJsonOperation -Key 'Dashboard-SaveGame' -LockPaths @("$Global:ProfilePath.lock") -Operation { Save-GameData -SkipSchedule } -Blocking:$Blocking -RetryOnFalse
+        if ($scheduleResult.Status -eq 'Completed') { return [bool]$scheduleResult.Result }
+        return $false
+    }
     if ($null -ne $Global:GameState -and $Global:ProfilePath -ne "") {
         if (Get-Command Flush-ClickerPendingGain -ErrorAction SilentlyContinue) { Flush-ClickerPendingGain }
         if (Get-Command Flush-LedgerBuffers -ErrorAction SilentlyContinue) {
@@ -1140,7 +1148,6 @@ function Show-StockMenuLoading([scriptblock]$work) {
         [System.Windows.Forms.Cursor]::Current = [System.Windows.Forms.Cursors]::WaitCursor
         try { $form.Cursor = [System.Windows.Forms.Cursors]::WaitCursor } catch { }
         if ($null -ne $work) { & $work }
-        Start-Sleep -Milliseconds 250
     } catch { }
     try { [System.Windows.Forms.Cursor]::Current = [System.Windows.Forms.Cursors]::Default } catch { }
     try { $form.Cursor = [System.Windows.Forms.Cursors]::Default } catch { }
@@ -4905,6 +4912,12 @@ function Get-FacilityDefs {
 $Global:HousePayoutAppliedIds = @()
 
 function Process-HousePayout {
+    param([switch]$SkipSchedule)
+
+    if (-not $SkipSchedule -and (Get-Command Invoke-UiJsonOperation -ErrorAction SilentlyContinue)) {
+        $scheduleResult = Invoke-UiJsonOperation -Key 'Dashboard-HousePayout' -LockPaths @("$Global:HouseMarketPath.lock") -Operation { Process-HousePayout -SkipSchedule }
+        return $scheduleResult
+    }
     if ($Global:ActiveProfileName -eq "" -or $null -eq $Global:GameState) { return }
     try {
         $list = @(Get-HouseMarketME)
@@ -4957,6 +4970,12 @@ function Process-HousePayout {
 }
 
 function Process-HouseBuyer {
+    param([switch]$SkipSchedule)
+
+    if (-not $SkipSchedule -and (Get-Command Invoke-UiJsonOperation -ErrorAction SilentlyContinue)) {
+        $scheduleResult = Invoke-UiJsonOperation -Key 'Dashboard-HouseBuyer' -LockPaths @("$Global:HouseMarketPath.lock") -Operation { Process-HouseBuyer -SkipSchedule }
+        return $scheduleResult
+    }
     if ($Global:ActiveProfileName -eq "" -or $null -eq $Global:GameState) { return }
     try {
         foreach ($e in @(Get-HouseMarketME)) {
@@ -7155,6 +7174,9 @@ function Write-QueueSafe($orders, [switch]$LockHeld) {
 }
 
 function Enter-QueueLock {
+    if ($null -ne (Get-UiJsonLockContext -Path $Global:QueueLockPath)) {
+        return [PSCustomObject]@{ Reentrant = $true }
+    }
     for ($i = 0; $i -lt 60; $i++) {
         try { return [System.IO.File]::Open($Global:QueueLockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None) }
         catch { Start-Sleep -Milliseconds 50 }
@@ -7163,6 +7185,12 @@ function Enter-QueueLock {
 }
 
 function Process-WebQueue {
+    param([switch]$SkipSchedule)
+
+    if (-not $SkipSchedule -and (Get-Command Invoke-UiJsonOperation -ErrorAction SilentlyContinue)) {
+        $scheduleResult = Invoke-UiJsonOperation -Key 'Dashboard-WebQueue' -LockPaths @($Global:QueueLockPath, "$Global:ReceiptsPath.lock", "$Global:TradesPath.lock", "$Global:DivPoolPath.lock") -Operation { Process-WebQueue -SkipSchedule }
+        return $scheduleResult
+    }
     if ($Global:ActiveProfileName -eq "" -or $null -eq $Global:GameState) { return }
     $toExecute = @()
     $swWq = [System.Diagnostics.Stopwatch]::StartNew()
@@ -7224,15 +7252,17 @@ function Process-WebQueue {
         }
 
         if ($executeIds.Count -gt 0 -or $Global:ProcessedOrderIds.Count -gt 0) {
-            $remaining = @($orders | Where-Object { $executeIds -notcontains (Get-OrderId $_) -and -not ($Global:ProcessedOrderIds -contains (Get-OrderId $_)) })
-            Write-QueueSafe $remaining -LockHeld | Out-Null
-            if ($remaining.Count -eq 0 -and $Global:ProcessedOrderIds.Count -gt 0) {
-                $Global:ProcessedOrderIds.Clear()
-                $Global:QueueSeenIds.Clear()
-            }
+            $remaining = @($orders | Where-Object { -not ($Global:ProcessedOrderIds -contains (Get-OrderId $_)) })
+            $queueWritten = Write-QueueSafe $remaining -LockHeld
+            if (-not $queueWritten) { return }
+            $remainingIds = @($remaining | ForEach-Object { Get-OrderId $_ })
+            $processedToKeep = @($Global:ProcessedOrderIds | Where-Object { $remainingIds -contains $_ })
+            $Global:ProcessedOrderIds.Clear()
+            foreach ($processedId in $processedToKeep) { $Global:ProcessedOrderIds.Add($processedId) }
+            if ($remaining.Count -eq 0) { $Global:QueueSeenIds.Clear() }
         }
     } catch { Write-Host ("[WEB BELI][ERROR] Process-WebQueue: " + $_.Exception.Message) -ForegroundColor Red }
-    finally { if ($lockFs) { try { $lockFs.Close() } catch {} } }
+    finally { if ($lockFs -is [System.IO.FileStream]) { try { $lockFs.Close() } catch {} } }
 
     foreach ($x in $toExecute) {
         $o = $x.o
@@ -7258,15 +7288,27 @@ function Process-WebQueue {
             Write-Host ("[WEB BELI] Profil '{0}' membeli {1} lembar {2} (order {3})" -f $Global:ActiveProfileName, $x.qty, $o.Ticker, $oid.Substring(0, 8)) -ForegroundColor Green
         } else {
             Add-Receipt $oid "Held" "GUI menunda eksekusi (harga/uang berubah) - order tetap ditahan"
-            Write-Host ("[WEB BELI][WARN] Eksekusi tertunda utk {0} x{1} - order dikembalikan ke antrian" -f $o.Ticker, $x.qty) -ForegroundColor Yellow
-            $lockFs2 = Enter-QueueLock
+            Write-Host ("[WEB BELI][WARN] Eksekusi tertunda utk {0} x{1} - order tetap di antrian" -f $o.Ticker, $x.qty) -ForegroundColor Yellow
+        }
+    }
+
+    if ($Global:ProcessedOrderIds.Count -gt 0) {
+        $lockFs3 = Enter-QueueLock
+        if ($null -ne $lockFs3) {
             try {
-                $q = Read-JsonSafe $Global:QueuePath @()
-                if ($null -eq $q) { $q = @() }
-                $q = @($q)
-                $q += $o
-                Write-JsonSafe $Global:QueuePath @($q) 5 -LockHeld | Out-Null
-            } catch { Write-Host ("[WEB BELI][ERROR] Gagal mengembalikan order ke antrian: " + $_.Exception.Message) -ForegroundColor Red } finally { if ($lockFs2) { try { $lockFs2.Close() } catch {} } }
+                $q = Read-JsonSafe $Global:QueuePath $null
+                if ($null -ne $q) {
+                    $q = @($q)
+                    $remaining = @($q | Where-Object { -not ($Global:ProcessedOrderIds -contains (Get-OrderId $_)) })
+                    if (Write-QueueSafe $remaining -LockHeld) {
+                        $remainingIds = @($remaining | ForEach-Object { Get-OrderId $_ })
+                        $processedToKeep = @($Global:ProcessedOrderIds | Where-Object { $remainingIds -contains $_ })
+                        $Global:ProcessedOrderIds.Clear()
+                        foreach ($processedId in $processedToKeep) { $Global:ProcessedOrderIds.Add($processedId) }
+                        if ($remaining.Count -eq 0) { $Global:QueueSeenIds.Clear() }
+                    }
+                }
+            } catch { Write-Host ("[WEB BELI][ERROR] Gagal membersihkan antrian: " + $_.Exception.Message) -ForegroundColor Red } finally { if ($lockFs3 -is [System.IO.FileStream]) { try { $lockFs3.Close() } catch {} } }
         }
     }
 }
@@ -7485,6 +7527,12 @@ function Start-IpoDialog {
 }
 
 function Process-DividendPayout {
+    param([switch]$SkipSchedule)
+
+    if (-not $SkipSchedule -and (Get-Command Invoke-UiJsonOperation -ErrorAction SilentlyContinue)) {
+        $scheduleResult = Invoke-UiJsonOperation -Key 'Dashboard-DividendPayout' -LockPaths @("$Global:DivPayoutsPath.lock") -Operation { Process-DividendPayout -SkipSchedule }
+        return $scheduleResult
+    }
     if ($Global:ActiveProfileName -eq "" -or $null -eq $Global:GameState) { return }
     try {
         $ok = Invoke-WithFileLock -Path "$Global:DivPayoutsPath.lock" -TimeoutMs 2000 -ScriptBlock {
@@ -7576,6 +7624,7 @@ $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = 1000
 $timer.Add_Tick({
     if ($null -ne $Global:GameState) {
+        Process-UiJsonQueue
         $swTick = [System.Diagnostics.Stopwatch]::StartNew()
         $swStage = [System.Diagnostics.Stopwatch]::StartNew()
         $rate = [double]$Global:GameState.Sectors.Clicker.AutoRate
@@ -7667,8 +7716,6 @@ $timer.Add_Tick({
 })
 
 Ensure-MarketEngine
-$waitLoops = 0
-while (-not (Test-MarketEngineAlive) -and $waitLoops -lt 50) { Start-Sleep -Milliseconds 100; $waitLoops++ }
 Initialize-Table
 Update-AllUI
 Update-Chart
@@ -7687,9 +7734,10 @@ $form.Add_FormClosing({
     # Flush buffer ledger SEBELUM save terakhir & proses keluar. Tanpa ini, arus uang
     # <=60 detik terakhir (Klik/AutoKlik/SewaRumah) masuk file save tapi hilang dari
     # ledger -> drift positif permanen setiap game ditutup (terdeteksi audit Opsi C).
+    Clear-UiJsonQueue
     Flush-ClickerPendingGain
     try { Flush-LedgerBuffers } catch { }
-    Save-GameData
+    Save-GameData -Blocking
     Unlock-GuiProfile
     Stop-HistoryRefreshWorker
     $timer.Stop()
