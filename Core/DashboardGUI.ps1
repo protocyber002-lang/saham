@@ -198,6 +198,9 @@ function Save-GameData {
         return $false
     }
     if ($null -ne $Global:GameState -and $Global:ProfilePath -ne "") {
+        if (Get-Command Sync-ClickerTabIncome -ErrorAction SilentlyContinue) {
+            Sync-ClickerTabIncome -NowUtc ([DateTime]::UtcNow) -IsMainTabSelected (Test-DashboardMainTabSelected)
+        }
         if (Get-Command Flush-ClickerPendingGain -ErrorAction SilentlyContinue) { Flush-ClickerPendingGain }
         if (Get-Command Flush-LedgerBuffers -ErrorAction SilentlyContinue) {
             try { Flush-LedgerBuffers } catch { }
@@ -865,12 +868,18 @@ $tabMain.Controls.Add($btnClick)
 
 $btnUpgrade = Create-ActionButton "Upgrade Clicker" 400 190 200 50 $ColorSuccess
 $btnUpgrade.Add_Click({
+    if (Get-Command Sync-ClickerTabIncome -ErrorAction SilentlyContinue) {
+        Sync-ClickerTabIncome -NowUtc ([DateTime]::UtcNow) -IsMainTabSelected (Test-DashboardMainTabSelected)
+    }
     $lvl = [int]$Global:GameState.Sectors.Clicker.Level
     $cost = Get-ClickerUpgradeCost -Level $lvl -Base (Get-Cfg 'ClickerUpgradeBase' 10.0) -Multiplier (Get-Cfg 'ClickerUpgradeMul' 1.15)
     if ($Global:GameState.Player.Money -ge $cost) {
         Add-PlayerMoney (-$cost) "UpgradeClicker" ("clicker ke level " + ($lvl + 1))
         $Global:GameState.Sectors.Clicker.Level += 1
         $Global:GameState.Sectors.Clicker.AutoRate = Get-ClickerAutoRate -Level $Global:GameState.Sectors.Clicker.Level -PerLevel (Get-Cfg 'ClickerAutoPerLvl' 0.2)
+        if (Get-Command Sync-ClickerTabIncome -ErrorAction SilentlyContinue) {
+            Sync-ClickerTabIncome -NowUtc ([DateTime]::UtcNow) -IsMainTabSelected (Test-DashboardMainTabSelected)
+        }
         Update-AllUI
     } else {
         [System.Windows.Forms.MessageBox]::Show("Uang tidak cukup! Butuh Rp " + ("{0:N2}" -f $cost))
@@ -4634,9 +4643,14 @@ function Submit-MathAnswer([int]$val) {
             $lvl = [int]$Global:GameState.Sectors.Clicker.Level
             $reward = $Global:Config.MathWorkRewardBase * $lvl
             Add-PlayerMoney $reward "KerjaMatematika" $lblMathSoal.Text
-            
+            if (Get-Command Sync-ClickerTabIncome -ErrorAction SilentlyContinue) {
+                Sync-ClickerTabIncome -NowUtc ([DateTime]::UtcNow) -IsMainTabSelected (Test-DashboardMainTabSelected)
+            }
             $Global:GameState.Flags | Add-Member -MemberType NoteProperty -Name "StockBuffUntil" -Value ([DateTime]::UtcNow.AddSeconds($Global:Config.MathWorkAutoSec).ToString('o')) -Force
             $Global:GameState.Flags | Add-Member -MemberType NoteProperty -Name "StockBuffMult" -Value $Global:Config.MathWorkAutoMult -Force
+            if (Get-Command Sync-ClickerTabIncome -ErrorAction SilentlyContinue) {
+                Sync-ClickerTabIncome -NowUtc ([DateTime]::UtcNow) -IsMainTabSelected (Test-DashboardMainTabSelected)
+            }
             Add-WorkStat 'MathCorrect' 1
             Add-WorkStat 'MathReward' $reward
 
@@ -7296,8 +7310,14 @@ function Do-Buy([int]$qty, [string]$tickerOverride = "") {
         }
         
         if ($buffSec -gt 0) {
+            if (Get-Command Sync-ClickerTabIncome -ErrorAction SilentlyContinue) {
+                Sync-ClickerTabIncome -NowUtc ([DateTime]::UtcNow) -IsMainTabSelected (Test-DashboardMainTabSelected)
+            }
             $Global:GameState.Flags | Add-Member -MemberType NoteProperty -Name "StockBuffUntil" -Value ([DateTime]::UtcNow.AddSeconds($buffSec).ToString('o')) -Force
             $Global:GameState.Flags | Add-Member -MemberType NoteProperty -Name "StockBuffMult" -Value $buffMult -Force
+            if (Get-Command Sync-ClickerTabIncome -ErrorAction SilentlyContinue) {
+                Sync-ClickerTabIncome -NowUtc ([DateTime]::UtcNow) -IsMainTabSelected (Test-DashboardMainTabSelected)
+            }
         }
         
         Update-AllUI
@@ -7793,25 +7813,145 @@ function Flush-ClickerPendingGain {
         try { Add-LedgerBuffered "AutoKlik" $pendingGain "agregat per menit" } catch { }
     }
 }
+function Test-DashboardMainTabSelected {
+    if ($null -eq $tabControl -or $null -eq $tabMain) { return $false }
+    return ($tabControl.SelectedTab -eq $tabMain)
+}
+
+function Add-ClickerPendingInterval {
+    param(
+        [DateTime]$StartUtc,
+        [DateTime]$EndUtc,
+        [PSCustomObject]$Snapshot
+    )
+
+    if ($null -eq $Snapshot) { return }
+    $seconds = ($EndUtc - $StartUtc).TotalSeconds
+    if ($seconds -le 0) { return }
+    $gain = Get-ClickerIntervalGain -AutoRate $Snapshot.AutoRate -StartUtc $StartUtc -EndUtc $EndUtc -BuffUntilUtc $Snapshot.BuffUntilUtc -BuffMultiplier $Snapshot.BuffMultiplier
+    $script:ClickerPendingGain = [double]$script:ClickerPendingGain + [double]$gain
+    $script:ClickerPendingSeconds = [double]$script:ClickerPendingSeconds + $seconds
+}
+
+function Add-ClickerAwayInterval {
+    param(
+        [DateTime]$StartUtc,
+        [DateTime]$EndUtc,
+        [PSCustomObject]$Snapshot
+    )
+
+    if ($null -eq $Snapshot) { return }
+    $seconds = ($EndUtc - $StartUtc).TotalSeconds
+    if ($seconds -le 0) { return }
+    $gain = Get-ClickerIntervalGain -AutoRate $Snapshot.AutoRate -StartUtc $StartUtc -EndUtc $EndUtc -BuffUntilUtc $Snapshot.BuffUntilUtc -BuffMultiplier $Snapshot.BuffMultiplier
+    $script:ClickerAwayBankedGain = [double]$script:ClickerAwayBankedGain + [double]$gain
+}
+
+function Sync-ClickerTabIncome {
+    param(
+        [DateTime]$NowUtc = [DateTime]::UtcNow,
+        [bool]$IsMainTabSelected,
+        [switch]$Finalize
+    )
+
+    if ($script:ClickerTabSyncBusy -or $script:ClickerIncomeClosed) { return }
+    if ($null -eq $Global:GameState) { return }
+    $script:ClickerTabSyncBusy = $true
+    try {
+        if (-not $script:ClickerIncomeInitialized) {
+            $initialSnapshot = Get-ClickerIncomeSnapshot -GameState $Global:GameState -NowUtc $NowUtc
+            if ($null -eq $script:ClickerPendingGain) { $script:ClickerPendingGain = 0.0 }
+            if ($null -eq $script:ClickerPendingSeconds) { $script:ClickerPendingSeconds = 0.0 }
+            $script:ClickerIncomeInitialized = $true
+            $script:ClickerMainTabActive = $IsMainTabSelected
+            $script:ClickerLastIncomeUtc = $NowUtc
+            $script:ClickerActiveSnapshot = $initialSnapshot
+            $script:ClickerAwayStartedUtc = $null
+            $script:ClickerAwaySnapshot = $null
+            $script:ClickerAwayBankedGain = 0.0
+            if (-not $IsMainTabSelected -and -not $Finalize) {
+                $script:ClickerAwayStartedUtc = $NowUtc
+                $script:ClickerAwaySnapshot = $initialSnapshot
+            }
+            if ($Finalize) {
+                Flush-ClickerPendingGain
+                $script:ClickerIncomeClosed = $true
+            }
+            return
+        }
+
+        if ($NowUtc -lt $script:ClickerLastIncomeUtc) { $NowUtc = $script:ClickerLastIncomeUtc }
+        if ($script:ClickerMainTabActive) {
+            Add-ClickerPendingInterval -StartUtc $script:ClickerLastIncomeUtc -EndUtc $NowUtc -Snapshot $script:ClickerActiveSnapshot
+            $script:ClickerLastIncomeUtc = $NowUtc
+            $currentSnapshot = Get-ClickerIncomeSnapshot -GameState $Global:GameState -NowUtc $NowUtc
+            if (-not $IsMainTabSelected) {
+                Flush-ClickerPendingGain
+                $script:ClickerMainTabActive = $false
+                $script:ClickerAwayBankedGain = 0.0
+                if (-not $Finalize) {
+                    $script:ClickerAwayStartedUtc = $NowUtc
+                    $script:ClickerAwaySnapshot = $currentSnapshot
+                } else {
+                    $script:ClickerAwayStartedUtc = $null
+                    $script:ClickerAwaySnapshot = $null
+                }
+            } else {
+                $script:ClickerActiveSnapshot = $currentSnapshot
+            }
+        } else {
+            if ($null -ne $script:ClickerAwayStartedUtc -and $null -ne $script:ClickerAwaySnapshot) {
+                Add-ClickerAwayInterval -StartUtc $script:ClickerAwayStartedUtc -EndUtc $NowUtc -Snapshot $script:ClickerAwaySnapshot
+                $script:ClickerAwayStartedUtc = $NowUtc
+                $script:ClickerAwaySnapshot = Get-ClickerIncomeSnapshot -GameState $Global:GameState -NowUtc $NowUtc
+                $script:ClickerLastIncomeUtc = $NowUtc
+            }
+            if ($IsMainTabSelected -or $Finalize) {
+                $script:ClickerPendingGain = [double]$script:ClickerPendingGain + [double]$script:ClickerAwayBankedGain
+                $script:ClickerAwayBankedGain = 0.0
+                $script:ClickerAwayStartedUtc = $null
+                $script:ClickerAwaySnapshot = $null
+                Flush-ClickerPendingGain
+                if ($IsMainTabSelected -and -not $Finalize) {
+                    $script:ClickerMainTabActive = $true
+                    $script:ClickerLastIncomeUtc = $NowUtc
+                    $script:ClickerActiveSnapshot = Get-ClickerIncomeSnapshot -GameState $Global:GameState -NowUtc $NowUtc
+                }
+            }
+        }
+        if ($Finalize) {
+            Flush-ClickerPendingGain
+            $script:ClickerIncomeClosed = $true
+        }
+    } finally {
+        $script:ClickerTabSyncBusy = $false
+    }
+}
+
+function Test-DashboardSlowTick {
+    param([DateTime]$NowUtc = [DateTime]::UtcNow)
+
+    if ($NowUtc -lt $script:DashboardLastTickUtc) { return $false }
+    $elapsed = ($NowUtc - $script:DashboardLastTickUtc).TotalSeconds
+    $script:DashboardLastTickUtc = $NowUtc
+    $script:DashboardSlowTickElapsed += $elapsed
+    $doSlowTick = ($script:DashboardSlowTickElapsed -ge 5.0)
+    if ($doSlowTick) { $script:DashboardSlowTickElapsed = 0.0 }
+    return $doSlowTick
+}
+
 $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = 1000
 $timer.Add_Tick({
     if ($null -ne $Global:GameState) {
+        $nowUtc = [DateTime]::UtcNow
+        $doSlowTick = Test-DashboardSlowTick -NowUtc $nowUtc
+        Sync-ClickerTabIncome -NowUtc $nowUtc -IsMainTabSelected (Test-DashboardMainTabSelected)
         Process-UiJsonQueue
         $swTick = [System.Diagnostics.Stopwatch]::StartNew()
         $swStage = [System.Diagnostics.Stopwatch]::StartNew()
-        $rate = [double]$Global:GameState.Sectors.Clicker.AutoRate
-        $buff = 1.0
-        
-        if ($null -ne $Global:GameState.Flags.PSObject.Properties['StockBuffUntil']) {
-            try { $until = [DateTime]::Parse($Global:GameState.Flags.StockBuffUntil, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind); if ([DateTime]::UtcNow -lt $until) { $buff = [double]$Global:GameState.Flags.StockBuffMult } } catch {}
-        }
-        
-        $script:ClickerPendingGain += Get-ClickerBatchGain -AutoRate $rate -Seconds 1.0 -Multiplier $buff
-        $script:ClickerPendingSeconds += 1.0
-        $doSlowTick = ($script:ClickerPendingSeconds -ge 5.0)
-        if ($doSlowTick) { Flush-ClickerPendingGain }
         if ($doSlowTick) {
+            Flush-ClickerPendingGain
             Process-WebQueue
             try { Invoke-MiningAutomationTick } catch { }
             Process-HousePayout
@@ -7900,10 +8040,29 @@ foreach ($f in (Get-FacilityDefs)) { [void]$cmbFacility.Items.Add($f.Name) }
 Update-MarketUI
 Update-WorkerUI
 Update-AnnounceUI
+$script:ClickerPendingGain = 0.0
+$script:ClickerPendingSeconds = 0.0
+$script:ClickerIncomeInitialized = $false
+$script:ClickerIncomeClosed = $false
+$script:ClickerTabSyncBusy = $false
+$script:ClickerMainTabActive = $false
+$script:ClickerLastIncomeUtc = [DateTime]::MinValue
+$script:ClickerActiveSnapshot = $null
+$script:ClickerAwayStartedUtc = $null
+$script:ClickerAwaySnapshot = $null
+$script:ClickerAwayBankedGain = 0.0
+$script:DashboardLastTickUtc = [DateTime]::UtcNow
+$script:DashboardSlowTickElapsed = 0.0
+Sync-ClickerTabIncome -NowUtc ([DateTime]::UtcNow) -IsMainTabSelected (Test-DashboardMainTabSelected)
+$tabControl.Add_SelectedIndexChanged({
+    Sync-ClickerTabIncome -NowUtc ([DateTime]::UtcNow) -IsMainTabSelected (Test-DashboardMainTabSelected)
+})
 $timer.Start()
 
 $form.Add_FormClosing({
     [SleepPreventer]::AllowSleep()
+    $timer.Stop()
+    Sync-ClickerTabIncome -NowUtc ([DateTime]::UtcNow) -IsMainTabSelected (Test-DashboardMainTabSelected) -Finalize
     # Flush buffer ledger SEBELUM save terakhir & proses keluar. Tanpa ini, arus uang
     # <=60 detik terakhir (Klik/AutoKlik/SewaRumah) masuk file save tapi hilang dari
     # ledger -> drift positif permanen setiap game ditutup (terdeteksi audit Opsi C).
