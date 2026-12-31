@@ -2,22 +2,36 @@
 # Pola: tulis atomik (.tmp + replace) + retry, baca dgn fallback .bak,
 # kunci file singkat utk read-modify-write antar-proses.
 
-function Write-JsonSafe {
-    param([string]$Path, $Object, [int]$Depth = 5, [switch]$LockHeld)
+function Get-UiJsonLockContext {
+    param([string]$Path)
 
+    if ($null -eq $Global:UiJsonLockContexts -or [string]::IsNullOrWhiteSpace($Path)) { return $null }
+    $fullPath = [System.IO.Path]::GetFullPath($Path)
+    if (-not $Global:UiJsonLockContexts.ContainsKey($fullPath)) { return $null }
+    $context = $Global:UiJsonLockContexts[$fullPath]
+    if ($null -eq $context -or [int]$context.ThreadId -ne [System.Threading.Thread]::CurrentThread.ManagedThreadId) { return $null }
+    return $context
+}
+
+function Write-JsonSafe {
+    param([string]$Path, $Object, [int]$Depth = 5, [switch]$LockHeld, [switch]$NonBlocking)
+
+    $skipWait = $NonBlocking -or ($null -ne (Get-UiJsonLockContext -Path "$Path.lock"))
     if (-not $LockHeld) {
         $jsonPath = $Path
         $jsonObject = $Object
         $jsonDepth = $Depth
         $writeLocked = {
-            Write-JsonSafe -Path $jsonPath -Object $jsonObject -Depth $jsonDepth -LockHeld
+            Write-JsonSafe -Path $jsonPath -Object $jsonObject -Depth $jsonDepth -LockHeld -NonBlocking:$skipWait
         }.GetNewClosure()
-        $result = Invoke-WithFileLock -Path "$Path.lock" -TimeoutMs 3000 -ScriptBlock $writeLocked
+        $result = Invoke-WithFileLock -Path "$Path.lock" -TimeoutMs 3000 -ScriptBlock $writeLocked -NonBlocking:$skipWait
         if ($null -eq $result) { return $false }
         return [bool]$result
     }
 
-    for ($i = 0; $i -lt 10; $i++) {
+    $attempts = 10
+    if ($skipWait) { $attempts = 1 }
+    for ($i = 0; $i -lt $attempts; $i++) {
         $tmp = $null
         try {
             $json = ConvertTo-Json -InputObject $Object -Depth $Depth -Compress
@@ -31,7 +45,7 @@ function Write-JsonSafe {
             }
             return $true
         } catch {
-            Start-Sleep -Milliseconds 100
+            if (-not $skipWait) { Start-Sleep -Milliseconds 100 }
         } finally {
             if ($null -ne $tmp -and (Test-Path -LiteralPath $tmp)) {
                 try { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue } catch { }
@@ -76,16 +90,17 @@ function Read-JsonSafe {
 }
 
 function Invoke-WithFileLock {
-    param([string]$Path, [scriptblock]$ScriptBlock, [int]$TimeoutMs = 2000)
+    param([string]$Path, [scriptblock]$ScriptBlock, [int]$TimeoutMs = 2000, [switch]$NonBlocking)
     $stream = $null
     $fullPath = [System.IO.Path]::GetFullPath($Path)
+    if ($null -ne (Get-UiJsonLockContext -Path $fullPath)) { return (& $ScriptBlock) }
     $deadline = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
     while ($true) {
         try {
             $stream = [System.IO.File]::Open($fullPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
             break
         } catch {
-            if ([DateTime]::UtcNow -ge $deadline) { return $null }
+            if ([DateTime]::UtcNow -ge $deadline -or $NonBlocking) { return $null }
             Start-Sleep -Milliseconds 50
         }
     }

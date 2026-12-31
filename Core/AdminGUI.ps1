@@ -187,25 +187,100 @@ function Save-AdminStocksRaw($arr) {
     return (Write-JsonSafe $AdminStocksPath $arr 6)
 }
 
-# Tulis permintaan saham ke antrian (diproses MarketEngine sebagai pemilik tunggal stocks.json)
-function Save-AdminStockRequest($req) {
-    for ($tryI = 0; $tryI -lt 5; $tryI++) {
-        $arr = @(Read-JsonSafe $AdminStockReqPath @())
-        if ($null -eq $arr) { $arr = @() }
-        $arr += $req
-        if (Write-JsonSafe $AdminStockReqPath $arr 4) { return $true }
-        Start-Sleep -Milliseconds 200
+$Global:AdminPendingStockRequests = New-Object System.Collections.Generic.List[object]
+$Global:AdminWaitTimers = New-Object System.Collections.Generic.List[object]
+
+function Test-AdminStockRequestExists {
+    param($Items, $Req)
+
+    foreach ($item in $Items) {
+        $action = Get-EntryField $item 'Action'
+        $ticker = Get-EntryField $item 'Ticker'
+        $requested = Get-EntryField $item 'RequestedAt'
+        if ($null -ne $action -and $null -ne $ticker -and $null -ne $requested -and
+            [string]$action -eq [string]$Req.Action -and
+            [string]$ticker -eq [string]$Req.Ticker -and
+            [string]$requested -eq [string]$Req.RequestedAt) { return $true }
     }
     return $false
 }
 
-# Tunggu MarketEngine memproses antrian: polling kondisi di stocks.json
-function Wait-AdminStockApplied([scriptblock]$check, [int]$maxTries = 20) {
-    for ($tryI = 0; $tryI -lt $maxTries; $tryI++) {
-        Start-Sleep -Milliseconds 500
-        foreach ($s in (Read-AdminStocksRaw)) { if (& $check $s) { return $true } }
+# Tulis permintaan saham ke antrian (diproses MarketEngine sebagai pemilik tunggal stocks.json)
+function Save-AdminStockRequest($req) {
+    $writeRequest = {
+        $arr = @(Read-JsonSafe $AdminStockReqPath @())
+        if ($null -eq $arr) { $arr = @() }
+        if (-not (Test-AdminStockRequestExists -Items $arr -Req $req)) { $arr += $req }
+        return (Write-JsonSafe $AdminStockReqPath $arr 4 -LockHeld -NonBlocking)
+    }.GetNewClosure()
+    try { $result = Invoke-WithFileLock -Path "$AdminStockReqPath.lock" -TimeoutMs 0 -NonBlocking -ScriptBlock $writeRequest } catch { $result = $null }
+    if ($null -ne $result -and [bool]$result) { return $true }
+    if (Test-AdminStockRequestExists -Items $Global:AdminPendingStockRequests -Req $req) { return $true }
+    if ($Global:AdminPendingStockRequests.Count -ge 50) { return $false }
+    $null = $Global:AdminPendingStockRequests.Add($req)
+    return $true
+}
+
+function Process-AdminStockRequestQueue([switch]$Blocking) {
+    if ($Global:AdminPendingStockRequests.Count -eq 0) { return }
+    $req = $Global:AdminPendingStockRequests[0]
+    $nonBlocking = -not $Blocking
+    $writeRequest = {
+        $arr = @(Read-JsonSafe $AdminStockReqPath @())
+        if ($null -eq $arr) { $arr = @() }
+        if (-not (Test-AdminStockRequestExists -Items $arr -Req $req)) { $arr += $req }
+        return (Write-JsonSafe $AdminStockReqPath $arr 4 -LockHeld -NonBlocking:$nonBlocking)
+    }.GetNewClosure()
+    try { $result = Invoke-WithFileLock -Path "$AdminStockReqPath.lock" -TimeoutMs 3000 -NonBlocking:$nonBlocking -ScriptBlock $writeRequest } catch { $result = $null }
+    if ($null -ne $result -and [bool]$result) { $null = $Global:AdminPendingStockRequests.RemoveAt(0) }
+}
+
+function Start-AdminWaitTimer {
+    param([scriptblock]$Check, [scriptblock]$Callback, [int]$MaxTries = 20, [switch]$Gone, [string]$Ticker)
+
+    $state = [PSCustomObject]@{
+        Try = 0
+        Timer = $null
+        Check = $Check
+        Callback = $Callback
+        MaxTries = $MaxTries
+        Gone = [bool]$Gone
+        Ticker = $Ticker
     }
-    return $false
+    $timer = New-Object System.Windows.Forms.Timer
+    $state.Timer = $timer
+    $timer.Interval = 500
+    $timer.Add_Tick({
+        $state.Try++
+        $done = $false
+        $result = $false
+        try {
+            if ($state.Gone) {
+                $found = $false
+                foreach ($s in (Read-AdminStocksRaw)) {
+                    if ([string]$s.Ticker -eq $state.Ticker) { $found = $true; break }
+                }
+                if (-not $found) { $done = $true; $result = $true }
+            } else {
+                foreach ($s in (Read-AdminStocksRaw)) {
+                    if (& $state.Check $s) { $done = $true; $result = $true; break }
+                }
+            }
+        } catch { }
+        if ($done -or $state.Try -ge $state.MaxTries) {
+            $state.Timer.Stop()
+            $null = $Global:AdminWaitTimers.Remove($state.Timer)
+            $state.Timer.Dispose()
+            & $state.Callback $result
+        }
+    }.GetNewClosure())
+    $null = $Global:AdminWaitTimers.Add($timer)
+    $timer.Start()
+}
+
+function Wait-AdminStockApplied {
+    param([scriptblock]$Check, [scriptblock]$Callback, [int]$MaxTries = 20)
+    Start-AdminWaitTimer -Check $Check -Callback $Callback -MaxTries $MaxTries
 }
 
 function Get-AdminStocks {
@@ -840,15 +915,17 @@ $btnAddStock.Add_Click({
         [void][System.Windows.Forms.MessageBox]::Show("Gagal menulis stock_requests.json (file mungkin terkunci; coba lagi).")
         return
     }
-    $applied = Wait-AdminStockApplied { param($s) $s.Ticker -eq $ticker }
-    if ($applied) {
-        $txtNewTicker.Text = ""; $txtNewName.Text = ""; $Global:NewNameTouched = $false; $txtNewPrice.Text = "2000"
-        Update-StockTabUI
-        [void][System.Windows.Forms.MessageBox]::Show("Saham $ticker ditambahkan & aktif. Pengumuman tampil di Dashboard Utama tiap profil.")
-    } else {
-        Update-StockTabUI
-        [void][System.Windows.Forms.MessageBox]::Show("Permintaan tercatat, menunggu MarketEngine memproses (pastikan MarketEngine berjalan). Buka lagi tab ini untuk cek.")
-    }
+    Wait-AdminStockApplied -Check { param($s) $s.Ticker -eq $ticker }.GetNewClosure() -Callback {
+        param($applied)
+        if ($applied) {
+            $txtNewTicker.Text = ""; $txtNewName.Text = ""; $Global:NewNameTouched = $false; $txtNewPrice.Text = "2000"
+            Update-StockTabUI
+            [void][System.Windows.Forms.MessageBox]::Show("Saham $ticker ditambahkan & aktif. Pengumuman tampil di Dashboard Utama tiap profil.")
+        } else {
+            Update-StockTabUI
+            [void][System.Windows.Forms.MessageBox]::Show("Permintaan tercatat, menunggu MarketEngine memproses (pastikan MarketEngine berjalan). Buka lagi tab ini untuk cek.")
+        }
+    }.GetNewClosure()
 })
 
 $btnRenameStock.Add_Click({
@@ -869,25 +946,21 @@ $btnRenameStock.Add_Click({
         [void][System.Windows.Forms.MessageBox]::Show("Gagal menulis stock_requests.json (file mungkin terkunci; coba lagi).")
         return
     }
-    $applied = Wait-AdminStockApplied { param($s) ($s.Ticker -eq $ticker -and $s.Name -eq $newName) }
-    if ($applied) {
-        Update-StockTabUI
-        [void][System.Windows.Forms.MessageBox]::Show("Nama saham $ticker diperbarui. Pengumuman tampil di Dashboard Utama tiap profil.")
-    } else {
-        Update-StockTabUI
-        [void][System.Windows.Forms.MessageBox]::Show("Permintaan tercatat, menunggu MarketEngine memproses (pastikan MarketEngine berjalan). Buka lagi tab ini untuk cek.")
-    }
+    Wait-AdminStockApplied -Check { param($s) ($s.Ticker -eq $ticker -and $s.Name -eq $newName) }.GetNewClosure() -Callback {
+        param($applied)
+        if ($applied) {
+            Update-StockTabUI
+            [void][System.Windows.Forms.MessageBox]::Show("Nama saham $ticker diperbarui. Pengumuman tampil di Dashboard Utama tiap profil.")
+        } else {
+            Update-StockTabUI
+            [void][System.Windows.Forms.MessageBox]::Show("Permintaan tercatat, menunggu MarketEngine memproses (pastikan MarketEngine berjalan). Buka lagi tab ini untuk cek.")
+        }
+    }.GetNewClosure()
 })
 
-# Tunggu MarketEngine menghapus saham hasil delisting: polling sampai ticker tidak ada lagi
-function Wait-AdminStockGone([string]$ticker, [int]$maxTries = 20) {
-    for ($tryI = 0; $tryI -lt $maxTries; $tryI++) {
-        Start-Sleep -Milliseconds 500
-        $found = $false
-        foreach ($s in (Read-AdminStocksRaw)) { if ([string]$s.Ticker -eq $ticker) { $found = $true; break } }
-        if (-not $found) { return $true }
-    }
-    return $false
+function Wait-AdminStockGone {
+    param([string]$Ticker, [scriptblock]$Callback, [int]$MaxTries = 20)
+    Start-AdminWaitTimer -Ticker $Ticker -Callback $Callback -MaxTries $MaxTries -Gone
 }
 
 $btnDelistStock.Add_Click({
@@ -901,13 +974,15 @@ $btnDelistStock.Add_Click({
         [void][System.Windows.Forms.MessageBox]::Show("Gagal menulis stock_requests.json (file mungkin terkunci; coba lagi).")
         return
     }
-    $applied = Wait-AdminStockGone $ticker
-    Update-StockTabUI
-    if ($applied) {
-        [void][System.Windows.Forms.MessageBox]::Show(("Saham " + $ticker + " sudah di-delisting. Kompensasi pemegang lembar masuk ke profil masing-masing (kategori Delisting)."))
-    } else {
-        [void][System.Windows.Forms.MessageBox]::Show(("Permintaan tercatat, menunggu MarketEngine memproses (pastikan MarketEngine berjalan). Saham non-pemain ditolak - gunakan vote hapus."))
-    }
+    Wait-AdminStockGone -Ticker $ticker -Callback {
+        param($applied)
+        Update-StockTabUI
+        if ($applied) {
+            [void][System.Windows.Forms.MessageBox]::Show(("Saham " + $ticker + " sudah di-delisting. Kompensasi pemegang lembar masuk ke profil masing-masing (kategori Delisting)."))
+        } else {
+            [void][System.Windows.Forms.MessageBox]::Show(("Permintaan tercatat, menunggu MarketEngine memproses (pastikan MarketEngine berjalan). Saham non-pemain ditolak - gunakan vote hapus."))
+        }
+    }.GetNewClosure()
 })
 
 $lstStocks.Add_SelectedIndexChanged({
@@ -921,6 +996,7 @@ $lstStocks.Add_SelectedIndexChanged({
 $stockTimer = New-Object System.Windows.Forms.Timer
 $stockTimer.Interval = 1000
 $stockTimer.Add_Tick({
+    Process-AdminStockRequestQueue
     try { if ($null -ne $pageSaham -and $pageSaham.Visible) { Update-StockVotesUI } } catch { }
 })
 $stockTimer.Start()
@@ -990,6 +1066,19 @@ $lblStatus.Location = New-Object System.Drawing.Point(660, 18)
 $lblStatus.Size = New-Object System.Drawing.Size(170, 34)
 $lblStatus.AutoSize = $false
 $panelBottom.Controls.Add($lblStatus)
+
+$form.Add_FormClosing({
+    $stockTimer.Stop()
+    foreach ($timer in $Global:AdminWaitTimers) {
+        try { $timer.Stop(); $timer.Dispose() } catch { }
+    }
+    $Global:AdminWaitTimers.Clear()
+    while ($Global:AdminPendingStockRequests.Count -gt 0) {
+        $before = $Global:AdminPendingStockRequests.Count
+        Process-AdminStockRequestQueue -Blocking
+        if ($Global:AdminPendingStockRequests.Count -eq $before) { break }
+    }
+})
 
 Fill-Boxes
 Update-StockTabUI
