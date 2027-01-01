@@ -1357,6 +1357,28 @@ $Global:PremSLPeakPx = @{}
 #   PremWP_<TICKER> = 1 -> menunggu profit utk posisi PENDING BUY (premium, sekali pakai)
 # Perilaku PENDING BUY: tanpa PremWP -> otomatis dihitung saat profit > Premium_WaitProfitPct
 # (GRATIS); dengan PremWP -> dihitung + biaya Premium_WaitProfitFeePct % dari profit.
+# Log event game NON-BLOCKING (pengganti MessageBox modal untuk alert otomatis).
+# MessageBox modal mengunci UI thread sampai user menekan OK - saat event otomatis
+# (STOP LOSS dsb.) terjadi saat user tidak di depan keyboard, game membeku bermenit-menit
+# (tercatat di perf_gui.log: satu tick 979 dtk). Di sini baris masuk ke tab "Log"
+# (monitor, auto-scroll) dan console; tidak pernah memblokir.
+function Write-GameEventLog([string]$Message) {
+    try {
+        $line = ("[{0:HH:mm:ss}] {1}" -f [DateTime]::Now, $Message)
+        if ($null -eq $script:GameEventLines) { $script:GameEventLines = New-Object System.Collections.Generic.List[string] }
+        $script:GameEventLines.Add($line)
+        while ($script:GameEventLines.Count -gt 1000) { $script:GameEventLines.RemoveAt(0) }
+        $tb = $script:txtGameLog
+        if ($null -ne $tb -and -not $tb.IsDisposed) {
+            $tb.AppendText($line + [Environment]::NewLine)
+            if ($tb.Lines.Length -gt 1200) { $tb.Text = ($script:GameEventLines -join [Environment]::NewLine) + [Environment]::NewLine }
+            $tb.SelectionStart = $tb.TextLength
+            $tb.ScrollToCaret()
+        }
+        Write-Host $line
+    } catch { }
+}
+
 # Perilaku STOP LOSS (RALAT 3 - trailing): saat profit berlangsung lalu grafik turun
 # > Premium_StopLossDropPct % dari harga puncak -> jual SEMUA; biaya =
 # Premium_StopLossFeePct % dari profit puncak selama fitur aktif (tak pernah profit -> tidak pernah terpicu).
@@ -1429,9 +1451,9 @@ function Update-PremiumStocks($stocks) {
                 $slFee = $peakPr * ($slFeePct / 100.0)
                 if ($slFee -gt 0) {
                     Add-PlayerMoney (-1.0 * $slFee) "PremStopLoss" ("Stop loss terpakai: $tk auto-jual semua")
-                    try { [System.Windows.Forms.MessageBox]::Show(("STOP LOSS {0}:`nProfit berlangsung lalu grafik turun {1:F2}% dari puncak {2} (melewati batas {3:F1}%) -> SEMUA lembar langsung dijual.`nProfit puncak {4} -> biaya premium {5}% = {6} dibayar." -f $tk, $dropPct, (Format-Rupiah $peakPx), $slDropPct, (Format-Rupiah $peakPr), $slFeePct, (Format-Rupiah $slFee))) } catch { }
+                    try { Write-GameEventLog (("STOP LOSS {0}: Profit berlangsung lalu grafik turun {1:F2}% dari puncak {2} (melewati batas {3:F1}%) -> SEMUA lembar langsung dijual. Profit puncak {4} -> biaya premium {5}% = {6} dibayar." -f $tk, $dropPct, (Format-Rupiah $peakPx), $slDropPct, (Format-Rupiah $peakPr), $slFeePct, (Format-Rupiah $slFee))) } catch { }
                 } else {
-                    try { [System.Windows.Forms.MessageBox]::Show(("STOP LOSS {0}:`nProfit berlangsung lalu grafik turun {1:F2}% dari puncak {2} (melewati batas {3:F1}%) -> SEMUA lembar langsung dijual.`nBiaya premium GRATIS." -f $tk, $dropPct, (Format-Rupiah $peakPx), $slDropPct)) } catch { }
+                    try { Write-GameEventLog (("STOP LOSS {0}: Profit berlangsung lalu grafik turun {1:F2}% dari puncak {2} (melewati batas {3:F1}%) -> SEMUA lembar langsung dijual. Biaya premium GRATIS." -f $tk, $dropPct, (Format-Rupiah $peakPx), $slDropPct)) } catch { }
                 }
             }
         }
@@ -1444,9 +1466,9 @@ function Update-PremiumStocks($stocks) {
                 if ($isWP) { Set-PremFlag ("PremWP_" + $tk) $false }
                 if ($wpFee -gt 0) {
                     Add-PlayerMoney (-1.0 * $wpFee) "PremWaitProfit" ("Menunggu profit selesai: $tk resmi dihitung")
-                    try { [System.Windows.Forms.MessageBox]::Show(("PENDING BUY {0}:`nProfit {1:F2}% (melewati target {2:F1}%) -> kini DIHITUNG normal.`nProfit {3} -> biaya premium {4}% = {5} dibayar." -f $tk, $pct, $wpProfitPct, (Format-Rupiah $profit), $wpFeePct, (Format-Rupiah $wpFee))) } catch { }
+                    try { Write-GameEventLog (("PENDING BUY {0}: Profit {1:F2}% (melewati target {2:F1}%) -> kini DIHITUNG normal. Profit {3} -> biaya premium {4}% = {5} dibayar." -f $tk, $pct, $wpProfitPct, (Format-Rupiah $profit), $wpFeePct, (Format-Rupiah $wpFee))) } catch { }
                 } else {
-                    try { [System.Windows.Forms.MessageBox]::Show(("PENDING BUY {0}:`nProfit {1:F2}% (melewati target {2:F1}%) -> kini DIHITUNG normal (tanpa biaya)." -f $tk, $pct, $wpProfitPct)) } catch { }
+                    try { Write-GameEventLog (("PENDING BUY {0}: Profit {1:F2}% (melewati target {2:F1}%) -> kini DIHITUNG normal (tanpa biaya)." -f $tk, $pct, $wpProfitPct)) } catch { }
                 }
             }
         }
@@ -1456,7 +1478,7 @@ function Update-PremiumStocks($stocks) {
             if ((Get-PlayerMoney) -ge $wpFee) {
                 Set-PremFlag ("PremWP_" + $tk) $false
                 Add-PlayerMoney (-1.0 * $wpFee) "PremWaitProfit" ("Menunggu profit selesai: $tk resmi dihitung")
-                try { [System.Windows.Forms.MessageBox]::Show(("MENUNGGU PROFIT {0}:`nProfit {1:F2}% (melewati target {2:F1}%) -> kini DIHITUNG normal.`nProfit {3} -> biaya premium {4}% = {5} dibayar." -f $tk, $pct, $wpProfitPct, (Format-Rupiah $profit), $wpFeePct, (Format-Rupiah $wpFee))) } catch { }
+                try { Write-GameEventLog (("MENUNGGU PROFIT {0}: Profit {1:F2}% (melewati target {2:F1}%) -> kini DIHITUNG normal. Profit {3} -> biaya premium {4}% = {5} dibayar." -f $tk, $pct, $wpProfitPct, (Format-Rupiah $profit), $wpFeePct, (Format-Rupiah $wpFee))) } catch { }
             }
         }
     }
@@ -1598,7 +1620,7 @@ function Update-SmartTrading($stocks) {
                 $prevTk = $Global:SelectedTicker
                 $Global:SelectedTicker = $tk
                 try { Do-Sell 0 } finally { $Global:SelectedTicker = $prevTk }
-                [System.Windows.Forms.MessageBox]::Show("Smart Trading ${tk}: grafik turun Rp $dropTrig dari puncak -> semua lembar dijual.")
+                Write-GameEventLog ("Smart Trading {0}: grafik turun Rp {1} dari puncak -> semua lembar dijual." -f $tk, $dropTrig)
             }
         }
     }
@@ -7957,6 +7979,24 @@ function Test-DashboardSlowTick {
     if ($doSlowTick) { $script:DashboardSlowTickElapsed = 0.0 }
     return $doSlowTick
 }
+
+# --- TAB LOG (monitor event non-blocking) ---
+# Menampung alert otomatis (STOP LOSS, PENDING BUY, dst) sebagai baris log -
+# tidak memblokir UI seperti MessageBox modal.
+$tabLog = New-Object System.Windows.Forms.TabPage
+$tabLog.Text = "Log"
+$tabLog.BackColor = $ColorBg
+$script:txtGameLog = New-Object System.Windows.Forms.TextBox
+$script:txtGameLog.Multiline = $true
+$script:txtGameLog.ReadOnly = $true
+$script:txtGameLog.ScrollBars = [System.Windows.Forms.ScrollBars]::Both
+$script:txtGameLog.WordWrap = $false
+$script:txtGameLog.Font = New-Object System.Drawing.Font("Consolas", 9)
+$script:txtGameLog.BackColor = [System.Drawing.Color]::FromArgb(15, 15, 18)
+$script:txtGameLog.ForeColor = $ColorText
+$script:txtGameLog.Dock = [System.Windows.Forms.DockStyle]::Fill
+$tabLog.Controls.Add($script:txtGameLog)
+$tabControl.TabPages.Add($tabLog)
 
 $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = 1000
