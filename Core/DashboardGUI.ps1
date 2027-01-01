@@ -199,7 +199,7 @@ function Save-GameData {
     }
     if ($null -ne $Global:GameState -and $Global:ProfilePath -ne "") {
         if (Get-Command Sync-ClickerTabIncome -ErrorAction SilentlyContinue) {
-            Sync-ClickerTabIncome -NowUtc ([DateTime]::UtcNow) -IsMainTabSelected (Test-DashboardMainTabSelected)
+            Sync-ClickerTabIncome -NowUtc ([DateTime]::UtcNow) -IsMainTabSelected (Test-DashboardMainTabSelected) -CreditBanked
         }
         if (Get-Command Flush-ClickerPendingGain -ErrorAction SilentlyContinue) { Flush-ClickerPendingGain }
         if (Get-Command Flush-LedgerBuffers -ErrorAction SilentlyContinue) {
@@ -7851,7 +7851,8 @@ function Sync-ClickerTabIncome {
     param(
         [DateTime]$NowUtc = [DateTime]::UtcNow,
         [bool]$IsMainTabSelected,
-        [switch]$Finalize
+        [switch]$Finalize,
+        [switch]$CreditBanked
     )
 
     if ($script:ClickerTabSyncBusy -or $script:ClickerIncomeClosed) { return }
@@ -7917,6 +7918,15 @@ function Sync-ClickerTabIncome {
                     $script:ClickerLastIncomeUtc = $NowUtc
                     $script:ClickerActiveSnapshot = Get-ClickerIncomeSnapshot -GameState $Global:GameState -NowUtc $NowUtc
                 }
+            } elseif ($CreditBanked) {
+                # Crash-proof: saat save (termasuk autosave tiap slow tick) income
+                # yang dibank selama di tab lain dikredit ke Money + ledger, lalu
+                # akumulasi away lanjut dari titik ini - save selalu memuat semua income.
+                $script:ClickerPendingGain = [double]$script:ClickerPendingGain + [double]$script:ClickerAwayBankedGain
+                $script:ClickerAwayBankedGain = 0.0
+                $script:ClickerAwayStartedUtc = $NowUtc
+                $script:ClickerAwaySnapshot = Get-ClickerIncomeSnapshot -GameState $Global:GameState -NowUtc $NowUtc
+                Flush-ClickerPendingGain
             }
         }
         if ($Finalize) {
