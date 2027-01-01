@@ -6596,26 +6596,33 @@ function Get-CardDirection($hist) {
     return $res
 }
 
+function Get-HistoryPtsFromDb([string]$Ticker) {
+    # Query SQLite LANGSUNG (DB-first) untuk satu ticker.
+    # Dipakai Fetch-HistoryPts dan Process-HistRefreshQ sebagai pengganti
+    # Start-Job/HistoryWorker (Start-Job di PS 5.1 spawn process = freeze UI).
+    # Return array titik, atau @() bila DB kosong/gagal.
+    if ([string]::IsNullOrWhiteSpace($Ticker)) { return @() }
+    try {
+        $rows = @(Get-StockHistoryDB -Ticker $Ticker -Limit 1000)
+        if ($rows.Count -eq 0) { return @() }
+        # List+Add: $array += itu O(n^2) di PS 5.1 - 1000 titik x 31 ticker = detik-an
+        $ptsList = New-Object System.Collections.Generic.List[object]
+        foreach ($r in $rows) {
+            $ptsList.Add([PSCustomObject]@{ Time = [string]$r.Time; O = [double]$r.O; H = [double]$r.H; L = [double]$r.L; C = [double]$r.C; Price = [double]$r.Price })
+        }
+        return $ptsList.ToArray()
+    } catch { return @() }
+}
+
 # Ambil titik history mentah utk satu saham: DB dulu (stock_history via
-# Get-StockHistoryDB), fallback ke History di JSON (mode lama / DB mati).
+# Get-HistoryPtsFromDb), fallback ke History di JSON (mode lama / DB mati).
 # Titik berformat PSCustomObject {Time,O,H,L,C,Price} - kompatibel pembaca lama.
 function Fetch-HistoryPts($s) {
     $tk = ""
     try { $tk = [string]$s.Ticker } catch { }
     if ([string]::IsNullOrWhiteSpace($tk)) { return @() }
-    $pts = $null
-    try {
-        $rows = Get-StockHistoryDB -Ticker $tk -Limit 1000
-        if ($null -ne $rows -and @($rows).Count -gt 0) {
-            # List+Add: $array += itu O(n^2) di PS 5.1 - 1000 titik x 31 ticker = detik-an
-            $ptsList = New-Object System.Collections.Generic.List[object]
-            foreach ($r in @($rows)) {
-                $ptsList.Add([PSCustomObject]@{ Time = [string]$r.Time; O = [double]$r.O; H = [double]$r.H; L = [double]$r.L; C = [double]$r.C; Price = [double]$r.Price })
-            }
-            $pts = $ptsList.ToArray()
-        }
-    } catch { $pts = $null }
-    if ($null -eq $pts) {
+    $pts = @(Get-HistoryPtsFromDb $tk)
+    if ($pts.Count -eq 0) {
         $pts = @()
         try {
             $hP = $s.PSObject.Properties['History']
@@ -6623,9 +6630,7 @@ function Fetch-HistoryPts($s) {
         } catch { $pts = @() }
     }
     # Parse waktu sekali di sini (saat fetch), bukan berulang di loop gambar tiap tick.
-    if ($null -ne $pts) {
-        foreach ($hp in @($pts)) { Add-HistPointTimeCache $hp | Out-Null }
-    }
+    foreach ($hp in @($pts)) { Add-HistPointTimeCache $hp | Out-Null }
     return $pts
 }
 
@@ -6685,113 +6690,51 @@ function Restore-HistoryFromMain([string]$Ticker) {
 
 function Process-HistRefreshQ {
     try {
-        if ($null -ne $script:HistRefreshJob) {
-            if ($script:HistRefreshJob.State -eq 'Running' -or $script:HistRefreshJob.State -eq 'NotStarted' -or $script:HistRefreshJob.State -eq 'Blocked') { return }
-            $job = $script:HistRefreshJob
-            $batch = @($script:HistRefreshBatch)
-            $script:HistRefreshJob = $null
-            $script:HistRefreshBatch = @()
-            $received = @()
-            try { $received = @(Receive-Job -Job $job -ErrorAction SilentlyContinue) } catch { }
-            try { Remove-Job -Job $job -Force -ErrorAction SilentlyContinue } catch { }
-            $result = $null
-            if ($received.Count -gt 0) { $result = $received[$received.Count - 1] }
-            $payload = Get-EntryField $result 'Result'
-            $failedPayload = Get-EntryField $result 'Failed'
-            $retry = @()
-            if ($null -eq $payload) {
-                foreach ($ticker in $batch) {
-                    if (-not (Restore-HistoryFromMain $ticker)) { $retry += $ticker }
-                }
-            } else {
-                foreach ($ticker in $batch) {
-                    $hasPoints = $false
-                    try {
-                        if ($payload -is [System.Collections.IDictionary]) { $hasPoints = $payload.Contains($ticker) }
-                        else { $hasPoints = ($null -ne $payload.PSObject.Properties[$ticker]) }
-                    } catch { }
-                    if (-not $hasPoints) {
-                        if (-not (Restore-HistoryFromMain $ticker)) { $retry += $ticker }
-                        continue
-                    }
-                    $points = Get-EntryField $payload $ticker
-                    if ($null -eq $points) { $points = @() }
-                    foreach ($pp in @($points)) { Add-HistPointTimeCache $pp | Out-Null }
-                    $failed = Get-EntryField $failedPayload $ticker
-                    if (@($points).Count -eq 0 -and $null -ne $failed -and [bool]$failed) {
-                        if (-not (Restore-HistoryFromMain $ticker)) { $retry += $ticker }
-                        continue
-                    }
-                    if ($null -eq $script:HistCache) { $script:HistCache = @{} }
-                    $script:HistCache[$ticker] = @{ At = [DateTime]::Now; Data = @($points) }
-                }
-            }
-            if ($null -eq $script:HistRefreshActive) { $script:HistRefreshActive = @{} }
-            foreach ($ticker in $batch) { $null = $script:HistRefreshActive.Remove($ticker) }
-            if ($retry.Count -gt 0) {
-                foreach ($ticker in $retry) { Enqueue-HistoryRefresh $ticker }
-                $script:HistRefreshRetryAt = [DateTime]::Now.AddSeconds(5)
-            } else {
-                $script:HistRefreshRetryAt = $null
-            }
-            return
-        }
         if ($null -eq $script:HistRefreshQ -or $script:HistRefreshQ.Count -eq 0) { return }
         $now = [DateTime]::Now
         if ($null -ne $script:HistRefreshRetryAt -and $now -lt $script:HistRefreshRetryAt) { return }
-        $worker = Join-Path $Global:RootPath "Core\HistoryWorker.ps1"
-        if (-not (Test-Path $worker)) {
-            $ticker = [string]$script:HistRefreshQ[0]
-            $script:HistRefreshQ.RemoveAt(0)
-            if (-not (Restore-HistoryFromMain $ticker)) { Enqueue-HistoryRefresh $ticker }
-            $script:HistRefreshRetryAt = $now.AddSeconds(5)
-            return
-        }
-        $batch = @($script:HistRefreshQ[0])
-        $script:HistRefreshQ.RemoveAt(0)
         if ($null -eq $script:HistRefreshActive) { $script:HistRefreshActive = @{} }
-        foreach ($ticker in $batch) { $script:HistRefreshActive[$ticker] = $true }
-        $script:HistRefreshBatch = $batch
+        # Satu ticker per tick, query SQLite LANGSUNG di UI thread (DB-first).
+        # Start-Job/HistoryWorker dihapus: di PS 5.1 Start-Job spawn powershell.exe
+        # baru (2-4 dtk block per panggilan - penyebab freeze berkala di perf_gui.log).
+        $ticker = [string]$script:HistRefreshQ[0]
+        $script:HistRefreshQ.RemoveAt(0)
+        if ([string]::IsNullOrWhiteSpace($ticker)) { return }
+        $script:HistRefreshActive[$ticker] = $true
         try {
-            $script:HistRefreshJob = Start-Job -FilePath $worker -ArgumentList $Global:RootPath, ($batch -join ',')
+            $points = @(Get-HistoryPtsFromDb $ticker)
+            if ($points.Count -eq 0) {
+                # DB kosong/gagal utk ticker ini: fallback JSON History.
+                # Restore-HistoryFromMain mengisi HistCache di dalam (via Fetch-HistoryPts).
+                # Re-queue langsung (bukan Enqueue-HistoryRefresh) karena status aktif
+                # ticker ini baru dibersihkan di finally blok.
+                if (-not (Restore-HistoryFromMain $ticker)) {
+                    if (-not $script:HistRefreshQ.Contains($ticker)) { $script:HistRefreshQ.Add($ticker) }
+                    $script:HistRefreshRetryAt = $now.AddSeconds(5)
+                }
+                return
+            }
+            foreach ($pp in @($points)) { Add-HistPointTimeCache $pp | Out-Null }
+            if ($null -eq $script:HistCache) { $script:HistCache = @{} }
+            $script:HistCache[$ticker] = @{ At = $now; Data = $points }
+            $script:HistRefreshRetryAt = $null
         } catch {
-            $script:HistRefreshJob = $null
-            $script:HistRefreshBatch = @()
-            foreach ($ticker in $batch) {
-                $null = $script:HistRefreshActive.Remove($ticker)
-                if (-not (Restore-HistoryFromMain $ticker)) { Enqueue-HistoryRefresh $ticker }
-            }
+            # Gagal tak terduga: kembalikan ke antrean dengan jeda retry singkat.
+            if (-not $script:HistRefreshQ.Contains($ticker)) { $script:HistRefreshQ.Add($ticker) }
             $script:HistRefreshRetryAt = $now.AddSeconds(5)
+        } finally {
+            $null = $script:HistRefreshActive.Remove($ticker)
         }
-    } catch {
-        try {
-            if ($null -ne $script:HistRefreshJob) {
-                if ($script:HistRefreshJob.State -eq 'Running') { Stop-Job -Job $script:HistRefreshJob -ErrorAction SilentlyContinue }
-                Remove-Job -Job $script:HistRefreshJob -Force -ErrorAction SilentlyContinue
-            }
-        } catch { }
-        $failed = @()
-        if ($null -ne $script:HistRefreshActive) { $failed = @($script:HistRefreshActive.Keys) }
-        $script:HistRefreshJob = $null
-        $script:HistRefreshBatch = @()
-        if ($null -ne $script:HistRefreshActive) {
-            $script:HistRefreshActive.Clear()
-            foreach ($ticker in $failed) { Enqueue-HistoryRefresh $ticker }
-        }
-        $script:HistRefreshRetryAt = [DateTime]::Now.AddSeconds(5)
-    }
+    } catch { }
 }
 
 function Stop-HistoryRefreshWorker {
+    # Tidak lagi memakai job; cukup kosongkan antrean dan status aktif.
     try {
-        if ($null -ne $script:HistRefreshJob) {
-            if ($script:HistRefreshJob.State -eq 'Running') { Stop-Job -Job $script:HistRefreshJob -ErrorAction SilentlyContinue }
-            Remove-Job -Job $script:HistRefreshJob -Force -ErrorAction SilentlyContinue
-        }
+        if ($null -ne $script:HistRefreshQ) { $script:HistRefreshQ.Clear() }
+        if ($null -ne $script:HistRefreshActive) { $script:HistRefreshActive.Clear() }
     } catch { }
-    $script:HistRefreshJob = $null
-    $script:HistRefreshBatch = @()
-    if ($null -ne $script:HistRefreshActive) { $script:HistRefreshActive.Clear() }
+    $script:HistRefreshRetryAt = $null
 }
 
 # Parse waktu titik history SEKALI lalu cache di point itu sendiri (_Dt).
