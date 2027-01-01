@@ -6652,8 +6652,8 @@ function Fetch-HistoryPts($s) {
             if ($null -ne $hP -and $null -ne $hP.Value) { $pts = @($hP.Value) }
         } catch { $pts = @() }
     }
-    # Parse waktu sekali di sini (saat fetch), bukan berulang di loop gambar tiap tick.
-    foreach ($hp in @($pts)) { Add-HistPointTimeCache $hp | Out-Null }
+    # Parse waktu LAZY lewat Get-HistPointTime saat titik dipakai (di-cache di _Dt),
+    # bukan eager untuk seluruh titik saat fetch.
     return $pts
 }
 
@@ -6744,7 +6744,9 @@ function Process-HistRefreshQ {
                 }
                 return
             }
-            foreach ($pp in @($points)) { Add-HistPointTimeCache $pp | Out-Null }
+            # TANPA annotate eager di sini: parse waktu dilakukan LAZY lewat
+            # Get-HistPointTime saat titik benar-benar dipakai (di-cache di _Dt).
+            # Annotate 1000 titik per refresh = 1000x DateTimeOffset.Parse di UI thread.
             if ($null -eq $script:HistCache) { $script:HistCache = @{} }
             $script:HistCache[$ticker] = @{ At = $now; Data = $points }
             $script:HistRefreshRetryAt = $null
@@ -6820,11 +6822,19 @@ function Get-HistPointTime($pt, $fallback) {
 
 function Get-ChartWindowCutoff($Points, [DateTime]$Now, [double]$Minutes) {
     $cutoff = $Now.AddMinutes(-$Minutes)
+    # Points urut waktu NAIK. Pindai dari titik TERBARU: kasus umum (ada data
+    # dalam window) selesai setelah ±1 parse, bukan memindai seluruh titik
+    # (DateTimeOffset.Parse per titik mahal - dulu bisa 1000 parse per panggilan,
+    # dipanggil untuk setiap kartu setiap tick). Semantik identik dengan pemindaian
+    # maju: return cutoff bila ada titik >= cutoff atau waktu invalid; bila semua
+    # titik lebih tua dari cutoff, return latest - Minutes.
+    $arr = @($Points)
     $latest = $null
-    foreach ($point in @($Points)) {
-        $time = Get-HistPointTime $point $null
-        if ($null -eq $time -or $time -ge $cutoff) { return $cutoff }
-        if ($null -eq $latest -or $time -gt $latest) { $latest = $time }
+    for ($i = $arr.Count - 1; $i -ge 0; $i--) {
+        $time = Get-HistPointTime $arr[$i] $null
+        if ($null -eq $time) { return $cutoff }
+        if ($null -eq $latest) { $latest = $time }
+        if ($time -ge $cutoff) { return $cutoff }
     }
     if ($null -ne $latest) { return $latest.AddMinutes(-$Minutes) }
     return $cutoff
