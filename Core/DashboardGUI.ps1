@@ -6565,25 +6565,16 @@ function Apply-CardGraphModeAll {
 function Get-CardDirection($hist) {
     $res = @{ Dir = "diam"; Sec = 0 }
     try {
-        $pts = @()
+        # List+Add: $array += itu O(n^2) di PS 5.1. Waktu dipakai dari cache
+        # Add-HistPointTimeCache lewat Get-HistPointTime (parse sekali per titik).
+        $ptsList = New-Object System.Collections.Generic.List[object]
         foreach ($pt in @($hist)) {
-            $t = $null
-            try {
-                $tP = $pt.PSObject.Properties['Time']
-                if ($null -ne $tP -and $null -ne $tP.Value) {
-                    $ts = [string]$tP.Value
-                    if ($ts -match '^\d{10,13}$') {
-                        if ($ts.Length -eq 13) { $t = [DateTimeOffset]::FromUnixTimeMilliseconds([long]$ts).LocalDateTime }
-                        else { $t = [DateTimeOffset]::FromUnixTimeSeconds([long]$ts).LocalDateTime }
-                    } elseif ($ts -match '^\d{4}-\d{2}-\d{2}T') {
-                        $t = [DateTime]::Parse($ts, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind).ToLocalTime()
-                    } else { try { $t = [DateTime]::Parse($ts) } catch { $t = $null } }
-                }
-            } catch { $t = $null }
+            $t = Get-HistPointTime $pt $null
             $p = Get-HistPricePt $pt
-            if ($null -ne $t -and $p -gt 0) { $pts += ,@($t, $p) }
+            if ($null -ne $t -and $p -gt 0) { $ptsList.Add(@($t, $p)) }
         }
-        $n = @($pts).Count
+        $pts = $ptsList.ToArray()
+        $n = $pts.Count
         if ($n -lt 2) { return $res }
         $dir = "diam"
         if ([double]$pts[$n-1][1] -gt [double]$pts[$n-2][1]) { $dir = "naik" }
@@ -6630,6 +6621,10 @@ function Fetch-HistoryPts($s) {
             $hP = $s.PSObject.Properties['History']
             if ($null -ne $hP -and $null -ne $hP.Value) { $pts = @($hP.Value) }
         } catch { $pts = @() }
+    }
+    # Parse waktu sekali di sini (saat fetch), bukan berulang di loop gambar tiap tick.
+    if ($null -ne $pts) {
+        foreach ($hp in @($pts)) { Add-HistPointTimeCache $hp | Out-Null }
     }
     return $pts
 }
@@ -6721,6 +6716,7 @@ function Process-HistRefreshQ {
                     }
                     $points = Get-EntryField $payload $ticker
                     if ($null -eq $points) { $points = @() }
+                    foreach ($pp in @($points)) { Add-HistPointTimeCache $pp | Out-Null }
                     $failed = Get-EntryField $failedPayload $ticker
                     if (@($points).Count -eq 0 -and $null -ne $failed -and [bool]$failed) {
                         if (-not (Restore-HistoryFromMain $ticker)) { $retry += $ticker }
@@ -6798,25 +6794,54 @@ function Stop-HistoryRefreshWorker {
     if ($null -ne $script:HistRefreshActive) { $script:HistRefreshActive.Clear() }
 }
 
-# Parse Time satu titik history (unix 10/13 digit / ISO / fallback) - hemat dipakai window-slice
-function Get-HistPointTime($pt, $fallback) {
+# Parse waktu titik history SEKALI lalu cache di point itu sendiri (_Dt).
+# Loop gambar (Update-StockCards/Update-Chart) memanggil Get-HistPointTime ribuan
+# kali per tick untuk titik yang sama; tanpa cache, DateTimeOffset.Parse berulang
+# inilah penyebab Update-StockCards memakan 4-8 detik per tick (perf_gui.log).
+# Titik berupa primitif/string tidak bisa diberi properti - langsung return $null.
+function Add-HistPointTimeCache($pt) {
+    if ($null -eq $pt) { return $null }
+    $isDict = ($pt -is [System.Collections.IDictionary])
+    if (-not $isDict -and ($pt -is [ValueType] -or $pt -is [string])) { return $null }
+    try {
+        if ($isDict) {
+            if ($pt.Contains('_Dt') -and $null -ne $pt['_Dt']) { return [DateTime]$pt['_Dt'] }
+        } else {
+            $dtProp = $pt.PSObject.Properties['_Dt']
+            if ($null -ne $dtProp -and $null -ne $dtProp.Value) { return [DateTime]$dtProp.Value }
+        }
+    } catch { }
+    $parsed = $null
     try {
         $timeValue = Get-EntryField $pt 'Time'
         if ($null -ne $timeValue) {
-            if ($timeValue -is [DateTimeOffset]) { return $timeValue.LocalDateTime }
-            if ($timeValue -is [DateTime]) {
-                if ($timeValue.Kind -eq [DateTimeKind]::Utc) { return $timeValue.ToLocalTime() }
-                return $timeValue
+            if ($timeValue -is [DateTimeOffset]) { $parsed = $timeValue.LocalDateTime }
+            elseif ($timeValue -is [DateTime]) {
+                if ($timeValue.Kind -eq [DateTimeKind]::Utc) { $parsed = $timeValue.ToLocalTime() }
+                else { $parsed = $timeValue }
+            } else {
+                $timeStr = [string]$timeValue
+                if ($timeStr -match '^\d{10,13}$') {
+                    if ($timeStr.Length -eq 13) { $parsed = [DateTimeOffset]::FromUnixTimeMilliseconds([long]$timeStr).LocalDateTime }
+                    else { $parsed = [DateTimeOffset]::FromUnixTimeSeconds([long]$timeStr).LocalDateTime }
+                } else {
+                    try { $parsed = [DateTimeOffset]::Parse($timeStr, [System.Globalization.CultureInfo]::InvariantCulture).LocalDateTime } catch { }
+                    if ($null -eq $parsed) { try { $parsed = [DateTime]::Parse($timeStr) } catch { } }
+                }
             }
-            $timeStr = [string]$timeValue
-            if ($timeStr -match '^\d{10,13}$') {
-                if ($timeStr.Length -eq 13) { return [DateTimeOffset]::FromUnixTimeMilliseconds([long]$timeStr).LocalDateTime }
-                return [DateTimeOffset]::FromUnixTimeSeconds([long]$timeStr).LocalDateTime
-            }
-            try { return [DateTimeOffset]::Parse($timeStr, [System.Globalization.CultureInfo]::InvariantCulture).LocalDateTime } catch { }
-            try { return [DateTime]::Parse($timeStr) } catch { }
         }
     } catch { }
+    if ($null -eq $parsed) { return $null }
+    try {
+        if ($isDict) { $pt['_Dt'] = $parsed }
+        else { $pt | Add-Member -NotePropertyName '_Dt' -NotePropertyValue $parsed -Force }
+    } catch { }
+    return $parsed
+}
+
+function Get-HistPointTime($pt, $fallback) {
+    $parsed = Add-HistPointTimeCache $pt
+    if ($null -ne $parsed) { return $parsed }
     return $fallback
 }
 
