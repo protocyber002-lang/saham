@@ -6597,26 +6597,49 @@ function Get-CardDirection($hist) {
 }
 
 function Get-HistoryPtsFromDb([string]$Ticker) {
-    # Query SQLite LANGSUNG (DB-first) untuk satu ticker.
+    # Query SQLite LANGSUNG (DB-first) untuk satu ticker, SATU materialisasi per baris.
     # Dipakai Fetch-HistoryPts dan Process-HistRefreshQ sebagai pengganti
     # Start-Job/HistoryWorker (Start-Job di PS 5.1 spawn process = freeze UI).
+    # TIDAK memakai Get-StockHistoryDB/Invoke-DbQuery: jalur itu membuat
+    # [ordered]@{} + [pscustomobject] per baris (lalu dikonversi lagi 2x) - komentar
+    # di kode sendiri mencatat 1000 baris = 1-2 detik per query. Di sini tiap baris
+    # langsung jadi hashtable (pembaca titik mendukung IDictionary) dan urutan
+    # dikembalikan ke waktu naik seperti Get-StockHistoryDB.
     # Return array titik, atau @() bila DB kosong/gagal.
     if ([string]::IsNullOrWhiteSpace($Ticker)) { return @() }
+    $cmd = $null
+    $reader = $null
     try {
-        $rows = @(Get-StockHistoryDB -Ticker $Ticker -Limit 1000)
-        if ($rows.Count -eq 0) { return @() }
-        # List+Add: $array += itu O(n^2) di PS 5.1 - 1000 titik x 31 ticker = detik-an
+        $db = Get-GameDb
+        if ($null -eq $db) { return @() }
+        $cmd = $db.CreateCommand()
+        $cmd.CommandText = "SELECT TimeIso, O, H, L, C FROM stock_history WHERE Ticker = @t ORDER BY TimeIso DESC LIMIT 1000;"
+        $cmd.CommandTimeout = 10
+        $null = $cmd.Parameters.AddWithValue("@t", [string]$Ticker)
+        $reader = $cmd.ExecuteReader()
         $ptsList = New-Object System.Collections.Generic.List[object]
-        foreach ($r in $rows) {
-            $ptsList.Add([PSCustomObject]@{ Time = [string]$r.Time; O = [double]$r.O; H = [double]$r.H; L = [double]$r.L; C = [double]$r.C; Price = [double]$r.Price })
+        while ($reader.Read()) {
+            $tIso = [string]$reader.GetValue(0)
+            $oV = [double]$reader.GetValue(1)
+            $hV = [double]$reader.GetValue(2)
+            $lV = [double]$reader.GetValue(3)
+            $cV = [double]$reader.GetValue(4)
+            $ptsList.Add(@{ Time = $tIso; O = $oV; H = $hV; L = $lV; C = $cV; Price = $cV })
         }
-        return $ptsList.ToArray()
+        $arr = $ptsList.ToArray()
+        if ($arr.Count -gt 1) { [Array]::Reverse($arr) }
+        return $arr
     } catch { return @() }
+    finally {
+        if ($null -ne $reader) { try { $reader.Dispose() } catch { } }
+        if ($null -ne $cmd) { try { $cmd.Dispose() } catch { } }
+    }
 }
 
 # Ambil titik history mentah utk satu saham: DB dulu (stock_history via
 # Get-HistoryPtsFromDb), fallback ke History di JSON (mode lama / DB mati).
-# Titik berformat PSCustomObject {Time,O,H,L,C,Price} - kompatibel pembaca lama.
+# Titik berformat {Time,O,H,L,C,Price} - hashtable dari DB, PSCustomObject dari
+# JSON; semua pembaca titik mendukung keduanya (Get-EntryField menangani IDictionary).
 function Fetch-HistoryPts($s) {
     $tk = ""
     try { $tk = [string]$s.Ticker } catch { }
@@ -6702,13 +6725,20 @@ function Process-HistRefreshQ {
         if ([string]::IsNullOrWhiteSpace($ticker)) { return }
         $script:HistRefreshActive[$ticker] = $true
         try {
+            $swQ = [System.Diagnostics.Stopwatch]::StartNew()
             $points = @(Get-HistoryPtsFromDb $ticker)
+            $swQ.Stop()
+            if ($swQ.Elapsed.TotalMilliseconds -gt 200) { Log-Perf ("HistRef/DbQuery/pts" + $points.Count) $swQ.Elapsed.TotalMilliseconds }
             if ($points.Count -eq 0) {
                 # DB kosong/gagal utk ticker ini: fallback JSON History.
                 # Restore-HistoryFromMain mengisi HistCache di dalam (via Fetch-HistoryPts).
                 # Re-queue langsung (bukan Enqueue-HistoryRefresh) karena status aktif
                 # ticker ini baru dibersihkan di finally blok.
-                if (-not (Restore-HistoryFromMain $ticker)) {
+                $swF = [System.Diagnostics.Stopwatch]::StartNew()
+                $fbOk = Restore-HistoryFromMain $ticker
+                $swF.Stop()
+                if ($swF.Elapsed.TotalMilliseconds -gt 200) { Log-Perf ("HistRef/Fallback/ok" + $fbOk) $swF.Elapsed.TotalMilliseconds }
+                if (-not $fbOk) {
                     if (-not $script:HistRefreshQ.Contains($ticker)) { $script:HistRefreshQ.Add($ticker) }
                     $script:HistRefreshRetryAt = $now.AddSeconds(5)
                 }
