@@ -170,6 +170,19 @@ Sync-ClickerTabIncome -NowUtc $t0.AddSeconds(8) -IsMainTabSelected $true
 Sync-ClickerTabIncome -NowUtc $t0.AddSeconds(8) -IsMainTabSelected $true
 Check-ClickerTab 'Save saat away lalu kembali tidak menghitung ganda' (Near-ClickerTabValue $Global:GameState.Player.Money 32)
 
+Reset-ClickerTabTest -Rate 4
+Sync-ClickerTabIncome -NowUtc $t0 -IsMainTabSelected $true
+Sync-ClickerTabIncome -NowUtc $t0.AddSeconds(1) -IsMainTabSelected $true
+Sync-ClickerTabIncome -NowUtc $t0.AddSeconds(1) -IsMainTabSelected $false
+Sync-ClickerTabIncome -NowUtc $t0.AddSeconds(4) -IsMainTabSelected $false
+Sync-ClickerTabIncome -NowUtc $t0.AddSeconds(4) -IsMainTabSelected $false -CreditBanked
+Check-ClickerTab 'Save -CreditBanked saat away membayar banked sekaligus' (Near-ClickerTabValue $Global:GameState.Player.Money 16 -and Near-ClickerTabValue $script:ClickerAwayBankedGain 0)
+Sync-ClickerTabIncome -NowUtc $t0.AddSeconds(6) -IsMainTabSelected $false -CreditBanked
+Check-ClickerTab 'Credit-banked berulang lanjut dari titik terakhir (tanpa dobel)' (Near-ClickerTabValue $Global:GameState.Player.Money 24)
+Sync-ClickerTabIncome -NowUtc $t0.AddSeconds(6) -IsMainTabSelected $false
+Sync-ClickerTabIncome -NowUtc $t0.AddSeconds(10) -IsMainTabSelected $true
+Check-ClickerTab 'Kembali ke tab utama setelah credit-banked tetap tepat' (Near-ClickerTabValue $Global:GameState.Player.Money 40 -and $script:ClickerMainTabActive -and Near-ClickerTabValue $script:ClickerAwayBankedGain 0)
+
 Reset-ClickerTabTest
 $script:DashboardLastTickUtc = $t0
 $script:DashboardSlowTickElapsed = 0.0
