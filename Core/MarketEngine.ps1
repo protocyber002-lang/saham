@@ -24,8 +24,59 @@ function Write-Log($msg) {
     try { Write-Host "[$timestamp] $msg" -ForegroundColor $color } catch {}
 }
 
+function Convert-ToLightStockEntry($s, $prevPrice) {
+    # Salinan entry TANPA History - sumber kebenaran History = SQLite stock_history.
+    # Semua field lain disalin apa adanya agar schema entry tidak pernah hilang.
+    if ($s -is [System.Collections.IDictionary]) {
+        $light = @{}
+        foreach ($k in $s.Keys) {
+            if ([string]$k -ne 'History') { $light[$k] = $s[$k] }
+        }
+        if ($null -ne $prevPrice) { $light['PrevPrice'] = $prevPrice }
+        return $light
+    }
+    $lightObj = [PSCustomObject]@{}
+    foreach ($p in $s.PSObject.Properties) {
+        if ($p.Name -ne 'History') { $lightObj | Add-Member -NotePropertyName $p.Name -NotePropertyValue $p.Value }
+    }
+    if ($null -ne $prevPrice) { $lightObj | Add-Member -NotePropertyName 'PrevPrice' -NotePropertyValue $prevPrice }
+    return $lightObj
+}
+
 function Save-MarketData($stocks) {
     try {
+        # Fase 4 lanjutan: DB aktif -> stocks.json DITULIS RINGAN (tanpa History).
+        # Alasan performa terukur: GUI me-parse stocks.json tiap ±5 dtk lewat
+        # Load-StocksData; file ±5 MB butuh ±2,2 dtk parse (Data/perf_gui.log)
+        # dan membekukan Dashboard. History sumber kebenaran ada di SQLite.
+        # DB tidak tersedia -> JSON penuh dengan History (fallback pembaca lama).
+        $dbOk = $false
+        try { $dbOk = ($null -ne (Get-GameDb)) } catch { $dbOk = $false }
+        if ($dbOk) {
+            $light = @()
+            foreach ($s in $stocks) {
+                # PrevPrice = Price candle sebelum terakhir (logika yang sama dengan
+                # /api/admin/stocks di Server.ps1) agar change% tetap terhitung walau
+                # entry JSON tidak lagi membawa History.
+                $prevPrice = $null
+                try {
+                    $hList = @($s.History)
+                    if ($hList.Count -ge 2) {
+                        $prevEntry = $hList[$hList.Count - 2]
+                        if ($prevEntry -is [System.Collections.IDictionary]) {
+                            if ($prevEntry.ContainsKey('Price')) { $prevPrice = [double]$prevEntry['Price'] }
+                        } else {
+                            $pp = $prevEntry.PSObject.Properties['Price']
+                            if ($null -ne $pp -and $null -ne $pp.Value) { $prevPrice = [double]$pp.Value }
+                        }
+                    }
+                } catch { }
+                $light += Convert-ToLightStockEntry $s $prevPrice
+            }
+            $ok = Write-JsonSafe $Global:StockDataPath $light 5
+            if (-not $ok) { Write-Log "SAVE ERROR: tulis stocks.json gagal setelah 10x retry" }
+            return $ok
+        }
         # Konversi Time ke string ISO agar aman saat diserialisasi
         foreach ($s in $stocks) {
             $newHist = @()
@@ -206,6 +257,10 @@ function Load-MarketData {
         $parsed = $defaults
         Write-Log "File kosong/baru. Melakukan Backfill 1 Jam (720 candle)..."
         $now = [DateTime]::Now
+        # List+Add: $array += itu O(n^2) di PS 5.1 (720 candle x banyak ticker).
+        # Candle ikut di-mirror ke SQLite karena stocks.json kini ringan (tanpa
+        # History) saat DB aktif - DB harus menjadi sumber kebenaran yang lengkap.
+        $backfillCandles = New-Object System.Collections.Generic.List[object]
         foreach ($s in $parsed) {
             $s.History = @()
             $currentPrice = $s.Price
@@ -219,10 +274,12 @@ function Load-MarketData {
                 $lV = [Math]::Min($oV, $cV) * (1.0 - ((Get-Random -Minimum 0 -Maximum 1051) / 1000000.0))
                 if ($lV -lt 1.0) { $lV = 1.0 }
                 $s.History += @{ Time = $time; O = [Math]::Round($oV, 2); H = [Math]::Round($hV, 2); L = [Math]::Round($lV, 2); C = [Math]::Round($cV, 2); Price = [Math]::Round($cV, 2) }
+                $backfillCandles.Add(@{ Ticker = [string]$s.Ticker; MinuteKey = $time.ToString("yyyyMMddHHmm"); TimeIso = $time.ToString("o"); O = [double][Math]::Round($oV, 2); H = [double][Math]::Round($hV, 2); L = [double][Math]::Round($lV, 2); C = [double][Math]::Round($cV, 2) })
                 $currentPrice = $cV
             }
             $s.Price = [Math]::Round($currentPrice, 2)
         }
+        if ($backfillCandles.Count -gt 0) { Mirror-SeCandles $backfillCandles.ToArray() }
         # Out-Null: tanpa ini, return $true dari Save-MarketData bocor ke output
         # Load-MarketData dan ikut terkumpul di $stocks (TICK ERROR 'Ticker' tidak ada).
         Save-MarketData $parsed | Out-Null
@@ -230,6 +287,7 @@ function Load-MarketData {
     elseif ($needsBackfill) {
         Write-Log "[ME] Ada saham dgn history <5 candle. Backfill HANYA saham tsb; saham lain (termasuk saham baru admin) DIPERTAHANKAN."
         $now = [DateTime]::Now
+        $backfillCandles2 = New-Object System.Collections.Generic.List[object]
         foreach ($s in $parsed) {
             if (@($s.History).Count -lt 5) {
                 # Fase 4: coba pulihkan dari DB dulu - backfill sintetis hanya
@@ -251,11 +309,13 @@ function Load-MarketData {
                     $lV = [Math]::Min($oV, $cV) * (1.0 - ((Get-Random -Minimum 0 -Maximum 1051) / 1000000.0))
                     if ($lV -lt 1.0) { $lV = 1.0 }
                     $s.History += @{ Time = $time; O = [Math]::Round($oV, 2); H = [Math]::Round($hV, 2); L = [Math]::Round($lV, 2); C = [Math]::Round($cV, 2); Price = [Math]::Round($cV, 2) }
+                    $backfillCandles2.Add(@{ Ticker = [string]$s.Ticker; MinuteKey = $time.ToString("yyyyMMddHHmm"); TimeIso = $time.ToString("o"); O = [double][Math]::Round($oV, 2); H = [double][Math]::Round($hV, 2); L = [double][Math]::Round($lV, 2); C = [double][Math]::Round($cV, 2) })
                     $currentPrice = $cV
                 }
                 $s.Price = [Math]::Round($currentPrice, 2)
             }
         }
+        if ($backfillCandles2.Count -gt 0) { Mirror-SeCandles $backfillCandles2.ToArray() }
         # Out-Null: tanpa ini, return $true dari Save-MarketData bocor ke output
         # Load-MarketData dan ikut terkumpul di $stocks (TICK ERROR 'Ticker' tidak ada).
         Save-MarketData $parsed | Out-Null
@@ -372,12 +432,12 @@ try {
 # --- Fase 4: sumber kebenaran History grafik ---
 try {
     if ($null -ne (Get-GameDb)) {
-        Write-Log "[ME] Fase 4: mirror candle ke SQLite aktif; History tetap disimpan di stocks.json sebagai fallback."
+        Write-Log "[ME] Fase 4: mirror candle ke SQLite aktif; stocks.json ditulis RINGAN (History sumber kebenaran di DB)."
     } else {
-        Write-Log "[ME][WARN] DB tidak tersedia - History tetap di stocks.json."
+        Write-Log "[ME][WARN] DB tidak tersedia - JSON penuh dengan History (fallback)."
     }
 } catch {
-    Write-Log "[ME][WARN] Cek DB gagal - History tetap di stocks.json."
+    Write-Log "[ME][WARN] Cek DB gagal - JSON penuh dengan History (fallback)."
 }
 
 try {

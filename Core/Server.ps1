@@ -326,6 +326,12 @@ while ($listener.IsListening) {
                         $prev = $s.History[$s.History.Count - 2].Price
                         if ($prev -ne 0) { $chg = [Math]::Round((($s.Price - $prev) / $prev) * 100, 2) }
                     }
+                    elseif ($null -ne $s.PSObject.Properties['PrevPrice'] -and $null -ne $s.PSObject.Properties['PrevPrice'].Value) {
+                        # stocks.json ringan (Fase 4 lanjutan) tidak membawa History;
+                        # ME menyertakan PrevPrice utk change%.
+                        $prev = [double]$s.PSObject.Properties['PrevPrice'].Value
+                        if ($prev -ne 0) { $chg = [Math]::Round((($s.Price - $prev) / $prev) * 100, 2) }
+                    }
                     $out += @{ ticker = $s.Ticker; name = $s.Name; price = $s.Price; change = $chg }
                 }
                 $respJson = $out | ConvertTo-Json -Depth 5 -Compress
