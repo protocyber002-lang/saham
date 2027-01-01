@@ -2,6 +2,14 @@
 # Pola: tulis atomik (.tmp + replace) + retry, baca dgn fallback .bak,
 # kunci file singkat utk read-modify-write antar-proses.
 
+# Strict-mode-safe (pelajaran PR #222): Storage di-dot-source ke script ber-StrictMode 2.0
+# (MarketEngine, Engine, Start-Game). Membaca variable global yang belum diset di StrictMode
+# melempar "variable ... cannot be retrieved", termasuk di guard $null -eq. Existence dicek
+# lewat Get-Variable; assignment diperbolehkan di StrictMode.
+if ($null -eq (Get-Variable -Name 'UiJsonLockContexts' -Scope Global -ErrorAction SilentlyContinue)) {
+    $Global:UiJsonLockContexts = @{}
+}
+
 function Get-UiJsonLockContext {
     param([string]$Path)
 

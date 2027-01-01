@@ -1,6 +1,8 @@
-if ($null -eq $Global:UiJsonLockContexts) { $Global:UiJsonLockContexts = @{} }
-if ($null -eq $Global:UiJsonOperations) { $Global:UiJsonOperations = New-Object System.Collections.Generic.List[object] }
-if ($null -eq $Global:UiJsonOperationKeys) { $Global:UiJsonOperationKeys = @{} }
+# Strict-mode-safe: baca existence lewat Get-Variable (bukan $Global:... langsung)
+# agar aman saat file ini di-dot-source ke script ber-StrictMode 2.0.
+if ($null -eq (Get-Variable -Name 'UiJsonLockContexts' -Scope Global -ErrorAction SilentlyContinue)) { $Global:UiJsonLockContexts = @{} }
+if ($null -eq (Get-Variable -Name 'UiJsonOperations' -Scope Global -ErrorAction SilentlyContinue)) { $Global:UiJsonOperations = New-Object System.Collections.Generic.List[object] }
+if ($null -eq (Get-Variable -Name 'UiJsonOperationKeys' -Scope Global -ErrorAction SilentlyContinue)) { $Global:UiJsonOperationKeys = @{} }
 
 function Enter-UiJsonLocks {
     param([string[]]$Paths, [switch]$Blocking, [int]$TimeoutMs = 3000)
