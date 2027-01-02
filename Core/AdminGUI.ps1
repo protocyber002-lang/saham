@@ -721,7 +721,7 @@ $script:AdminPages += $pageProfil
 $hostAdmin.Controls.Add($pageProfil)
 
 $lblProfilNote = New-Object System.Windows.Forms.Label
-$lblProfilNote.Text = "Profil baru HANYA dibuat via TUI (Start-Game.ps1 -> [N] Profil baru). Web hanya untuk login/pairing.\r\nSatu profil hanya bisa dibuka di satu window (TUI/GUI) - dijaga profile lock."
+$lblProfilNote.Text = "Profil baru HANYA dibuat via TUI (Start-Game.ps1 -> [N] Profil baru). Web hanya untuk login/pairing.\r\nSatu profil hanya bisa dibuka di satu window (TUI/GUI) - dijaga profile lock.\r\nKlik 2x pada baris profil untuk dialog detail Profil & IPO."
 $lblProfilNote.Font = New-Object System.Drawing.Font("Segoe UI", 8)
 $lblProfilNote.ForeColor = [System.Drawing.Color]::Gray
 $lblProfilNote.Location = New-Object System.Drawing.Point(15, 12)
@@ -809,6 +809,262 @@ function Update-ProfilTabUI {
 }
 
 $btnProfilRefresh.Add_Click({ Update-ProfilTabUI })
+
+function Read-AdminCompanies {
+    $p = Join-Path $AdminRoot "Data\companies.json"
+    if (-not (Test-Path $p)) { return @() }
+    $parsed = Read-JsonSafe $p $null
+    if ($null -eq $parsed) { return @() }
+    return @($parsed)
+}
+
+function Convert-AdminTimeIsoToLocal([string]$iso) {
+    if ([string]::IsNullOrWhiteSpace($iso)) { return "-" }
+    try {
+        $t = [DateTimeOffset]::Parse($iso, [System.Globalization.CultureInfo]::InvariantCulture).LocalDateTime
+        return $t.ToString("dd-MM HH:mm")
+    } catch { return "-" }
+}
+
+function Get-AdminHistoryQuad([string]$tk) {
+    $res = @{ Peak = $null; PeakAt = $null; Trough = $null; TroughAt = $null; FirstAt = $null }
+    if ([string]::IsNullOrWhiteSpace($tk)) { return $res }
+    if (-not (Test-Path $Global:GameDbPath)) { return $res }
+    try {
+        $db = Get-GameDb
+        if ($null -eq $db) { return $res }
+        $params = @{ t = [string]$tk }
+        $peak = @(Invoke-DbQuery -Connection $db -Sql "SELECT H, TimeIso FROM stock_history WHERE Ticker = @t ORDER BY H DESC LIMIT 1;" -Params $params)
+        if ($peak.Count -gt 0) { $res.Peak = [double]$peak[0].H; $res.PeakAt = [string]$peak[0].TimeIso }
+        $trough = @(Invoke-DbQuery -Connection $db -Sql "SELECT L, TimeIso FROM stock_history WHERE Ticker = @t ORDER BY L ASC LIMIT 1;" -Params $params)
+        if ($trough.Count -gt 0) { $res.Trough = [double]$trough[0].L; $res.TroughAt = [string]$trough[0].TimeIso }
+        $first = @(Invoke-DbQuery -Connection $db -Sql "SELECT TimeIso FROM stock_history WHERE Ticker = @t ORDER BY TimeIso ASC LIMIT 1;" -Params $params)
+        if ($first.Count -gt 0) { $res.FirstAt = [string]$first[0].TimeIso }
+    } catch { }
+    return $res
+}
+
+function Get-AdminProfileIpoDetail([string]$tk, $profileData, $companies, $stocks) {
+    $lines = @()
+    $price = 0.0
+    $name = $tk
+    foreach ($s in $stocks) {
+        if ([string]$s.Ticker -eq $tk) { $price = [double]$s.Price; $name = [string]$s.Name; break }
+    }
+    $company = $null
+    foreach ($c in $companies) {
+        if ([string]$c.Ticker -eq $tk) { $company = $c; break }
+    }
+    $quad = Get-AdminHistoryQuad $tk
+    $peak = 0.0
+    $peakAt = "-"
+    $trough = [double]::MaxValue
+    $troughAt = "-"
+    if ($null -ne $quad.Peak) { $peak = [double]$quad.Peak; $peakAt = Convert-AdminTimeIsoToLocal ([string]$quad.PeakAt) }
+    if ($null -ne $quad.Trough) { $trough = [double]$quad.Trough; $troughAt = Convert-AdminTimeIsoToLocal ([string]$quad.TroughAt) }
+    if ($price -gt $peak) { $peak = $price; $peakAt = [DateTime]::Now.ToString("dd-MM HH:mm") }
+    if ($price -gt 0 -and $price -lt $trough) { $trough = $price; $troughAt = [DateTime]::Now.ToString("dd-MM HH:mm") }
+    if ($trough -eq [double]::MaxValue) { $trough = 0.0 }
+    $lines += ("Saham            : {0} ({1})" -f $tk, $name)
+    $lines += ("Harga sekarang   : Rp {0:N2}" -f $price)
+    $lines += ("Puncak tertinggi : Rp {0:N2}  ({1})" -f $peak, $peakAt)
+    $lines += ("Lembah terendah  : Rp {0:N2}  ({1})" -f $trough, $troughAt)
+    $age = "-"
+    $listed = ""
+    if ($null -ne $company) {
+        $lp = $company.PSObject.Properties['ListedAt']
+        if ($null -ne $lp -and [string]$lp.Value -ne "") { $listed = [string]$lp.Value }
+    }
+    $lt = $null
+    if ($listed -ne "") {
+        try { $lt = [DateTimeOffset]::Parse($listed, [System.Globalization.CultureInfo]::InvariantCulture).LocalDateTime } catch { $lt = $null }
+    }
+    if ($null -eq $lt -and -not [string]::IsNullOrWhiteSpace([string]$quad.FirstAt)) {
+        try { $lt = [DateTimeOffset]::Parse([string]$quad.FirstAt, [System.Globalization.CultureInfo]::InvariantCulture).LocalDateTime } catch { $lt = $null }
+    }
+    if ($null -ne $lt) { $age = ("{0} hari {1} jam" -f [int]([DateTime]::Now - $lt).TotalDays, [int]([DateTime]::Now - $lt).Hours) }
+    $lines += ("Usia saham       : {0}" -f $age)
+    $buyers = @{}
+    $tradesPath = Join-Path $AdminRoot "Data\trades.json"
+    if (Test-Path $tradesPath) {
+        try {
+            $trades = @(Read-JsonSafe $tradesPath @())
+            $belt = 0
+            for ($i = $trades.Count - 1; $i -ge 0; $i--) {
+                $t = $trades[$i]
+                if ([string]$t.Ticker -ne $tk -or [string]$t.Side -ne "BELI") { continue }
+                $tr = [string]$t.Trader
+                if ($tr -ne "") { $buyers[$tr] = $true }
+                $belt++
+                if ($belt -ge 500) { break }
+            }
+        } catch { }
+    }
+    $lines += ("Jumlah pembeli   : {0} profil" -f $buyers.Count)
+    $pl = 0.0
+    if ($null -ne $profileData) {
+        $pf = $profileData.PSObject.Properties['Portfolio']
+        if ($null -ne $pf -and $null -ne $pf.Value) {
+            $tp = $pf.Value.PSObject.Properties[$tk]
+            if ($null -ne $tp) {
+                $sh = 0.0
+                $avg = 0.0
+                try { $sh = [double]$tp.Value.Shares } catch { }
+                try { $avg = [double]$tp.Value.AvgPrice } catch { }
+                if ($sh -gt 0) { $pl = ($sh * $price) - ($sh * $avg) }
+            }
+        }
+    }
+    $lines += ("Keuntungan profil: Rp {0:N2}" -f $pl)
+    if ($null -ne $company) {
+        $div = 0.0
+        $lembar = 0.0
+        $owner = ""
+        try { $div = [double]$company.DivPaid } catch { }
+        try { $lembar = [double]$company.Lembar } catch { }
+        try { $owner = [string]$company.Owner } catch { }
+        $lines += ("Perusahaan       : milik {0} | dividen dibayarkan Rp {1:N2} | {2:N0} lembar" -f $owner, $div, $lembar)
+    }
+    return ($lines -join [Environment]::NewLine)
+}
+
+function Show-AdminProfileDetail([string]$name) {
+    $path = Join-Path $AdminProfilesDir ($name + ".json")
+    $profileData = $null
+    if (Test-Path $path) { $profileData = Read-JsonSafe $path $null }
+    $dlg = New-Object System.Windows.Forms.Form
+    $dlg.Text = ("Detail Profil - {0}" -f $name)
+    $dlg.Width = 920
+    $dlg.Height = 700
+    $dlg.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen
+    $dlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+    $dlg.MaximizeBox = $false
+    $dlg.MinimizeBox = $false
+    $dlg.BackColor = $ColorBg
+
+    $txtProfil = New-Object System.Windows.Forms.TextBox
+    $txtProfil.Multiline = $true
+    $txtProfil.ReadOnly = $true
+    $txtProfil.ScrollBars = [System.Windows.Forms.ScrollBars]::Vertical
+    $txtProfil.Location = New-Object System.Drawing.Point(12, 12)
+    $txtProfil.Size = New-Object System.Drawing.Size(880, 120)
+    $txtProfil.BackColor = $ColorPanel
+    $txtProfil.ForeColor = $ColorText
+    $dlg.Controls.Add($txtProfil)
+
+    $lines = @()
+    $lines += ("Profil           : {0}" -f $name)
+    $money = 0.0
+    $lvl = 1
+    $play = 0.0
+    $lastStr = "-"
+    $smart = ""
+    if ($null -ne $profileData) {
+        try { if ($null -ne $profileData.Player.Money) { $money = [double]$profileData.Player.Money } } catch { }
+        try { if ($null -ne $profileData.Sectors.Clicker.Level) { $lvl = [int]$profileData.Sectors.Clicker.Level } } catch { }
+        try { if ($null -ne $profileData.Player.PlaytimeSec) { $play = [double]$profileData.Player.PlaytimeSec } } catch { }
+        if ($null -ne $profileData.Meta.LastSaveUtc) {
+            try {
+                $t = [DateTime]::Parse([string]$profileData.Meta.LastSaveUtc, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind)
+                $lastStr = $t.ToLocalTime().ToString("yyyy-MM-dd HH:mm")
+            } catch { }
+        }
+        $fl = $profileData.PSObject.Properties['Flags']
+        if ($null -ne $fl -and $null -ne $fl.Value) {
+            $su = $fl.Value.PSObject.Properties['SmartUses']
+            $cu = $fl.Value.PSObject.Properties['SmartCooldownUntil']
+            $uses = 0
+            if ($null -ne $su) { $uses = [int]$su.Value }
+            if ($null -ne $cu -and [string]$cu.Value -ne "") {
+                try {
+                    $until = [DateTimeOffset]::Parse([string]$cu.Value, [System.Globalization.CultureInfo]::InvariantCulture).LocalDateTime
+                    if ($until -gt [DateTime]::Now) { $smart = ("Smart Trading: uses {0} | cooldown sampai {1}" -f $uses, $until.ToString("HH:mm:ss")) }
+                    else { $smart = ("Smart Trading: uses {0} | cooldown SELESAI" -f $uses) }
+                } catch { $smart = ("Smart Trading: uses {0}" -f $uses) }
+            } else { $smart = ("Smart Trading: uses {0} | tanpa cooldown" -f $uses) }
+        }
+    }
+    $lock = Test-AdminProfileLock $name
+    $status = "Bebas"
+    if ($lock) { $status = ("TERKUNCI (PID {0})" -f $lock.Pid) }
+    $lines += ("Level / Cash     : Lv {0} | Rp {1:N2}" -f $lvl, $money)
+    $lines += ("Playtime         : {0:N1} jam" -f ($play / 3600.0))
+    $lines += ("Terakhir simpan  : {0}" -f $lastStr)
+    $lines += ("Status           : {0}" -f $status)
+    if ($smart -ne "") { $lines += $smart }
+    $txtProfil.Text = ($lines -join [Environment]::NewLine)
+
+    $lblIpo = New-Object System.Windows.Forms.Label
+    $lblIpo.Text = "Saham IPO milik profil (klik baris untuk detail):"
+    $lblIpo.AutoSize = $true
+    $lblIpo.ForeColor = $ColorText
+    $lblIpo.Location = New-Object System.Drawing.Point(12, 142)
+    $dlg.Controls.Add($lblIpo)
+
+    $lvwIpo = New-Object System.Windows.Forms.ListView
+    $lvwIpo.View = [System.Windows.Forms.View]::Details
+    $lvwIpo.FullRowSelect = $true
+    $lvwIpo.HideSelection = $false
+    $lvwIpo.Location = New-Object System.Drawing.Point(12, 165)
+    $lvwIpo.Size = New-Object System.Drawing.Size(880, 140)
+    [void]$lvwIpo.Columns.Add("Ticker", 90)
+    [void]$lvwIpo.Columns.Add("Nama", 170)
+    [void]$lvwIpo.Columns.Add("Harga (Rp)", 140)
+    [void]$lvwIpo.Columns.Add("Lembar", 110)
+    [void]$lvwIpo.Columns.Add("Dividen (Rp)", 140)
+    $dlg.Controls.Add($lvwIpo)
+
+    $txtIpo = New-Object System.Windows.Forms.TextBox
+    $txtIpo.Multiline = $true
+    $txtIpo.ReadOnly = $true
+    $txtIpo.ScrollBars = [System.Windows.Forms.ScrollBars]::Vertical
+    $txtIpo.Location = New-Object System.Drawing.Point(12, 315)
+    $txtIpo.Size = New-Object System.Drawing.Size(880, 310)
+    $txtIpo.BackColor = $ColorPanel
+    $txtIpo.ForeColor = $ColorText
+    $dlg.Controls.Add($txtIpo)
+
+    $companies = @(Read-AdminCompanies)
+    $stocks = @(Get-AdminStocks)
+    $owned = @()
+    foreach ($c in $companies) {
+        if ([string]$c.Owner -eq $name) { $owned += $c }
+    }
+    foreach ($c in $owned) {
+        $tk = [string]$c.Ticker
+        $price = 0.0
+        foreach ($s in $stocks) { if ([string]$s.Ticker -eq $tk) { $price = [double]$s.Price; break } }
+        $lembar = 0.0
+        $div = 0.0
+        try { $lembar = [double]$c.Lembar } catch { }
+        try { $div = [double]$c.DivPaid } catch { }
+        $item = New-Object System.Windows.Forms.ListViewItem($tk)
+        [void]$item.SubItems.Add([string]$c.Name)
+        [void]$item.SubItems.Add(("{0:N2}" -f $price))
+        [void]$item.SubItems.Add(("{0:N0}" -f $lembar))
+        [void]$item.SubItems.Add(("{0:N2}" -f $div))
+        [void]$lvwIpo.Items.Add($item)
+    }
+    if ($owned.Count -eq 0) { $txtIpo.Text = "(profil ini belum punya saham IPO)" }
+
+    $updateIpo = {
+        $sel = $lvwIpo.SelectedItems
+        if (-not $sel -or @($sel).Count -eq 0) { return }
+        $tk = [string]$sel[0].Text
+        try { $txtIpo.Text = Get-AdminProfileIpoDetail $tk $profileData $companies $stocks } catch { $txtIpo.Text = ("Error: " + $_.Exception.Message) }
+    }
+    $lvwIpo.Add_SelectedIndexChanged($updateIpo)
+    if ($lvwIpo.Items.Count -gt 0) { $lvwIpo.Items[0].Selected = $true; $lvwIpo.Items[0].Focused = $true; & $updateIpo }
+    [void]$dlg.ShowDialog()
+    $dlg.Dispose()
+}
+
+$lvwProfiles.Add_MouseDoubleClick({
+    $sel = $lvwProfiles.SelectedItems
+    if (-not $sel -or @($sel).Count -eq 0) { return }
+    $name = [string]$sel[0].SubItems[1].Text
+    Show-AdminProfileDetail $name
+})
 
 $btnProfilDelete.Add_Click({
     $sel = $lvwProfiles.SelectedItems
