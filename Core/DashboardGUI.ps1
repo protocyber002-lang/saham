@@ -2604,7 +2604,12 @@ $finEmbedTop = New-Object System.Windows.Forms.Panel
 $finEmbedTop.Dock = [System.Windows.Forms.DockStyle]::Top
 $finEmbedTop.Height = 46
 $finEmbedTop.BackColor = $ColorBg
-$panelFinEmbed.Controls.Add($finEmbedTop)
+# CATATAN urutan Controls.Add: di WinForms kontrol yang ditambahkan TERAKHIR
+# di-dock PELING DULU. Maka TabControl (Fill) harus ditambahkan lebih dulu dan
+# panel judul (Top) lebih akhir - jika terbalik, Fill menempati seluruh panel dan
+# bar sub tab TabControl tertutup panel judul (bug lama yang membuat sub tab
+# Neraca/Buku Besar/SAHAM/NONSAHAM tidak terlihat).
+# Add($finEmbedTop) dipindah ke setelah Add($tabsFinEmbed) di bawah.
 
 $btnFinEmbedClose = Create-ActionButton "Tutup" 0 0 90 34 $ColorBg
 $btnFinEmbedClose.Dock = [System.Windows.Forms.DockStyle]::Right
@@ -2623,6 +2628,9 @@ $finEmbedTop.Controls.Add($lblFinEmbedTitle)
 $tabsFinEmbed = New-Object System.Windows.Forms.TabControl
 $tabsFinEmbed.Dock = [System.Windows.Forms.DockStyle]::Fill
 $panelFinEmbed.Controls.Add($tabsFinEmbed)
+# Tambahkan panel judul SETELAH TabControl agar di-dock lebih dulu di atas;
+# TabControl (Fill) mengisi sisa ruang DI BAWAHNYA sehingga bar sub tab terlihat.
+$panelFinEmbed.Controls.Add($finEmbedTop)
 
 # --- Sub-tab NERACA (ringkasan per kategori) ---
 $tabFinEmbedNeraca = New-Object System.Windows.Forms.TabPage
