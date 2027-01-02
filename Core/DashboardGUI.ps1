@@ -2454,14 +2454,13 @@ function Get-IpoStockDetail([string]$tk) {
         # keuntungan profil yang login atas saham ini
         try {
             if (($null -ne $Global:GameState) -and ($null -ne $Global:GameState.Portfolio)) {
-                $pp = $Global:GameState.Portfolio.PSObject.Properties[$tk]
-                if ($null -ne $pp) {
+                $portfolio = $Global:GameState.Portfolio
+                if ($portfolio.ContainsKey($tk)) {
+                    $pp = $portfolio[$tk]
                     $sh = 0.0
                     $avg = 0.0
-                    $shp2 = $pp.Value.PSObject.Properties['Shares']
-                    if ($null -ne $shp2) { try { $sh = [double]$shp2.Value } catch { } }
-                    $ap = $pp.Value.PSObject.Properties['AvgPrice']
-                    if ($null -ne $ap) { try { $avg = [double]$ap.Value } catch { } }
+                    try { $sh = [double]$pp.Shares } catch { }
+                    try { $avg = [double]$pp.AvgPrice } catch { }
                     if ($sh -gt 0) { $d.PL = ($sh * $d.Price) - ($sh * $avg) }
                 }
             }
@@ -8198,6 +8197,7 @@ function Get-PapanTrenRow([string]$Ticker, [string]$ListedLocalIso) {
 }
 
 function Update-PapanData {
+    $papanSection = "init"
     try {
         $windowText = [string]$cboPapanWindow.SelectedItem
         $windowSec = 0
@@ -8206,11 +8206,13 @@ function Update-PapanData {
         $cutLocal = ""
         if ($windowSec -gt 0) { $cutLocal = [DateTime]::Now.AddSeconds(-1.0 * $windowSec).ToString("o") }
 
+        $papanSection = "data"
         $stocks = @(Load-StocksData)
         $companies = @(Get-CompaniesDB)
         $trades = @(Get-PapanTrades $windowSec)
         $lv = $script:PapanLists
 
+        $papanSection = "transaksi"
         # --- Paling dibeli / paling sepi (berbasis transaksi, mengikuti window) ---
         $lv.Dibeli.Items.Clear()
         $rank = 0
@@ -8225,6 +8227,7 @@ function Update-PapanData {
             Add-PapanRow $lv.Sepi ([string[]]@([string]$rank, [string]$t.Ticker, [string][int]$t.Transaksi, ([int][double]$t.BeliQty).ToString(), ([int][double]$t.JualQty).ToString())) $null
         }
 
+        $papanSection = "kuat/lemah"
         # --- Kuat / lemah: level harga (kini) & performansi sejak pendaftaran ---
         $perfRows = @()
         foreach ($c in $companies) {
@@ -8252,6 +8255,7 @@ function Update-PapanData {
         $rank = 0
         foreach ($p in $perfBottom) { $rank++; Add-PapanRow $lv.Lemah ([string[]]@('Performansi', [string]$rank, $p.Ticker, (Format-Rupiah $p.HargaKini), ([string][Math]::Round([double]$p.Perf, 2) + '%'))) ([System.Drawing.Color]::FromArgb(255, 120, 120)) }
 
+        $papanSection = "stabil"
         # --- Paling stabil (volatilitas terendah, mengikuti window) ---
         $stabRows = @()
         foreach ($r in @(Get-PapanStabil $cutLocal)) {
@@ -8268,6 +8272,7 @@ function Update-PapanData {
             Add-PapanRow $lv.Stabil ([string[]]@([string]$rank, $r.Ticker, ([string][Math]::Round([double]$r.Vol, 3) + '%'), (Format-Rupiah $r.Range), (Format-Rupiah $r.Avg), [string]$r.N)) $null
         }
 
+        $papanSection = "tren"
         # --- Konsisten sejak pendaftaran (NAIK / STABIL / TURUN) ---
         $trenRows = @()
         foreach ($c in $companies) {
@@ -8297,7 +8302,9 @@ function Update-PapanData {
 
         if ($null -ne $script:PapanStamp) { $script:PapanStamp.Text = ("Diperbarui " + [DateTime]::Now.ToString("HH:mm:ss") + " (on-demand)") }
     } catch {
-        if ($null -ne $script:PapanStamp) { $script:PapanStamp.Text = ("Papan error: " + $_.Exception.Message) }
+        $papanMsg = ("Papan Saham [{0}]: {1}" -f $papanSection, $_.Exception.Message)
+        if ($null -ne $script:PapanStamp) { $script:PapanStamp.Text = $papanMsg }
+        try { Write-GameEventLog $papanMsg } catch { }
     }
 }
 
