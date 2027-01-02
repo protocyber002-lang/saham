@@ -2513,6 +2513,9 @@ $tabControl.TabPages.Add($tabWork)
 $tabFin = New-Object System.Windows.Forms.TabPage
 $tabFin.Text = "  Finansial  "
 $tabFin.BackColor = $ColorPanel
+# Padding pada tab page memberi margin panel tertanam dari tepi window;
+# hanya memengaruhi kontrol Dock (panel tertanam), tidak kontrol ber-Location.
+$tabFin.Padding = New-Object System.Windows.Forms.Padding -ArgumentList 12
 $tabControl.TabPages.Add($tabFin)
 
 $lblFinTitle = New-Object System.Windows.Forms.Label
@@ -2636,41 +2639,44 @@ $panelFinEmbed.Controls.Add($finEmbedTop)
 $tabFinEmbedNeraca = New-Object System.Windows.Forms.TabPage
 $tabFinEmbedNeraca.Text = "  Neraca  "
 $tabFinEmbedNeraca.BackColor = $ColorPanel
+# Padding memberi margin tabel dari tepi sub tab/window. Docking kanonik:
+# ListView (Fill) ditambahkan lebih dulu, totals (Top) lebih akhir.
+$tabFinEmbedNeraca.Padding = New-Object System.Windows.Forms.Padding -ArgumentList 12
 $tabsFinEmbed.TabPages.Add($tabFinEmbedNeraca)
 
 $lblFinEmbedTotals = New-Object System.Windows.Forms.Label
 $lblFinEmbedTotals.Text = "Masuk: Rp 0   |   Keluar: Rp 0   |   Netto: Rp 0"
 $lblFinEmbedTotals.Font = New-Object System.Drawing.Font("Segoe UI", 11, [System.Drawing.FontStyle]::Bold)
-$lblFinEmbedTotals.Location = New-Object System.Drawing.Point(12, 32)
-$lblFinEmbedTotals.AutoSize = $true
-$tabFinEmbedNeraca.Controls.Add($lblFinEmbedTotals)
+$lblFinEmbedTotals.Dock = [System.Windows.Forms.DockStyle]::Top
+$lblFinEmbedTotals.Height = 30
+$lblFinEmbedTotals.AutoSize = $false
+$lblFinEmbedTotals.TextAlign = [System.Drawing.ContentAlignment]::MiddleLeft
 
 $lvFinSummary = New-Object System.Windows.Forms.ListView
 $lvFinSummary.View = [System.Windows.Forms.View]::Details
 $lvFinSummary.FullRowSelect = $true
 $lvFinSummary.GridLines = $true
-$lvFinSummary.Location = New-Object System.Drawing.Point(12, 68)
-$lvFinSummary.Size = New-Object System.Drawing.Size(860, 450)
-$lvFinSummary.Anchor = ([System.Windows.Forms.AnchorStyles]::Top -bor [System.Windows.Forms.AnchorStyles]::Left -bor [System.Windows.Forms.AnchorStyles]::Right)
+$lvFinSummary.Dock = [System.Windows.Forms.DockStyle]::Fill
 [void]$lvFinSummary.Columns.Add("No", 50)
 [void]$lvFinSummary.Columns.Add("Kategori", 200)
 [void]$lvFinSummary.Columns.Add("Arah", 90)
 [void]$lvFinSummary.Columns.Add("Jumlah Transaksi", 150)
 [void]$lvFinSummary.Columns.Add("Total (Rp)", 190)
 $tabFinEmbedNeraca.Controls.Add($lvFinSummary)
-$tabFinEmbedNeraca.Controls.SetChildIndex($lvFinSummary, 1)
+$tabFinEmbedNeraca.Controls.Add($lblFinEmbedTotals)
 
 # --- Sub-tab BUKU BESAR (transaksi terbaru) ---
 $tabFinEmbedLedger = New-Object System.Windows.Forms.TabPage
 $tabFinEmbedLedger.Text = "  Buku Besar  "
 $tabFinEmbedLedger.BackColor = $ColorPanel
+$tabFinEmbedLedger.Padding = New-Object System.Windows.Forms.Padding -ArgumentList 12
 $tabsFinEmbed.TabPages.Add($tabFinEmbedLedger)
 
 $finEmbedStrip = New-Object System.Windows.Forms.Panel
 $finEmbedStrip.Dock = [System.Windows.Forms.DockStyle]::Top
 $finEmbedStrip.Height = 36
 $finEmbedStrip.BackColor = $ColorBg
-$tabFinEmbedLedger.Controls.Add($finEmbedStrip)
+# Add($finEmbedStrip) dipindah ke setelah Add($lvFinLedger) (docking kanonik).
 
 $lblFinEmbedDir = New-Object System.Windows.Forms.Label
 $lblFinEmbedDir.Text = "Arah:"
@@ -2721,7 +2727,9 @@ $lvFinLedger.Dock = [System.Windows.Forms.DockStyle]::Fill
 [void]$lvFinLedger.Columns.Add("Jumlah (Rp)", 140)
 [void]$lvFinLedger.Columns.Add("Detail", 300)
 $tabFinEmbedLedger.Controls.Add($lvFinLedger)
-$tabFinEmbedLedger.Controls.SetChildIndex($lvFinLedger, 1)
+# Urutan Add kanonik: ListView (Fill) lebih dulu, strip filter (Top) menyusul,
+# label peringatan (Bottom) paling akhir - margin mengikuti Padding tab page.
+$tabFinEmbedLedger.Controls.Add($finEmbedStrip)
 
 $lblFinEmbedWarn = New-Object System.Windows.Forms.Label
 $lblFinEmbedWarn.Text = ""
@@ -2738,31 +2746,31 @@ function New-FinGroupTab([string]$Title, [string]$Group) {
     $tp = New-Object System.Windows.Forms.TabPage
     $tp.Text = "  $Title  "
     $tp.BackColor = $ColorPanel
+    # Margin tabel dari tepi sub tab/window via Padding + docking kanonik:
+    # recent (Fill) ditambah lebih dulu, summary (Top) menyusul, totals (Top) terakhir.
+    $tp.Padding = New-Object System.Windows.Forms.Padding -ArgumentList 12
     $totals = New-Object System.Windows.Forms.Label
-    $totals.Location = New-Object System.Drawing.Point(12, 12)
-    $totals.AutoSize = $true
+    $totals.Dock = [System.Windows.Forms.DockStyle]::Top
+    $totals.Height = 30
+    $totals.AutoSize = $false
+    $totals.TextAlign = [System.Drawing.ContentAlignment]::MiddleLeft
     $totals.Font = New-Object System.Drawing.Font("Segoe UI", 11, [System.Drawing.FontStyle]::Bold)
-    $tp.Controls.Add($totals)
     $lvSum = New-Object System.Windows.Forms.ListView
     $lvSum.View = [System.Windows.Forms.View]::Details
     $lvSum.FullRowSelect = $true
     $lvSum.GridLines = $true
-    $lvSum.Location = New-Object System.Drawing.Point(12, 44)
-    $lvSum.Size = New-Object System.Drawing.Size(860, 170)
-    $lvSum.Anchor = ([System.Windows.Forms.AnchorStyles]::Top -bor [System.Windows.Forms.AnchorStyles]::Left -bor [System.Windows.Forms.AnchorStyles]::Right)
+    $lvSum.Dock = [System.Windows.Forms.DockStyle]::Top
+    $lvSum.Height = 170
     [void]$lvSum.Columns.Add("No", 50)
     [void]$lvSum.Columns.Add("Kategori", 200)
     [void]$lvSum.Columns.Add("Arah", 90)
     [void]$lvSum.Columns.Add("Jumlah Transaksi", 150)
     [void]$lvSum.Columns.Add("Total (Rp)", 190)
-    $tp.Controls.Add($lvSum)
     $lvRecent = New-Object System.Windows.Forms.ListView
     $lvRecent.View = [System.Windows.Forms.View]::Details
     $lvRecent.FullRowSelect = $true
     $lvRecent.GridLines = $true
-    $lvRecent.Location = New-Object System.Drawing.Point(12, 224)
-    $lvRecent.Size = New-Object System.Drawing.Size(860, 290)
-    $lvRecent.Anchor = ([System.Windows.Forms.AnchorStyles]::Top -bor [System.Windows.Forms.AnchorStyles]::Bottom -bor [System.Windows.Forms.AnchorStyles]::Left -bor [System.Windows.Forms.AnchorStyles]::Right)
+    $lvRecent.Dock = [System.Windows.Forms.DockStyle]::Fill
     [void]$lvRecent.Columns.Add("No", 55)
     [void]$lvRecent.Columns.Add("Waktu", 150)
     [void]$lvRecent.Columns.Add("Kategori", 170)
@@ -2770,6 +2778,8 @@ function New-FinGroupTab([string]$Title, [string]$Group) {
     [void]$lvRecent.Columns.Add("Jumlah (Rp)", 140)
     [void]$lvRecent.Columns.Add("Detail", 300)
     $tp.Controls.Add($lvRecent)
+    $tp.Controls.Add($lvSum)
+    $tp.Controls.Add($totals)
     $tabsFinEmbed.TabPages.Add($tp)
     return @{ Tab = $tp; Totals = $totals; Summary = $lvSum; Recent = $lvRecent; Group = $Group }
 }
@@ -2899,7 +2909,8 @@ function Update-FinEmbedData {
         foreach ($gName in @('SAHAM', 'NONSAHAM')) {
             $gInfo = $script:FinGroups[$gName]
             $isSaham = ($gName -eq 'SAHAM')
-            $gSum = @($sum | Where-Object { $isSaham -eq ($script:FinSahamCategories -contains [string]$_.Category) })
+            # Batas maksimal 10 baris per tabel di sub tab grup (ringkasan & transaksi).
+            $gSum = @($sum | Where-Object { $isSaham -eq ($script:FinSahamCategories -contains [string]$_.Category) } | Select-Object -First 10)
             $gIn = 0.0; $gOut = 0.0
             foreach ($s2 in $gSum) {
                 if ([string]$s2.Direction -eq "MASUK") { $gIn += [double]$s2.Total }
@@ -2909,7 +2920,7 @@ function Update-FinEmbedData {
             if (($gIn - $gOut) -ge 0) { $gInfo.Totals.ForeColor = $ColorSuccess }
             else { $gInfo.Totals.ForeColor = [System.Drawing.Color]::FromArgb(255, 90, 90) }
             Fill-FinSummaryList $gInfo.Summary $gSum
-            $gRows = @($recentBig | Where-Object { $isSaham -eq ($script:FinSahamCategories -contains [string]$_.Category) } | Select-Object -First $limitSel)
+            $gRows = @($recentBig | Where-Object { $isSaham -eq ($script:FinSahamCategories -contains [string]$_.Category) } | Select-Object -First ([Math]::Min(10, $limitSel)))
             Fill-FinRecentList $gInfo.Recent $gRows
         }
     }
