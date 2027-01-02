@@ -8131,6 +8131,257 @@ $script:txtGameLog.Dock = [System.Windows.Forms.DockStyle]::Fill
 $tabLog.Controls.Add($script:txtGameLog)
 $tabControl.TabPages.Add($tabLog)
 
+# ===== PAPAN SAHAM (leaderboard kategori, on-demand) =====
+function New-PapanListView($parent, [string[]]$cols, [int[]]$widths) {
+    $lv = New-Object System.Windows.Forms.ListView
+    $lv.View = [System.Windows.Forms.View]::Details
+    $lv.FullRowSelect = $true
+    $lv.GridLines = $true
+    $lv.Dock = [System.Windows.Forms.DockStyle]::Fill
+    for ($i = 0; $i -lt $cols.Count; $i++) { [void]$lv.Columns.Add($cols[$i], $widths[$i]) }
+    $parent.Controls.Add($lv)
+    return $lv
+}
+
+function Add-PapanRow($lv, [string[]]$values, $foreColor) {
+    $item = New-Object System.Windows.Forms.ListViewItem($values[0])
+    for ($i = 1; $i -lt $values.Count; $i++) { [void]$item.SubItems.Add($values[$i]) }
+    if ($null -ne $foreColor) { $item.ForeColor = $foreColor }
+    [void]$lv.Items.Add($item)
+}
+
+function Get-PapanTrades([int]$WindowSec) {
+    # Agregat transaksi per ticker. Filter waktu memakai Sec (unix detik, numerik
+    # dan tidak tergantung format string waktu).
+    try {
+        $db = Get-GameDb
+        if ($null -eq $db) { return @() }
+        $sql = "SELECT Ticker, SUM(CASE WHEN Side='BELI' THEN Qty ELSE 0 END) AS BeliQty, SUM(CASE WHEN Side='JUAL' THEN Qty ELSE 0 END) AS JualQty, COUNT(*) AS Transaksi FROM trades"
+        $params = @{}
+        if ($WindowSec -gt 0) { $sql += " WHERE Sec >= @cut"; $params.cut = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - $WindowSec }
+        $sql += " GROUP BY Ticker"
+        return @(Invoke-DbQuery -Connection $db -Sql $sql -Params $params)
+    } catch { return @() }
+}
+
+function Get-PapanStabil([string]$CutLocalIso) {
+    # Volatilitas per ticker dari candle: range (MaxH-MinL) thd rata-rata close.
+    try {
+        $db = Get-GameDb
+        if ($null -eq $db) { return @() }
+        $sql = "SELECT Ticker, MAX(H) AS MaxH, MIN(L) AS MinL, AVG(C) AS AvgC, COUNT(*) AS N FROM stock_history"
+        $params = @{}
+        if (-not [string]::IsNullOrWhiteSpace($CutLocalIso)) { $sql += " WHERE TimeIso >= @cut"; $params.cut = $CutLocalIso }
+        $sql += " GROUP BY Ticker"
+        return @(Invoke-DbQuery -Connection $db -Sql $sql -Params $params)
+    } catch { return @() }
+}
+
+function Get-PapanTrenRow([string]$Ticker, [string]$ListedLocalIso) {
+    # Hitung komposisi candle naik/turun sejak pendaftaran untuk SATU ticker.
+    # ListedLocalIso dikonversi ke format lokal agar bisa dibandingkan dengan TimeIso.
+    try {
+        $db = Get-GameDb
+        if ($null -eq $db) { return $null }
+        $cmd = $db.CreateCommand()
+        $cmd.CommandText = "SELECT COUNT(*) AS N, SUM(CASE WHEN C>O THEN 1 ELSE 0 END) AS UpN, SUM(CASE WHEN C<O THEN 1 ELSE 0 END) AS DownN FROM stock_history WHERE Ticker = @t AND TimeIso >= @listed;"
+        $cmd.CommandTimeout = 10
+        $null = $cmd.Parameters.AddWithValue("@t", [string]$Ticker)
+        $null = $cmd.Parameters.AddWithValue("@listed", $ListedLocalIso)
+        $reader = $cmd.ExecuteReader()
+        try {
+            if (-not $reader.Read()) { return $null }
+            return @{ N = [int]$reader.GetValue(0); UpN = [int]$reader.GetValue(1); DownN = [int]$reader.GetValue(2) }
+        } finally { $reader.Dispose() }
+    } catch { return $null }
+    finally { if ($null -ne $cmd) { try { $cmd.Dispose() } catch { } } }
+}
+
+function Update-PapanData {
+    try {
+        $windowText = [string]$cboPapanWindow.SelectedItem
+        $windowSec = 0
+        if ($windowText -eq '1 jam') { $windowSec = 3600 }
+        elseif ($windowText -eq '24 jam') { $windowSec = 86400 }
+        $cutLocal = ""
+        if ($windowSec -gt 0) { $cutLocal = [DateTime]::Now.AddSeconds(-1.0 * $windowSec).ToString("o") }
+
+        $stocks = @(Load-StocksData)
+        $companies = @(Get-CompaniesDB)
+        $trades = @(Get-PapanTrades $windowSec)
+        $lv = $script:PapanLists
+
+        # --- Paling dibeli / paling sepi (berbasis transaksi, mengikuti window) ---
+        $lv.Dibeli.Items.Clear()
+        $rank = 0
+        foreach ($t in @($trades | Where-Object { [double]$_.BeliQty -gt 0 } | Sort-Object { [double]$_.BeliQty } -Descending | Select-Object -First 10)) {
+            $rank++
+            Add-PapanRow $lv.Dibeli ([string[]]@([string]$rank, [string]$t.Ticker, ([int][double]$t.BeliQty).ToString(), ([int][double]$t.JualQty).ToString(), [string][int]$t.Transaksi)) $null
+        }
+        $lv.Sepi.Items.Clear()
+        $rank = 0
+        foreach ($t in @($trades | Where-Object { [int]$t.Transaksi -gt 0 } | Sort-Object { [int]$_.Transaksi } | Select-Object -First 10)) {
+            $rank++
+            Add-PapanRow $lv.Sepi ([string[]]@([string]$rank, [string]$t.Ticker, [string][int]$t.Transaksi, ([int][double]$t.BeliQty).ToString(), ([int][double]$t.JualQty).ToString())) $null
+        }
+
+        # --- Kuat / lemah: level harga (kini) & performansi sejak pendaftaran ---
+        $perfRows = @()
+        foreach ($c in $companies) {
+            $hp = 0.0
+            try { $hp = [double]$c.HargaPapan } catch { }
+            if ($hp -le 0) { continue }
+            $st = $stocks | Where-Object { [string]$_.Ticker -eq [string]$c.Ticker } | Select-Object -First 1
+            if (-not $st) { continue }
+            $perfRows += [PSCustomObject]@{ Ticker = [string]$c.Ticker; Perf = (([double]$st.Price - $hp) / $hp) * 100.0; HargaPapan = $hp; HargaKini = [double]$st.Price }
+        }
+        $hargaTop = @($stocks | Where-Object { [double]$_.Price -gt 0 } | Sort-Object { [double]$_.Price } -Descending | Select-Object -First 10)
+        $hargaBottom = @($stocks | Where-Object { [double]$_.Price -gt 0 } | Sort-Object { [double]$_.Price } | Select-Object -First 10)
+        $perfTop = @($perfRows | Sort-Object Perf -Descending | Select-Object -First 10)
+        $perfBottom = @($perfRows | Sort-Object Perf | Select-Object -First 10)
+        $perfOf = { param($tk) $r = $perfRows | Where-Object { $_.Ticker -eq $tk } | Select-Object -First 1; if ($null -ne $r) { [string][Math]::Round([double]$r.Perf, 2) } else { "-" } }
+
+        $lv.Kuat.Items.Clear()
+        $rank = 0
+        foreach ($s in $hargaTop) { $rank++; Add-PapanRow $lv.Kuat ([string[]]@('Harga', [string]$rank, [string]$s.Ticker, (Format-Rupiah [double]$s.Price), (& $perfOf $s.Ticker))) $ColorSuccess }
+        $rank = 0
+        foreach ($p in $perfTop) { $rank++; Add-PapanRow $lv.Kuat ([string[]]@('Performansi', [string]$rank, $p.Ticker, (Format-Rupiah $p.HargaKini), ([string][Math]::Round([double]$p.Perf, 2) + '%')) $ColorSuccess }
+        $lv.Lemah.Items.Clear()
+        $rank = 0
+        foreach ($s in $hargaBottom) { $rank++; Add-PapanRow $lv.Lemah ([string[]]@('Harga', [string]$rank, [string]$s.Ticker, (Format-Rupiah [double]$s.Price), (& $perfOf $s.Ticker))) ([System.Drawing.Color]::FromArgb(255, 120, 120)) }
+        $rank = 0
+        foreach ($p in $perfBottom) { $rank++; Add-PapanRow $lv.Lemah ([string[]]@('Performansi', [string]$rank, $p.Ticker, (Format-Rupiah $p.HargaKini), ([string][Math]::Round([double]$p.Perf, 2) + '%')) ([System.Drawing.Color]::FromArgb(255, 120, 120)) }
+
+        # --- Paling stabil (volatilitas terendah, mengikuti window) ---
+        $stabRows = @()
+        foreach ($r in @(Get-PapanStabil $cutLocal)) {
+            $n = [int]$r.N
+            $avg = [double]$r.AvgC
+            if ($n -lt 2 -or $avg -le 0) { continue }
+            $range = [double]$r.MaxH - [double]$r.MinL
+            $stabRows += [PSCustomObject]@{ Ticker = [string]$r.Ticker; Vol = ($range / $avg) * 100.0; Range = $range; Avg = $avg; N = $n }
+        }
+        $lv.Stabil.Items.Clear()
+        $rank = 0
+        foreach ($r in @($stabRows | Sort-Object Vol | Select-Object -First 10)) {
+            $rank++
+            Add-PapanRow $lv.Stabil ([string[]]@([string]$rank, $r.Ticker, ([string][Math]::Round([double]$r.Vol, 3) + '%'), (Format-Rupiah $r.Range), (Format-Rupiah $r.Avg), [string]$r.N)) $null
+        }
+
+        # --- Konsisten sejak pendaftaran (NAIK / STABIL / TURUN) ---
+        $trenRows = @()
+        foreach ($c in $companies) {
+            $hp = 0.0
+            try { $hp = [double]$c.HargaPapan } catch { }
+            $st = $stocks | Where-Object { [string]$_.Ticker -eq [string]$c.Ticker } | Select-Object -First 1
+            if ($hp -le 0 -or -not $st) { continue }
+            $listedLocal = ""
+            try { $listedLocal = ([DateTimeOffset]::Parse([string]$c.ListedAt, [System.Globalization.CultureInfo]::InvariantCulture).LocalDateTime).ToString("o") } catch { continue }
+            $agg = Get-PapanTrenRow $c.Ticker $listedLocal
+            if ($null -eq $agg -or [int]$agg.N -eq 0) { continue }
+            $perf = (([double]$st.Price - $hp) / $hp) * 100.0
+            $upRatio = [double]$agg.UpN / [int]$agg.N
+            $downRatio = [double]$agg.DownN / [int]$agg.N
+            $klass = "STABIL"; $sortKey = 1
+            if ($perf -gt 0 -and $upRatio -ge 0.55) { $klass = "NAIK"; $sortKey = 0 }
+            elseif ($perf -lt 0 -and $downRatio -ge 0.55) { $klass = "TURUN"; $sortKey = 2 }
+            $trenRows += [PSCustomObject]@{ Ticker = [string]$c.Ticker; Klass = $klass; SortKey = $sortKey; Perf = $perf; UpPct = $upRatio * 100.0; DownPct = $downRatio * 100.0; Listed = $listedLocal }
+        }
+        $lv.Tren.Items.Clear()
+        foreach ($r in @($trenRows | Sort-Object @{ Expression = 'SortKey' }, @{ Expression = 'Perf'; Descending = $true })) {
+            $fc = $ColorSuccess
+            if ($r.Klass -eq "TURUN") { $fc = [System.Drawing.Color]::FromArgb(255, 120, 120) }
+            elseif ($r.Klass -eq "STABIL") { $fc = [System.Drawing.Color]::Gray }
+            Add-PapanRow $lv.Tren ([string[]]@($r.Ticker, $r.Klass, ([string][Math]::Round([double]$r.Perf, 2) + '%'), ([string][Math]::Round([double]$r.UpPct, 1) + '%'), ([string][Math]::Round([double]$r.DownPct, 1) + '%'), $r.Listed)) $fc
+        }
+
+        if ($null -ne $script:PapanStamp) { $script:PapanStamp.Text = ("Diperbarui " + [DateTime]::Now.ToString("HH:mm:ss") + " (on-demand)") }
+    } catch {
+        if ($null -ne $script:PapanStamp) { $script:PapanStamp.Text = ("Papan error: " + $_.Exception.Message) }
+    }
+}
+
+# ===== TAB PAPAN SAHAM (leaderboard kategori, muat on-demand) =====
+$tabPapan = New-Object System.Windows.Forms.TabPage
+$tabPapan.Text = "  Papan Saham  "
+$tabPapan.BackColor = $ColorPanel
+$tabPapan.Padding = New-Object System.Windows.Forms.Padding -ArgumentList 12
+$tabControl.TabPages.Add($tabPapan)
+
+# Docking kanonik: Fill lebih dulu, Top menyusul, Bottom paling akhir.
+$tabsPapan = New-Object System.Windows.Forms.TabControl
+$tabsPapan.Dock = [System.Windows.Forms.DockStyle]::Fill
+$tabPapan.Controls.Add($tabsPapan)
+
+$panelPapanStrip = New-Object System.Windows.Forms.Panel
+$panelPapanStrip.Dock = [System.Windows.Forms.DockStyle]::Top
+$panelPapanStrip.Height = 40
+$panelPapanStrip.BackColor = $ColorBg
+$tabPapan.Controls.Add($panelPapanStrip)
+
+$lblPapanWindow = New-Object System.Windows.Forms.Label
+$lblPapanWindow.Text = "Window:"
+$lblPapanWindow.AutoSize = $true
+$lblPapanWindow.ForeColor = $ColorText
+$lblPapanWindow.Location = New-Object System.Drawing.Point(10, 13)
+$panelPapanStrip.Controls.Add($lblPapanWindow)
+
+$cboPapanWindow = New-Object System.Windows.Forms.ComboBox
+$cboPapanWindow.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
+[void]$cboPapanWindow.Items.Add("1 jam")
+[void]$cboPapanWindow.Items.Add("24 jam")
+[void]$cboPapanWindow.Items.Add("Semua")
+$cboPapanWindow.SelectedIndex = 2
+$cboPapanWindow.Location = New-Object System.Drawing.Point(70, 9)
+$cboPapanWindow.Size = New-Object System.Drawing.Size(100, 24)
+$panelPapanStrip.Controls.Add($cboPapanWindow)
+
+$btnPapanRefresh = New-Object System.Windows.Forms.Button
+$btnPapanRefresh.Text = "Refresh"
+$btnPapanRefresh.Location = New-Object System.Drawing.Point(180, 7)
+$btnPapanRefresh.Size = New-Object System.Drawing.Size(100, 28)
+$btnPapanRefresh.BackColor = $ColorSuccess
+$btnPapanRefresh.ForeColor = [System.Drawing.Color]::White
+$btnPapanRefresh.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+$panelPapanStrip.Controls.Add($btnPapanRefresh)
+
+$script:PapanStamp = New-Object System.Windows.Forms.Label
+$script:PapanStamp.Text = ""
+$script:PapanStamp.AutoSize = $true
+$script:PapanStamp.ForeColor = [System.Drawing.Color]::Gray
+$script:PapanStamp.Location = New-Object System.Drawing.Point(290, 13)
+$panelPapanStrip.Controls.Add($script:PapanStamp)
+
+$lblPapanNote = New-Object System.Windows.Forms.Label
+$lblPapanNote.Text = "Window berlaku untuk transaksi (dibeli/sepi) & stabilitas; performansi & tren selalu sejak pendaftaran. Data dimuat on-demand."
+$lblPapanNote.Dock = [System.Windows.Forms.DockStyle]::Bottom
+$lblPapanNote.Height = 22
+$lblPapanNote.TextAlign = [System.Drawing.ContentAlignment]::MiddleLeft
+$lblPapanNote.ForeColor = [System.Drawing.Color]::Gray
+$tabPapan.Controls.Add($lblPapanNote)
+
+$script:PapanLists = @{}
+$papanDefs = @(
+    @{ Key = 'Dibeli'; Title = '  Paling Dibeli  '; Cols = @('Peringkat', 'Ticker', 'Beli (lembar)', 'Jual (lembar)', 'Transaksi'); Widths = @(70, 100, 130, 130, 100) },
+    @{ Key = 'Sepi'; Title = '  Paling Sepi  '; Cols = @('Peringkat', 'Ticker', 'Transaksi', 'Beli (lembar)', 'Jual (lembar)'); Widths = @(70, 100, 100, 130, 130) },
+    @{ Key = 'Kuat'; Title = '  Paling Kuat  '; Cols = @('Papan', 'Peringkat', 'Ticker', 'Harga (Rp)', 'Performansi'); Widths = @(110, 70, 100, 140, 120) },
+    @{ Key = 'Lemah'; Title = '  Paling Lemah  '; Cols = @('Papan', 'Peringkat', 'Ticker', 'Harga (Rp)', 'Performansi'); Widths = @(110, 70, 100, 140, 120) },
+    @{ Key = 'Stabil'; Title = '  Paling Stabil  '; Cols = @('Peringkat', 'Ticker', 'Volatilitas', 'Range (Rp)', 'Rata-rata (Rp)', 'Candle'); Widths = @(70, 100, 110, 140, 140, 80) },
+    @{ Key = 'Tren'; Title = '  Tren sejak Pendaftaran  '; Cols = @('Ticker', 'Klasifikasi', 'Performansi', 'Candle Naik', 'Candle Turun', 'Sejak'); Widths = @(100, 100, 110, 110, 110, 175) }
+)
+foreach ($d in $papanDefs) {
+    $tp = New-Object System.Windows.Forms.TabPage
+    $tp.Text = $d.Title
+    $tp.BackColor = $ColorPanel
+    $tp.Padding = New-Object System.Windows.Forms.Padding -ArgumentList 8
+    $tabsPapan.TabPages.Add($tp)
+    $script:PapanLists[$d.Key] = New-PapanListView $tp $d.Cols $d.Widths
+}
+
+$tabPapan.Add_Enter({ Update-PapanData })
+$btnPapanRefresh.Add_Click({ Update-PapanData })
+$cboPapanWindow.Add_SelectedIndexChanged({ Update-PapanData })
+
 $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = 1000
 $timer.Add_Tick({
