@@ -2373,6 +2373,30 @@ function Sync-IpoRows {
     }
 }
 
+function Get-PortfolioPosition([string]$tk) {
+    if ($null -eq $Global:GameState) { return $null }
+    $portfolio = $Global:GameState.Portfolio
+    if ($null -eq $portfolio) { return $null }
+    $e = $null
+    if ($portfolio -is [System.Collections.IDictionary]) {
+        if ($portfolio.ContainsKey($tk)) { $e = $portfolio[$tk] }
+    } else {
+        $p = $portfolio.PSObject.Properties[$tk]
+        if ($null -ne $p) { $e = $p.Value }
+        else {
+            foreach ($entry in @($portfolio)) {
+                if ($null -ne $entry -and [string]$entry.Ticker -eq $tk) { $e = $entry; break }
+            }
+        }
+    }
+    if ($null -eq $e) { return $null }
+    $sh = 0.0
+    $avg = 0.0
+    try { $sh = [double]$e.Shares } catch { }
+    try { $avg = [double]$e.AvgPrice } catch { }
+    return @{ Shares = $sh; AvgPrice = $avg }
+}
+
 # Detail keadaan saham: puncak/lembah, usia, jumlah pembeli, keuntungan profil
 function Get-IpoStockDetail([string]$tk) {
     $d = @{ Price = 0.0; Peak = 0.0; PeakAt = "-"; Trough = 0.0; TroughAt = "-"; Age = "-"; Buyers = 0; Owner = ""; DivPaid = 0.0; Shares = 0.0; PL = 0.0 }
@@ -2453,17 +2477,8 @@ function Get-IpoStockDetail([string]$tk) {
         $d.Buyers = $buyers.Count
         # keuntungan profil yang login atas saham ini
         try {
-            if (($null -ne $Global:GameState) -and ($null -ne $Global:GameState.Portfolio)) {
-                $portfolio = $Global:GameState.Portfolio
-                if ($portfolio.ContainsKey($tk)) {
-                    $pp = $portfolio[$tk]
-                    $sh = 0.0
-                    $avg = 0.0
-                    try { $sh = [double]$pp.Shares } catch { }
-                    try { $avg = [double]$pp.AvgPrice } catch { }
-                    if ($sh -gt 0) { $d.PL = ($sh * $d.Price) - ($sh * $avg) }
-                }
-            }
+            $pos = Get-PortfolioPosition $tk
+            if ($null -ne $pos -and $pos.Shares -gt 0) { $d.PL = ($pos.Shares * $d.Price) - ($pos.Shares * $pos.AvgPrice) }
         } catch { }
     } catch { }
     return $d
