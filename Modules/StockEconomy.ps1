@@ -597,6 +597,25 @@ function Tick-Dividend($stocks) {
                 }
             }
         }
+        if ($paid -and @($due).Count -gt 0) {
+            try {
+                $companiesNow = @(Get-Companies)
+                $compChanged = $false
+                foreach ($d in $due) {
+                    foreach ($c in $companiesNow) {
+                        if ([string]$c.Ticker -eq [string]$d.Ticker -and $null -ne $c.PSObject.Properties['DivPaid']) {
+                            $c.DivPaid = [double]$d.S.DivPaid
+                            $compChanged = $true
+                            break
+                        }
+                    }
+                }
+                if ($compChanged) {
+                    Write-JsonSafe $Global:CompaniesPath @($companiesNow) 5 | Out-Null
+                    try { Mirror-SeCompanies @($companiesNow) } catch { }
+                }
+            } catch { }
+        }
         if ($changed) { return $out }
         return $stocks
     } catch { return $stocks }
