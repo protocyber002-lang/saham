@@ -395,6 +395,27 @@ function Reset-AllProfilesSmartTrading {
     return @{ Total = $files.Count; Updated = $updated; Skipped = $skipped; Failed = $failed; Warnings = $warnings }
 }
 
+function Reset-ProfilSmartTrading([string]$Name) {
+    # Reset usage + cooldown Smart Trading untuk SATU profil terpilih (cooldown manual admin).
+    # Mengembalikan hashtable { Ok, Message }. Profil yang sedang terbuka (terkunci) ditolak.
+    if ([string]::IsNullOrWhiteSpace($Name)) { return @{ Ok = $false; Message = "Pilih profil dulu." } }
+    $path = Join-Path $AdminProfilesDir ($Name + ".json")
+    if (-not (Test-Path $path)) { return @{ Ok = $false; Message = ("Profil tidak ditemukan: " + $Name) } }
+    $lock = Test-AdminProfileLock $Name
+    if ($lock) { return @{ Ok = $false; Message = ("Profil '{0}' sedang terbuka (PID {1}) - tutup profil tersebut dulu." -f $Name, $lock.Pid) } }
+    try {
+        $data = Read-AdminProfileForReset $path
+        $removed = Reset-AdminSmartTradingFlags $data
+        $lockAgain = Test-AdminProfileLock $Name
+        if ($lockAgain) { return @{ Ok = $false; Message = ("Profil '{0}' terkunci saat reset (PID {1})." -f $Name, $lockAgain.Pid) } }
+        if (-not (Write-JsonSafe $path $data 10)) { return @{ Ok = $false; Message = ("Gagal menulis file profil '{0}'." -f $Name) } }
+        try { Copy-Item -LiteralPath $path -Destination ($path + ".bak") -Force -ErrorAction Stop } catch { }
+        return @{ Ok = $true; Message = ("Profil '{0}': {1} flag Smart Trading dihapus (sisa penggunaan, cooldown, flag aktif). Cash, saham, dan flag lain tidak berubah." -f $Name, $removed) }
+    } catch {
+        return @{ Ok = $false; Message = ("Gagal reset profil '{0}': {1}" -f $Name, $_.Exception.Message) }
+    }
+}
+
 function Fill-Boxes {
     $ov = Get-OverrideKeys
     foreach ($k in $Global:AdminBoxes.Keys) {
@@ -709,6 +730,51 @@ foreach ($g in $GroupDefs) {
             $page.Controls.Add($box)
             $Global:AdminBoxes[$b.K] = $box
             $i++
+        }
+        if ($g.Nama -eq 'Smart Trading') {
+            # Reset cooldown manual per profil terpilih (di menu Smart Trading).
+            $yR = 15 + $i * 36 + 8
+            $lblSmartResetProfile = New-Object System.Windows.Forms.Label
+            $lblSmartResetProfile.Text = "Reset cooldown manual (pilih profil):"
+            $lblSmartResetProfile.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
+            $lblSmartResetProfile.ForeColor = $ColorWarn
+            $lblSmartResetProfile.Location = New-Object System.Drawing.Point(15, $yR + 5)
+            $lblSmartResetProfile.AutoSize = $true
+            $page.Controls.Add($lblSmartResetProfile)
+            $cboSmartResetProfile = New-Object System.Windows.Forms.ComboBox
+            $cboSmartResetProfile.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
+            $cboSmartResetProfile.Location = New-Object System.Drawing.Point(250, $yR)
+            $cboSmartResetProfile.Size = New-Object System.Drawing.Size(170, 24)
+            if (Test-Path $AdminProfilesDir) {
+                foreach ($f in (Get-ChildItem $AdminProfilesDir -Filter "*.json" -File -ErrorAction SilentlyContinue)) { [void]$cboSmartResetProfile.Items.Add($f.BaseName) }
+            }
+            if ($cboSmartResetProfile.Items.Count -gt 0) { $cboSmartResetProfile.SelectedIndex = 0 }
+            $page.Controls.Add($cboSmartResetProfile)
+            $btnSmartResetProfile = New-Object System.Windows.Forms.Button
+            $btnSmartResetProfile.Text = "Reset Profil Terpilih"
+            $btnSmartResetProfile.Location = New-Object System.Drawing.Point(430, $yR - 3)
+            $btnSmartResetProfile.Size = New-Object System.Drawing.Size(180, 30)
+            $btnSmartResetProfile.BackColor = $ColorWarn
+            $btnSmartResetProfile.ForeColor = [System.Drawing.Color]::Black
+            $btnSmartResetProfile.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+            $btnSmartResetProfile.Add_Click({
+                $name = [string]$cboSmartResetProfile.SelectedItem
+                if ([string]::IsNullOrWhiteSpace($name)) {
+                    # Daftar profil bisa berubah - muat ulang bila kosong.
+                    $cboSmartResetProfile.Items.Clear()
+                    if (Test-Path $AdminProfilesDir) {
+                        foreach ($f in (Get-ChildItem $AdminProfilesDir -Filter "*.json" -File -ErrorAction SilentlyContinue)) { [void]$cboSmartResetProfile.Items.Add($f.BaseName) }
+                    }
+                    if ($cboSmartResetProfile.Items.Count -gt 0) { $cboSmartResetProfile.SelectedIndex = 0; $name = [string]$cboSmartResetProfile.SelectedItem }
+                }
+                if ([string]::IsNullOrWhiteSpace($name)) { [System.Windows.Forms.MessageBox]::Show("Belum ada profil - buat profil dulu lewat Dashboard/TUI."); return }
+                $answer = [System.Windows.Forms.MessageBox]::Show(("Reset usage + cooldown Smart Trading untuk profil '" + $name + "'?" + [Environment]::NewLine + [Environment]::NewLine + "Dihapus: sisa penggunaan, cooldown, dan flag Smart Trading aktif profil ini." + [Environment]::NewLine + "Tetap: cash, saham, preferensi qty, flag lain, ledger/history."), "Konfirmasi Reset Smart Trading", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning)
+                if ($answer -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+                $res = Reset-ProfilSmartTrading $name
+                $icon = $(if ($res.Ok) { [System.Windows.Forms.MessageBoxIcon]::Information } else { [System.Windows.Forms.MessageBoxIcon]::Warning })
+                [System.Windows.Forms.MessageBox]::Show($res.Message, "Hasil Reset Smart Trading", [System.Windows.Forms.MessageBoxButtons]::OK, $icon)
+            })
+            $page.Controls.Add($btnSmartResetProfile)
         }
     }
 }

@@ -1519,6 +1519,7 @@ function Get-SmartTradingAvailability {
                 $uses = $maxUses
                 $cooldownUntil = $null
                 $cooldownStarted = $null
+                Write-GameEventLog (("Smart Trading: cooldown berakhir -> usage direset ke {0}/{1}." -f $maxUses, $maxUses))
             }
         } catch {
             Set-FlagValue 'SmartCooldownUntil' $null
@@ -1587,6 +1588,7 @@ function Invoke-SmartTrading([string]$ticker) {
         $until = $started.AddSeconds($cooldownSec)
         Set-FlagValue 'SmartCooldownStartedUtc' $started.ToString("o")
         Set-FlagValue 'SmartCooldownUntil' $until.ToString("o")
+        Write-GameEventLog (("Smart Trading: penggunaan habis ({0}/{1}) -> cooldown {2} dtk, berakhir ±{3} (waktu lokal)." -f $uses, $maxUses, [int]$cooldownSec, $until.ToLocalTime().ToString("HH:mm:ss")))
     }
     Update-AllUI
     [System.Windows.Forms.MessageBox]::Show("Smart Trading aktif untuk $ticker ($qty lembar, total Rp $totalCost). Sisa penggunaan: $newUses.")
