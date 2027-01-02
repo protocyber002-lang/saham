@@ -8245,12 +8245,12 @@ function Update-PapanData {
         $rank = 0
         foreach ($s in $hargaTop) { $rank++; Add-PapanRow $lv.Kuat ([string[]]@('Harga', [string]$rank, [string]$s.Ticker, (Format-Rupiah [double]$s.Price), (& $perfOf $s.Ticker))) $ColorSuccess }
         $rank = 0
-        foreach ($p in $perfTop) { $rank++; Add-PapanRow $lv.Kuat ([string[]]@('Performansi', [string]$rank, $p.Ticker, (Format-Rupiah $p.HargaKini), ([string][Math]::Round([double]$p.Perf, 2) + '%')) $ColorSuccess }
+        foreach ($p in $perfTop) { $rank++; Add-PapanRow $lv.Kuat ([string[]]@('Performansi', [string]$rank, $p.Ticker, (Format-Rupiah $p.HargaKini), ([string][Math]::Round([double]$p.Perf, 2) + '%'))) $ColorSuccess }
         $lv.Lemah.Items.Clear()
         $rank = 0
         foreach ($s in $hargaBottom) { $rank++; Add-PapanRow $lv.Lemah ([string[]]@('Harga', [string]$rank, [string]$s.Ticker, (Format-Rupiah [double]$s.Price), (& $perfOf $s.Ticker))) ([System.Drawing.Color]::FromArgb(255, 120, 120)) }
         $rank = 0
-        foreach ($p in $perfBottom) { $rank++; Add-PapanRow $lv.Lemah ([string[]]@('Performansi', [string]$rank, $p.Ticker, (Format-Rupiah $p.HargaKini), ([string][Math]::Round([double]$p.Perf, 2) + '%')) ([System.Drawing.Color]::FromArgb(255, 120, 120)) }
+        foreach ($p in $perfBottom) { $rank++; Add-PapanRow $lv.Lemah ([string[]]@('Performansi', [string]$rank, $p.Ticker, (Format-Rupiah $p.HargaKini), ([string][Math]::Round([double]$p.Perf, 2) + '%'))) ([System.Drawing.Color]::FromArgb(255, 120, 120)) }
 
         # --- Paling stabil (volatilitas terendah, mengikuti window) ---
         $stabRows = @()
