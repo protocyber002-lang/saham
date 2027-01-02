@@ -2405,6 +2405,7 @@ function Get-IpoStockDetail([string]$tk) {
         $s = $stocks | Where-Object { [string]$_.Ticker -eq $tk } | Select-Object -First 1
         if ($null -eq $s) { return $d }
         try { $d.Price = [double]$s.Price } catch { }
+        try { $d.DivPaid = [double]$s.DivPaid } catch { }
         $op = $s.PSObject.Properties['Owner']
         if ($null -ne $op) { $d.Owner = [string]$op.Value }
         $peak = 0.0
@@ -2450,8 +2451,6 @@ function Get-IpoStockDetail([string]$tk) {
                     $d.Age = ("{0} hari {1} jam" -f [int]([DateTime]::Now - $lt).TotalDays, [int]([DateTime]::Now - $lt).Hours)
                 } catch { }
             }
-            $dp = $c.PSObject.Properties['DivPaid']
-            if ($null -ne $dp) { try { $d.DivPaid = [double]$dp.Value } catch { } }
             $shp = $c.PSObject.Properties['Lembar']
             if ($null -ne $shp) { try { $d.Shares = [double]$shp.Value } catch { } }
             if ($d.Owner -eq "") {
