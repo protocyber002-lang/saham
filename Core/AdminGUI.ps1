@@ -286,7 +286,9 @@ function Wait-AdminStockApplied {
 function Get-AdminStocks {
     $arr = @()
     foreach ($s in (Read-AdminStocksRaw)) {
-        $arr += @{ Ticker = [string]$s.Ticker; Name = [string]$s.Name; Price = [double]$s.Price }
+        $divPaid = 0.0
+        try { $divPaid = [double]$s.DivPaid } catch { }
+        $arr += @{ Ticker = [string]$s.Ticker; Name = [string]$s.Name; Price = [double]$s.Price; DivPaid = $divPaid }
     }
     return $arr
 }
@@ -848,8 +850,9 @@ function Get-AdminProfileIpoDetail([string]$tk, $profileData, $companies, $stock
     $lines = @()
     $price = 0.0
     $name = $tk
+    $divPaid = 0.0
     foreach ($s in $stocks) {
-        if ([string]$s.Ticker -eq $tk) { $price = [double]$s.Price; $name = [string]$s.Name; break }
+        if ([string]$s.Ticker -eq $tk) { $price = [double]$s.Price; $name = [string]$s.Name; $divPaid = [double]$s.DivPaid; break }
     }
     $company = $null
     foreach ($c in $companies) {
@@ -920,7 +923,7 @@ function Get-AdminProfileIpoDetail([string]$tk, $profileData, $companies, $stock
         $div = 0.0
         $lembar = 0.0
         $owner = ""
-        try { $div = [double]$company.DivPaid } catch { }
+        $div = $divPaid
         try { $lembar = [double]$company.Lembar } catch { }
         try { $owner = [string]$company.Owner } catch { }
         $lines += ("Perusahaan       : milik {0} | dividen dibayarkan Rp {1:N2} | {2:N0} lembar" -f $owner, $div, $lembar)
@@ -1033,11 +1036,10 @@ function Show-AdminProfileDetail([string]$name) {
     foreach ($c in $owned) {
         $tk = [string]$c.Ticker
         $price = 0.0
-        foreach ($s in $stocks) { if ([string]$s.Ticker -eq $tk) { $price = [double]$s.Price; break } }
-        $lembar = 0.0
         $div = 0.0
+        foreach ($s in $stocks) { if ([string]$s.Ticker -eq $tk) { $price = [double]$s.Price; $div = [double]$s.DivPaid; break } }
+        $lembar = 0.0
         try { $lembar = [double]$c.Lembar } catch { }
-        try { $div = [double]$c.DivPaid } catch { }
         $item = New-Object System.Windows.Forms.ListViewItem($tk)
         [void]$item.SubItems.Add([string]$c.Name)
         [void]$item.SubItems.Add(("{0:N2}" -f $price))
