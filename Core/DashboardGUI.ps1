@@ -2614,7 +2614,7 @@ $btnFinEmbedRefresh.Dock = [System.Windows.Forms.DockStyle]::Right
 $finEmbedTop.Controls.Add($btnFinEmbedRefresh)
 
 $lblFinEmbedTitle = New-Object System.Windows.Forms.Label
-$lblFinEmbedTitle.Text = "Finansial (tertanam) - Neraca & Buku Besar (ledger SQLite, waktu lokal host)"
+$lblFinEmbedTitle.Text = "Finansial (tertanam) - Neraca, Buku Besar, SAHAM & NONSAHAM (ledger SQLite, waktu lokal host)"
 $lblFinEmbedTitle.Dock = [System.Windows.Forms.DockStyle]::Fill
 $lblFinEmbedTitle.TextAlign = [System.Drawing.ContentAlignment]::MiddleLeft
 $lblFinEmbedTitle.ForeColor = $ColorAccent
@@ -2723,6 +2723,99 @@ $lblFinEmbedWarn.Height = 24
 $lblFinEmbedWarn.TextAlign = [System.Drawing.ContentAlignment]::MiddleLeft
 $tabFinEmbedLedger.Controls.Add($lblFinEmbedWarn)
 
+# --- Sub-tab grup SAHAM / NONSAHAM (ledger difilter per grup) ---
+# Masing-masing berisi: totals (Masuk/Keluar/Netto grup), ringkasan per kategori
+# (seperti Neraca) dan transaksi terbaru (seperti Buku Besar) khusus grup tsb.
+function New-FinGroupTab([string]$Title, [string]$Group) {
+    $tp = New-Object System.Windows.Forms.TabPage
+    $tp.Text = "  $Title  "
+    $tp.BackColor = $ColorPanel
+    $totals = New-Object System.Windows.Forms.Label
+    $totals.Location = New-Object System.Drawing.Point(12, 12)
+    $totals.AutoSize = $true
+    $totals.Font = New-Object System.Drawing.Font("Segoe UI", 11, [System.Drawing.FontStyle]::Bold)
+    $tp.Controls.Add($totals)
+    $lvSum = New-Object System.Windows.Forms.ListView
+    $lvSum.View = [System.Windows.Forms.View]::Details
+    $lvSum.FullRowSelect = $true
+    $lvSum.GridLines = $true
+    $lvSum.Location = New-Object System.Drawing.Point(12, 44)
+    $lvSum.Size = New-Object System.Drawing.Size(860, 170)
+    $lvSum.Anchor = ([System.Windows.Forms.AnchorStyles]::Top -bor [System.Windows.Forms.AnchorStyles]::Left -bor [System.Windows.Forms.AnchorStyles]::Right)
+    [void]$lvSum.Columns.Add("No", 50)
+    [void]$lvSum.Columns.Add("Kategori", 200)
+    [void]$lvSum.Columns.Add("Arah", 90)
+    [void]$lvSum.Columns.Add("Jumlah Transaksi", 150)
+    [void]$lvSum.Columns.Add("Total (Rp)", 190)
+    $tp.Controls.Add($lvSum)
+    $lvRecent = New-Object System.Windows.Forms.ListView
+    $lvRecent.View = [System.Windows.Forms.View]::Details
+    $lvRecent.FullRowSelect = $true
+    $lvRecent.GridLines = $true
+    $lvRecent.Location = New-Object System.Drawing.Point(12, 224)
+    $lvRecent.Size = New-Object System.Drawing.Size(860, 290)
+    $lvRecent.Anchor = ([System.Windows.Forms.AnchorStyles]::Top -bor [System.Windows.Forms.AnchorStyles]::Bottom -bor [System.Windows.Forms.AnchorStyles]::Left -bor [System.Windows.Forms.AnchorStyles]::Right)
+    [void]$lvRecent.Columns.Add("No", 55)
+    [void]$lvRecent.Columns.Add("Waktu", 150)
+    [void]$lvRecent.Columns.Add("Kategori", 170)
+    [void]$lvRecent.Columns.Add("Arah", 80)
+    [void]$lvRecent.Columns.Add("Jumlah (Rp)", 140)
+    [void]$lvRecent.Columns.Add("Detail", 300)
+    $tp.Controls.Add($lvRecent)
+    $tabsFinEmbed.TabPages.Add($tp)
+    return @{ Tab = $tp; Totals = $totals; Summary = $lvSum; Recent = $lvRecent; Group = $Group }
+}
+
+function Fill-FinSummaryList($lv, $sumRows) {
+    $lv.BeginUpdate()
+    $lv.Items.Clear()
+    $rowNo = 0
+    foreach ($s2 in $sumRows) {
+        $rowNo++
+        $item = New-Object System.Windows.Forms.ListViewItem([string]$rowNo)
+        [void]$item.SubItems.Add([string]$s2.Category)
+        [void]$item.SubItems.Add([string]$s2.Direction)
+        [void]$item.SubItems.Add([string][int]$s2.Jumlah)
+        [void]$item.SubItems.Add((Format-Rupiah ([double]$s2.Total)))
+        if ([string]$s2.Direction -eq "MASUK") { $item.ForeColor = $ColorSuccess }
+        else { $item.ForeColor = [System.Drawing.Color]::FromArgb(255, 120, 120) }
+        [void]$lv.Items.Add($item)
+    }
+    $lv.EndUpdate()
+}
+
+function Fill-FinRecentList($lv, $rows) {
+    $lv.BeginUpdate()
+    $lv.Items.Clear()
+    $no = 0
+    foreach ($r in $rows) {
+        $no++
+        $item = New-Object System.Windows.Forms.ListViewItem([string]$no)
+        [void]$item.SubItems.Add((ConvertTo-FinLocalTime ([string]$r.TimeIso)))
+        [void]$item.SubItems.Add([string]$r.Category)
+        [void]$item.SubItems.Add([string]$r.Direction)
+        $amt = [double]$r.Amount
+        $sign = ""
+        if ([string]$r.Direction -eq "KELUAR") { $sign = "-" }
+        [void]$item.SubItems.Add(($sign + (Format-Rupiah $amt)))
+        $detProp = $r.PSObject.Properties['Detail']
+        $det = ""
+        if ($null -ne $detProp) { $det = [string]$detProp.Value }
+        [void]$item.SubItems.Add($det)
+        if ([string]$r.Direction -eq "MASUK") { $item.ForeColor = $ColorSuccess }
+        else { $item.ForeColor = [System.Drawing.Color]::FromArgb(255, 120, 120) }
+        [void]$lv.Items.Add($item)
+    }
+    $lv.EndUpdate()
+}
+
+# Kategori yang dihitung sebagai SAHAM; semua kategori lain masuk NONSAHAM
+# (kategori baru otomatis masuk NONSAHAM tanpa perlu mengubah kode).
+$script:FinSahamCategories = @('BeliSaham', 'JualSaham', 'Dividen', 'Delisting', 'SmartTrading', 'PremStopLoss', 'PremWaitProfit')
+$script:FinGroups = @{}
+$script:FinGroups['SAHAM'] = New-FinGroupTab 'SAHAM' 'SAHAM'
+$script:FinGroups['NONSAHAM'] = New-FinGroupTab 'NONSAHAM' 'NONSAHAM'
+
 function ConvertTo-FinLocalTime([string]$iso) {
     try {
         $dto = [DateTimeOffset]::Parse($iso, [System.Globalization.CultureInfo]::InvariantCulture)
@@ -2791,6 +2884,27 @@ function Update-FinEmbedData {
         [void]$lvFinLedger.Items.Add($item)
     }
     $lvFinLedger.EndUpdate()
+    # Grup SAHAM / NONSAHAM: summary difilter per grup; transaksi terbaru diambil
+    # lebih banyak lalu difilter di PowerShell (Get-LedgerRecent tak punya filter grup).
+    if ($null -ne $script:FinGroups) {
+        $recentBig = @(Get-LedgerRecent -Limit ([Math]::Max(100, $limitSel * 5)) -Direction $dirSel -Profile $Global:ActiveProfileName)
+        foreach ($gName in @('SAHAM', 'NONSAHAM')) {
+            $gInfo = $script:FinGroups[$gName]
+            $isSaham = ($gName -eq 'SAHAM')
+            $gSum = @($sum | Where-Object { $isSaham -eq ($script:FinSahamCategories -contains [string]$_.Category) })
+            $gIn = 0.0; $gOut = 0.0
+            foreach ($s2 in $gSum) {
+                if ([string]$s2.Direction -eq "MASUK") { $gIn += [double]$s2.Total }
+                else { $gOut += [double]$s2.Total }
+            }
+            $gInfo.Totals.Text = ("Masuk: {0}   |   Keluar: {1}   |   Netto: {2}" -f (Format-Rupiah $gIn), (Format-Rupiah $gOut), (Format-Rupiah ($gIn - $gOut)))
+            if (($gIn - $gOut) -ge 0) { $gInfo.Totals.ForeColor = $ColorSuccess }
+            else { $gInfo.Totals.ForeColor = [System.Drawing.Color]::FromArgb(255, 90, 90) }
+            Fill-FinSummaryList $gInfo.Summary $gSum
+            $gRows = @($recentBig | Where-Object { $isSaham -eq ($script:FinSahamCategories -contains [string]$_.Category) } | Select-Object -First $limitSel)
+            Fill-FinRecentList $gInfo.Recent $gRows
+        }
+    }
     $lblFinEmbedStamp.Text = ("Diperbarui " + [DateTime]::Now.ToString("HH:mm:ss") + " (on-demand)")
 }
 
